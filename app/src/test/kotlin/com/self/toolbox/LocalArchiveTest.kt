@@ -41,9 +41,7 @@ class LocalArchiveTest {
         val jpeg = byteArrayOf(-1, -40, 11, 12, -1, -39)
         old.put("phone-todo-data/meals/images/meal-1.jpg", "").writeBytes(jpeg)
         old.put("phone-todo-data/meals/images/unrelated.jpg", "excluded")
-        val id = MessageDigest.getInstance("SHA-256").digest("book".toByteArray()).toHexString()
-        old.put("plugins/reader/b-$id", "book")
-        old.put("plugins/reader/shelf", """{"v":1,"device":"device-A","books":{"$id":{"id":"$id"}},"revisions":{"$id":"abc"},"cached":[],"seen":["old"]}""")
+        old.put("plugins/retired/catalog", "excluded")
         val bytes = ByteArrayOutputStream()
         val manifest = LocalArchive.export(old, bytes)
         assertEquals(manifest, LocalArchive.read(bytes.toByteArray().inputStream()))
@@ -51,11 +49,12 @@ class LocalArchiveTest {
         assertFalse(stage.resolve("phone-todo-data/settings.json").exists())
         assertFalse(stage.resolve("phone-todo-data/meals/images/unrelated.jpg").exists())
         assertFalse(stage.resolve("phone-todo-data/meals/meals.json").readText().contains("excluded"))
-        assertFalse(stage.resolve("plugins/reader/shelf").readText().contains("device-A"))
-        root.resolve("plugins/reader").mkdirs()
+        assertFalse(stage.resolve("plugins").exists())
+        assertEquals(0, LocalArchive.skippedFiles(manifest))
+        root.put("plugins/retired/catalog", "preexisting")
         LocalArchive.install(root, stage)
         LocalArchive.recover(root)
-        assertEquals("book", root.resolve("plugins/reader/b-$id").readText())
+        assertEquals("preexisting", root.resolve("plugins/retired/catalog").readText())
         assertArrayEquals(jpeg, root.resolve("phone-todo-data/meals/images/meal-1.jpg").readBytes())
         assertThrows(IllegalStateException::class.java) { LocalArchive.install(root, folder.newFolder()) }
         assertTrue(old.resolve("phone-todo-data/settings.json").isFile)
@@ -65,7 +64,8 @@ class LocalArchiveTest {
         val old = folder.newFolder()
         val stage = folder.newFolder()
         for (name in listOf("../unsafe.json", "phone-todo-data/settings.json", "drive/settings.json",
-            "phone-todo-data/meals/images/../../../unsafe.jpg", "plugins/reader/b-" + "a".repeat(64))) {
+            "phone-todo-data/meals/images/../../../unsafe.jpg", "plugins/retired/../settings.json",
+            "phone-todo-data/meals/images/" + "a".repeat(64) + ".jpg")) {
             val forged = archive(name to "abc")
             assertThrows(IllegalStateException::class.java) { LocalArchive.read(forged.inputStream(), stage) }
         }
@@ -87,19 +87,45 @@ class LocalArchiveTest {
         root.put(".staging-$id/phone-todo-data/data.json", "incomplete")
         root.put("phone-todo-data/.$id", "")
         root.put("phone-todo-data/data.json", "imported")
-        root.put("plugins/reader/shelf", "preexisting")
+        root.put("plugins/other/settings", "preexisting")
         LocalArchive.recover(root)
         assertFalse(root.resolve(".staging-$id").exists())
         assertFalse(root.resolve("phone-todo-data").exists())
-        assertEquals("preexisting", root.resolve("plugins/reader/shelf").readText())
+        assertEquals("preexisting", root.resolve("plugins/other/settings").readText())
     }
 
-    @Test fun checksForUndownloadedBooksBeforeCreatingAnArchive() {
+    @Test fun mixedArchivesVerifyAllEntriesButOnlyStageCurrentBusinessFiles() {
         val root = folder.newFolder()
-        val id = MessageDigest.getInstance("SHA-256").digest("book".toByteArray()).toHexString()
-        root.put("plugins/reader/shelf", """{"v":1,"books":{"$id":{"id":"$id"}},"revisions":{"$id":"abc"},"cached":[]}""")
+        val stage = folder.newFolder()
+        val data = "phone-todo-data/data.json" to """{"version":6,"todos":[]}"""
+        val ignored = "plugins/retired/catalog" to "extra"
+        fun manifest(vararg entries: Pair<String, String>) = "toolbox-backup-v1.sha256" to entries.joinToString("") { (path, data) ->
+            val bytes = data.toByteArray()
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+            "$hash ${bytes.size} $path\n"
+        }
+        val expected = manifest(ignored, data)
+        val mixed = archive(ignored, data, expected)
+        val result = LocalArchive.read(mixed.inputStream(), stage)
+        assertEquals(expected.second, result)
+        assertEquals(1, LocalArchive.skippedFiles(result))
+        assertFalse(stage.resolve("plugins").exists())
+        LocalArchive.install(root, stage)
+        assertEquals(data.second, root.resolve(data.first).readText())
+        assertFalse(root.resolve("plugins").exists())
+        LocalArchive.checkExport(root)
+        val corrupted = archive(ignored.first to "other", data, expected)
+        val unsupported = archive(ignored, manifest(ignored))
+        for (invalid in listOf(corrupted, unsupported)) {
+            assertThrows(IllegalStateException::class.java) { LocalArchive.read(invalid.inputStream(), folder.newFolder()) }
+        }
+    }
+
+    @Test fun unrelatedPluginFilesNeverBlockExportOrCountAsBusinessData() {
+        val root = folder.newFolder()
+        root.put("plugins/retired/catalog", "unrelated")
         assertThrows(IllegalStateException::class.java) { LocalArchive.checkExport(root) }
-        root.put("plugins/reader/b-$id", "book")
+        root.put("phone-todo-data/data.json", """{"version":6,"todos":[]}""")
         LocalArchive.checkExport(root)
     }
 }

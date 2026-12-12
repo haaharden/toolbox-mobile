@@ -101,23 +101,6 @@ class DriveInteropTest {
         val thoughts = store(ThoughtRepository::class.java)
         val data = TodoStores(tasks, store(JournalRepository::class.java), thoughts, reward)
         val step = requireNotNull(System.getenv("TOOLBOX_TEST_STEP"))
-        if (step == "edit") {
-            val reader = drive.collection("ToolboxReader-v1-",DriveIndex())
-            val record = json(reader.read(reader.names().single { it.startsWith("r-") }))
-            val body = reader.read("b-" + record.str("id")).decodeToString()
-            assertTrue(body.contains("const tide=3"))
-            val image = java.util.Base64.getDecoder().decode(body.substringAfter("base64,").substringBefore(")"))
-            assertEquals(64, ImageIO.read(image.inputStream()).width)
-            val next = JsonObject(record + mapOf("device" to JsonPrimitive("android-test"),
-                "stamp" to JsonPrimitive(record.str("stamp").toLong()+1), "position" to buildJsonObject {
-                    put("paragraph",2); put("offset",1); put("spine","潮位"); put("anchor","pre-1")
-                })).toString().toByteArray()
-            reader.put("r-" + com.self.toolbox.pluginapi.cloudHash(next),next)
-            val handoff = requireNotNull(reader.handoff)
-            val cells = handoff.readRows(handoff.sheet("reader.inbox","阅读收件"))
-            assertEquals(2,cells.size)
-            assertEquals("观察潮位",cells[0].jsonArray.last().jsonPrimitive.content)
-        }
         if (step in listOf("edit", "reconnect", "verify")) {
             val phone = File(root, if (step != "verify") "source" else "replacement").apply { mkdirs() }
             fun <T> open(type: Class<T>, dir: String): T = type.getDeclaredConstructor(File::class.java)

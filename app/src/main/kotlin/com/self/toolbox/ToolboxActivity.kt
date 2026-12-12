@@ -98,7 +98,7 @@ class ToolboxActivity : ComponentActivity() {
             }
 
             override fun openPlugin(pluginId: String) {
-                if (!app.settingsStore.settings.value.isPluginEnabled(pluginId)) return
+                if (app.enabledPlugins().none { it.id == pluginId }) return
                 showVerticalRail = false
                 showToolboxSettings = false
                 showUpdateCenter = false

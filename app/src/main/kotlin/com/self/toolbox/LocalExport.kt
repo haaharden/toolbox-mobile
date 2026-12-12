@@ -41,7 +41,7 @@ internal fun LocalExport(importContent: @Composable () -> Unit = {}) {
         }
     }
     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("待办、习惯、积分、反思、想法、餐照和书架。请先下载全部正文。ZIP 未加密，请保存到私人位置。", style = MaterialTheme.typography.bodySmall)
+        Text("包含待办、习惯、积分、反思、想法、饮食记录和餐照。ZIP 未加密，请保存到私人位置。", style = MaterialTheme.typography.bodySmall)
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, onClick = {
             scope.launch {

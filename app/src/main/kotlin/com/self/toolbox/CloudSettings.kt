@@ -60,7 +60,7 @@ internal fun CloudState.syncSummary(): String = when {
         Text("Google Drive", style = type.titleMedium, fontWeight = FontWeight.SemiBold)
         if (state.connected) Text("账号标识  " + (state.accountTag ?: "联网后核对"), style = type.labelLarge)
         Text(state.busy ?: when {
-            !state.connected -> "在手机和电脑间同步待办、习惯与反思、饮食与照片、阅读。"
+            !state.connected -> "在手机和电脑间同步待办与积分、习惯与反思、饮食与照片。"
             review -> "选择同步内容，确认后开始合并"
             else -> state.syncSummary()
         }, style = type.bodyMedium, color = colors.onSurfaceVariant)
@@ -96,7 +96,6 @@ internal fun CloudState.syncSummary(): String = when {
                             "todo" -> "分类、备忘、规划、想法和流水"
                             "habits" -> "打卡、日记、主题与提醒时间"
                             "meals" -> "记录、照片与已有分析"
-                            "reader" -> "书架和进度，打开时下载正文"
                             else -> row.title
                         }
                         Text(when {

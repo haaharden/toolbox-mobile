@@ -4,7 +4,7 @@ param([switch]$VerifyOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$apk = Join-Path $root 'build\ToolboxNext-0.1.0.apk'
+$apk = Join-Path $root 'build\ToolboxNext-0.1.1.apk'
 $package = 'com.self.toolbox'
 $signerSha1 = 'FFE1FF4DCC481509F4ADABD91FC5FEA4A384A0C4'
 $signerSha256 = 'CC25853039CF371263BC76B54034B7230403AEAAFBE7881DB2D143F66EF9FBCD'
@@ -31,8 +31,8 @@ function Assert-ToolboxCertificate([string[]]$Lines) {
 }
 
 function Assert-ToolboxPackage([string]$Id, [string]$Version, [string]$Code) {
-    if ($Id -cne $package -or $Version -cne '0.1.0' -or $Code -cne '1') {
-        throw '只允许安装 com.self.toolbox 0.1.0 (1)。请勿使用旧版或导出补丁。'
+    if ($Id -cne $package -or $Version -cne '0.1.1' -or $Code -cne '2') {
+        throw '只允许安装 com.self.toolbox 0.1.1 (2)。请勿使用旧版或导出补丁。'
     }
 }
 
@@ -77,7 +77,7 @@ function Confirm-ToolboxApk([string]$Sdk) {
         $element = $metadata.elements[0]
         Assert-ToolboxPackage $metadata.applicationId $element.versionName $element.versionCode
     }
-    Write-Host '校验通过：Toolbox Next 0.1.0 (1) · com.self.toolbox · 文件摘要及正式签名一致。' -ForegroundColor Green
+    Write-Host '校验通过：Toolbox Next 0.1.1 (2) · com.self.toolbox · 文件摘要及正式签名一致。' -ForegroundColor Green
     return $expected
 }
 
@@ -121,10 +121,10 @@ function Install-ToolboxWireless([string]$Adb, [string]$Expected) {
     $result = & $Adb -s $target install -R $apk
     if ($LASTEXITCODE -ne 0 -or !(@($result) -match '^Success\s*$')) { throw "安装未成功。$result" }
     $after = & $Adb -s $target shell pm list packages --show-versioncode $package
-    if ($LASTEXITCODE -ne 0 -or !(@($after) -cmatch '^package:com\.self\.toolbox\s+versionCode:1\s*$')) {
+    if ($LASTEXITCODE -ne 0 -or !(@($after) -cmatch '^package:com\.self\.toolbox\s+versionCode:2\s*$')) {
         throw '已提交安装，但未能核实手机上的版本。请查看手机应用信息。'
     }
-    Write-Host '已验证安装成功。若要迁入备份，请先进入全局设置 → 本机迁移，再打开待办、阅读或云同步。' -ForegroundColor Green
+    Write-Host '已验证安装成功。若要迁入备份，请先进入全局设置 → 本机迁移，再打开待办或云同步。' -ForegroundColor Green
 }
 
 try {

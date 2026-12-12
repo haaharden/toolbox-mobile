@@ -1,8 +1,0 @@
-html, body { margin: 0; }
-#root { position: fixed; inset: 0; overflow: hidden; }
-html { color-scheme: light; --tb-bg: #f8f7f3; --tb-text: #1a1918; --tb-muted: #6b6860; --tb-surface: #fff; --tb-accent: #1c1b19; --tb-accent-fg: #faf9f5; --tb-border: #d9d7d0; --tb-control-border: #a3a098; --tb-surface-2: #eceae3; }
-html.dark { color-scheme: dark; --tb-bg: #181818; --tb-text: #f3f1ec; --tb-muted: #b7b3a9; --tb-surface: #242320; --tb-accent: #f2f0eb; --tb-accent-fg: #151513; --tb-border: #3e3c36; --tb-control-border: #68655d; --tb-surface-2: #282724; }
-html { background: var(--tb-bg); }
-/* A quick local read should go straight to the shelf, without flashing a loading message. */
-#root > [data-mobile] > [role="status"] { animation: reader-wait 180ms step-end; }
-@keyframes reader-wait { from { visibility: hidden; } }

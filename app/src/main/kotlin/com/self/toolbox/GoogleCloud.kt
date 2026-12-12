@@ -40,7 +40,7 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     fun validated(): Selection {
         verify(!connected || account != null)
         verify(account?.matches(Regex("[a-f0-9]{64}")) != false)
-        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "reader")) else emptySet())
+        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals")) else emptySet())
     }
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
@@ -96,7 +96,6 @@ internal fun syncFailureHint(error: Exception, group: String? = null): String = 
     is kotlinx.serialization.SerializationException -> "无法解析同步记录，请核对记录格式和应用版本"
     is SecurityException -> "没有读取同步资料的权限，请核对应用授权"
     else -> when (group) {
-        "reader" -> "未能合并书架，请核对阅读记录和收件内容后重试"
         null -> "未能连接同步服务，请重新登录后重试"
         else -> "未能合并同步记录，请核对本机资料后重试"
     }
@@ -107,8 +106,8 @@ private fun Exception.canRetry() = this is LocalEdit || this is java.io.IOExcept
 internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val root = File(app.noBackupFilesDir, "drive")
     private val prefs = File(root, "settings.json")
-    private val initial = runCatching { if (prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()).validated() else Selection() }
-    @Volatile private var selection = initial.getOrDefault(Selection())
+    private val initial = runCatching { if (prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()) else Selection() }
+    @Volatile private var selection = initial.mapCatching { it.validated() }.getOrDefault(Selection())
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val http = Drive.client()
@@ -147,8 +146,12 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         worker.launch {
             runCatching {
                 mutex.withLock {
-                    initial.getOrThrow()
+                    val previous = initial.getOrThrow()
+                    val supported = previous.validated()
+                    val removed = previous != supported && selection == supported
+                    if (removed) save(supported)
                     refresh()
+                    if (removed && supported.connected && supported.enabled.isEmpty()) state.update { it.copy(review = true) }
                 }
                 sync()
             }.onFailure { state.update { it.copy(error = "读取同步设置失败，已暂停") } }
@@ -248,22 +251,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         if (generation != version) throw CancellationException()
         return d
     }
-    override suspend fun book(key: String): ByteArray = withContext(Dispatchers.IO) {
-        require(active("reader") && key.matches(Regex("b-[0-9a-f]{64}")))
-        val scope = adapters().first { it.id == "reader" }
-        session(generation).collection(scope.namespace, DriveIndex()).read(key)
-    }
     override suspend fun sync() = run(null, null, currentCoroutineContext().job)
-    override suspend fun syncReader() {
-        val version = generation
-        check(active("reader") && !expired) { "请在全局云同步中重新连接阅读" }
-        run("reader", null)
-        val result = state.value
-        val row = result.rows.firstOrNull { it.id == "reader" && it.enabled }
-        check(version == generation && result.error == null && row != null && row.error == null && row.success > 0) {
-            result.error ?: row?.error ?: "书架同步未完成，请重试"
-        }
-    }
     fun retry(id: String? = null, restore: String? = null) { worker.launch { run(id, restore) } }
     private suspend fun run(only: String?, restore: String?, caller: Job? = null): Unit = withContext(Dispatchers.IO) {
         val version = generation
@@ -329,8 +317,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     }
     fun retryDetails(id: String) { worker.launch { exportDetails(id) } }
 
-    // The export queue has its own retry timer. It never consumes edits, advances a
-    // business cursor, or holds up a caller waiting for a completed reader sync.
+    // Detail retries never consume edits or advance the business cursor.
     private suspend fun exportDetails(only: String?, caller: Job? = null) {
         val version = generation
         mutex.withLock {

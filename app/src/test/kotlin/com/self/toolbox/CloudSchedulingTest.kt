@@ -7,55 +7,57 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudSchedulingTest {
-    private val reader = CloudRow("reader", "阅读", true, success = 10)
+    private val habits = CloudRow("habits", "习惯与反思", true, success = 10)
     private val todo = CloudRow("todo", "待办与积分", true, success = 10)
     private val meals = CloudRow("meals", "饮食", false)
-    private val state = CloudState(connected = true, rows = listOf(reader, todo, meals))
+    private val state = CloudState(connected = true, rows = listOf(habits, todo, meals))
 
     @Test fun onlyEnabledEditsArePendingAndSeparateSyncDoesNotClearThem() {
         assertEquals(state, state.edited(setOf("meals")))
-        val dirty = state.edited(setOf("reader", "todo", "habits"))
-        assertEquals(setOf("reader", "todo"), dirty.changes)
+        val dirty = state.edited(setOf("habits", "todo", "retired"))
+        assertEquals(setOf("habits", "todo"), dirty.changes)
         assertFalse(dirty.needsRetry)
-        val reading = dirty.starting(reader.id, reader.title)
-        assertEquals(setOf("todo"), reading.changes)
-        val all = reading.starting(todo.id, todo.title)
+        val started = dirty.starting(habits.id, habits.title)
+        assertEquals(setOf("todo"), started.changes)
+        val all = started.starting(todo.id, todo.title)
         assertTrue(all.changes.isEmpty())
-        assertEquals(setOf("reader"), all.edited(setOf("reader")).changes)
+        assertEquals(setOf("habits"), all.edited(setOf("habits")).changes)
     }
 
     @Test fun failedSyncSurfacesAffectedGroupEvenWithOtherPendingChanges() {
         val blocked = todo.copy(success = 0, error = "云端同步目录的位置已变")
-        val result = state.copy(rows = listOf(reader, blocked, meals.copy(error = "已停用")))
+        val result = state.copy(rows = listOf(habits, blocked, meals.copy(error = "已停用")))
         assertTrue(result.changes.isEmpty())
         assertTrue(result.needsRetry)
         assertEquals("待办与积分同步未完成", result.syncSummary())
-        assertEquals(result.syncSummary(), result.edited(setOf("reader")).syncSummary())
+        assertEquals(result.syncSummary(), result.edited(setOf("habits")).syncSummary())
         assertEquals("同步暂停", result.copy(error = "请重新登录").syncSummary())
         assertFalse(state.needsRetry)
     }
 
     @Test fun pendingDetailsDoNotReportBusinessDataFailureOrHideNewEdits() {
         val pending = todo.copy(detailsPending = true, detailError = "明细未更新")
-        val result = state.copy(rows = listOf(reader, pending, meals.copy(detailsPending = true)))
+        val result = state.copy(rows = listOf(habits, pending, meals.copy(detailsPending = true)))
         assertFalse(result.needsRetry)
         assertEquals(listOf(pending), result.pendingExports)
         assertEquals("数据已同步，云盘明细待更新", result.syncSummary())
-        assertEquals("有更改待同步", result.edited(setOf("reader")).syncSummary())
-        val handoff = state.copy(rows = listOf(reader.copy(handoffWarning = "交接未完成")))
+        assertEquals("有更改待同步", result.edited(setOf("habits")).syncSummary())
+        val first = meals.copy(enabled = true, handoffWarning = "交接未完成")
+        assertEquals("等待首次同步", state.copy(rows = listOf(first)).syncSummary())
+        val handoff = state.copy(rows = listOf(first.copy(success = 10)))
         assertFalse(handoff.needsRetry)
         assertEquals("数据已同步，交接未完成", handoff.syncSummary())
     }
 
     @Test fun anExpiredExportPausesRequestsWithoutLosingCommittedDataOrNewEdits() {
         val pending = todo.copy(detailsPending = true)
-        val result = state.copy(rows = listOf(reader, pending)).edited(setOf("reader")).authorizationExpired()
+        val result = state.copy(rows = listOf(habits, pending)).edited(setOf("habits")).authorizationExpired()
         assertTrue(result.needsLogin)
         assertEquals("同步暂停", result.syncSummary())
         assertTrue(result.error!!.contains("重新连接"))
         assertEquals(listOf(pending), result.pendingExports)
         assertTrue(result.failed.isEmpty())
-        assertEquals(setOf("reader"), result.changes)
+        assertEquals(setOf("habits"), result.changes)
     }
 
     @Test fun repeatedEditsAndSlowRetryCannotPostponeDueSync() = runTest {

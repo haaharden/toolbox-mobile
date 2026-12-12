@@ -29,6 +29,8 @@ class DriveDirectoryTest {
     private class FakeDrive(val hideRoot: Boolean = false, var delayFirstList: Boolean = false) {
         val folders = mutableListOf<Folder>()
         var rootReads = 0
+        var revision: JsonObject? = null
+            private set
         private fun create(request: Request): JsonObject {
             val meta = json(Buffer().apply { request.body!!.writeTo(this) }.readByteArray())
             assertEquals("application/vnd.google-apps.folder", meta.str("mimeType"))
@@ -73,6 +75,16 @@ class DriveDirectoryTest {
                     }
                     "/drive/v3/changes/startPageToken" -> buildJsonObject { put("startPageToken", "1") }
                     "/drive/v3/changes" -> buildJsonObject { put("newStartPageToken", "2"); putJsonArray("changes") {} }
+                    "/upload/drive/v3/files" -> {
+                        assertNull("Unchanged data must not create another revision", revision)
+                        val payload = Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
+                        val bytes = payload.substringAfter("Content-Type: application/octet-stream\r\n\r\n")
+                            .substringBefore("\r\n--").toByteArray()
+                        revision = json(bytes)
+                        assertTrue(payload.contains("Toolbox-v1-${revision!!.str("scope")}-r-${cloudHash(bytes)}"))
+                        buildJsonObject { put("id", "revision") }
+                    }
+                    "/drive/v3/files/revision" -> requireNotNull(revision)
                     else -> throw AssertionError("Unexpected Drive request: $path")
                 }
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Test")
@@ -191,18 +203,15 @@ class DriveDirectoryTest {
         assertEquals(listOf("metadata", "upload"), cloud.calls)
     }
 
-    private open class EmptyReader(private val docs: List<CloudDetail> = emptyList()) : CloudScope {
-        override val id = "reader"
-        override val title = "阅读"
-        override val prefix = "ToolboxReader-v1-"
+    private open class SampleScope(private val docs: List<CloudDetail> = emptyList(), override val id: String = "todo") : CloudScope {
+        override val title = if (id == "meals") "饮食" else "待办"
         var detailChecks = 0
-        override fun snapshot() = buildJsonObject { putJsonObject("books") {}; putJsonObject("revisions") {} }
-        override fun describe(data: JsonObject) = "空书架"
-        override fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?) =
-            JsonObject(local + ("seen" to JsonArray(emptyList())))
+        override fun snapshot() = buildJsonObject { putJsonArray("records") {} }
+        override fun describe(data: JsonObject) = title
+        override fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?) = local
         override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {
-            assertTrue("seen" in result)
-            return snapshot()
+            checkActive()
+            return result
         }
         override fun details(data: JsonObject): List<CloudDetail> {
             detailChecks++
@@ -210,9 +219,9 @@ class DriveDirectoryTest {
         }
     }
 
-    @Test fun deviceOnlyFieldsDoNotRepublishDetails() {
-        val reader = EmptyReader()
-        val replica = Replica(folder.root, reader)
+    @Test fun unchangedDataDoesNotRepublishRevisionsOrDetails() {
+        val scope = SampleScope()
+        val replica = Replica(folder.root, scope)
         val cloud = FakeDrive()
         repeat(2) {
             val drive = cloud.connect()
@@ -220,24 +229,25 @@ class DriveDirectoryTest {
             replica.exportDetails(drive)
             assertTrue(replica.status().success > 0)
         }
-        assertEquals(1, reader.detailChecks)
+        assertEquals("todo", cloud.revision?.str("scope"))
+        assertEquals(1, scope.detailChecks)
     }
 
     @Test fun failedDetailDoesNotBlockCommitOrOtherDetailsAndOnlyFailedKeysRetryAfterRestart() {
         val cloud = DetailDrive().apply { etag = null }
-        val reader = EmptyReader(listOf(
+        val scope = SampleScope(listOf(
             CloudDetail(listOf("待办"), "todo.list", "清单", "新内容"),
             CloudDetail(listOf("待办"), "todo.other", "其他", "旧内容")
         ))
-        val replica = Replica(folder.root, reader)
+        val replica = Replica(folder.root, scope)
         replica.run(cloud.drive)
         val committed = replica.status()
         assertTrue(committed.success > 0)
         assertTrue(committed.detailsPending)
-        assertEquals(0, reader.detailChecks)
+        assertEquals(0, scope.detailChecks)
         assertThrows(DriveIssue::class.java) { replica.exportDetails(cloud.drive) }
         assertEquals(listOf("todo.list", "todo.other"), cloud.listed)
-        val restarted = Replica(folder.root, reader)
+        val restarted = Replica(folder.root, scope)
         assertEquals(committed, restarted.status())
         cloud.etag = "\"file-rev-1\""
         restarted.exportDetails(cloud.drive)
@@ -248,11 +258,11 @@ class DriveDirectoryTest {
 
     @Test fun editDuringExportLeavesNewDataForTheNextPrimarySync() {
         val cloud = DetailDrive()
-        val reader = EmptyReader(listOf(
+        val scope = SampleScope(listOf(
             CloudDetail(listOf("待办"), "todo.other", "其他", "旧内容"),
             CloudDetail(listOf("待办"), "todo.list", "清单", "新内容")
         ))
-        val replica = Replica(folder.root, reader)
+        val replica = Replica(folder.root, scope)
         replica.run(cloud.drive)
         val committed = replica.status()
         assertThrows(LocalEdit::class.java) {
@@ -264,28 +274,26 @@ class DriveDirectoryTest {
     }
 
     @Test fun handoffFailuresLeavePrimarySyncAndPendingExportsIntact() {
-        val reader = object : EmptyReader() {
-            var failInbox = true
-            override fun receive(api: Handoff) {
-                if (failInbox) throw IllegalArgumentException("raw provider message")
-            }
+        val meals = object : SampleScope(id = "meals") {
+            var hasHint = false
             override fun exchange(files: CloudFiles) {
-                if (!failInbox) throw CloudIssue("交接未完成")
+                if (hasHint) throw CloudIssue("餐照交接未完成")
+                throw IllegalArgumentException("raw provider message")
             }
         }
-        val replica = Replica(folder.root, reader)
+        val replica = Replica(folder.root, meals)
         val drive = FakeDrive().connect()
         assertNull(replica.run(drive))
-        assertTrue(replica.run(drive)!!.startsWith("阅读收件未完成"))
-        reader.failInbox = false
-        assertEquals("交接未完成", replica.run(drive))
+        assertEquals("交接未完成，请检查表格和授权。", replica.run(drive))
+        meals.hasHint = true
+        assertEquals("餐照交接未完成", replica.run(drive))
         assertTrue(replica.status().success > 0)
         assertTrue(replica.status().detailsPending)
         replica.exportDetails(drive)
         assertFalse(replica.status().detailsPending)
     }
 
-    @Test fun httpFailuresAreNotReportedAsDamagedBooksOrLocalStorage() {
+    @Test fun httpFailuresUseTheSameHintAcrossGroups() {
         for ((code, reason, expected) in listOf(Triple(403, "storageQuotaExceeded", "云端空间"),
             Triple(403, "forbidden", "授权"), Triple(404, "notFound", "404"))) {
             val client = Drive.client().newBuilder().addInterceptor { chain ->
@@ -293,13 +301,13 @@ class DriveDirectoryTest {
                     .body("""{"error":{"message":"private","errors":[{"reason":"$reason"}]}}""".toResponseBody()).build()
             }.build()
             val error = assertThrows(DriveIssue::class.java) { Drive("synthetic", client) {}.identify() }
-            val hint = syncFailureHint(error, "reader")
+            val hint = syncFailureHint(error, "meals")
             assertTrue(hint.contains(expected))
             assertFalse(hint.contains("private"))
             assertEquals(hint, syncFailureHint(error, "todo"))
         }
-        assertTrue(syncFailureHint(SocketTimeoutException(), "reader").contains("超时"))
-        assertTrue(syncFailureHint(CloudCorruption(), "reader").contains("校验"))
+        assertTrue(syncFailureHint(SocketTimeoutException(), "meals").contains("超时"))
+        assertTrue(syncFailureHint(CloudCorruption(), "meals").contains("校验"))
     }
 
     @Test fun rootAliasWorksWithOpaqueOrMissingParentAndDelayedVisibility() {

@@ -77,11 +77,18 @@ class ToolboxUnitTests {
     }
 
     @Test fun removedPluginFallsBackWithoutEnablingDisabledPlugins() {
-        val old = decodeToolboxSettings("""{"lastPluginId":"gkd","fixedStartPluginId":"gkd","disabledPluginIds":["todo","reader","zai"]}""")
+        val old = decodeToolboxSettings("""{"lastPluginId":"retired","fixedStartPluginId":"retired","disabledPluginIds":["todo","retired","zai"]}""")
+        val installed = listOf("zai", "todo")
+        val disabled = old.withInstalledPlugins(installed)
+        assertEquals(setOf("zai", "todo"), disabled.disabledPluginIds)
+        val available = old.copy(disabledPluginIds = emptySet()).withInstalledPlugins(installed)
+        assertEquals("todo", available.lastPluginId)
+        assertEquals("todo", available.fixedStartPluginId)
+        assertEquals("zai", old.copy(disabledPluginIds = setOf("todo")).withInstalledPlugins(installed).lastPluginId)
         for (mode in listOf(ToolboxStartDestination.LAST_PLUGIN, ToolboxStartDestination.FIXED_PLUGIN)) {
-            val settings = old.copy(startDestination = mode)
-            assertEquals(ResolvedRoute.Hub, ToolboxRouter.resolveInitialRoute(settings, emptyList(), "gkd"))
-            assertEquals(ResolvedRoute.Plugin("reader"), ToolboxRouter.resolveInitialRoute(settings.copy(disabledPluginIds = emptySet()), listOf("reader")))
+            assertEquals(ResolvedRoute.Hub, ToolboxRouter.resolveInitialRoute(disabled.copy(startDestination = mode), emptyList(), "retired"))
+            assertEquals(ResolvedRoute.Plugin("todo"), ToolboxRouter.resolveInitialRoute(available.copy(startDestination = mode), installed))
+            assertEquals(ResolvedRoute.Plugin("todo"), ToolboxRouter.resolveInitialRoute(old.copy(startDestination = mode), installed, "retired"))
         }
     }
 
@@ -155,8 +162,8 @@ class ToolboxUnitTests {
     fun `ServiceLoader discovers all built-in plugins in deterministic order`() {
         val discovered = discoverBuiltInPlugins(javaClass.classLoader!!)
         val ids = discovered.map { it.id }
-        assertEquals(listOf("zai", "todo", "reader"), ids)
-        assertEquals(listOf("Zai", "待办", "阅读"), discovered.map { it.shortLabel })
+        assertEquals(listOf("zai", "todo"), ids)
+        assertEquals(listOf("Zai", "待办"), discovered.map { it.shortLabel })
         assertTrue(discovered.all { !it.isActivated })
         assertEquals(setOf(BuildConfig.VERSION_NAME), discovered.map { it.versionName }.toSet())
     }

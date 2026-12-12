@@ -26,7 +26,7 @@ class CloudSelectionTest {
     }
 
     @Test fun sameAccountKeepsSelectionButSwitchAndDisconnectRequireConsent() {
-        val chosen = restart(Selection().login(owner, "sealed").select(setOf("reader", "habits")))
+        val chosen = restart(Selection().login(owner, "sealed").select(setOf("meals", "habits")))
         val same = restart(chosen.login(owner, null))
         assertEquals(chosen.enabled, same.enabled)
         assertFalse(same.switching)
@@ -45,6 +45,8 @@ class CloudSelectionTest {
         assertThrows(CloudCorruption::class.java) { restart(Selection(connected = true)) }
         assertThrows(CloudCorruption::class.java) { restart(Selection("../x", true)) }
         assertEquals(setOf("todo"), restart(Selection(owner, true, setOf("todo", "../x"))).enabled)
+        assertTrue(restart(Selection(owner, true, setOf("retired"))).enabled.isEmpty())
+        assertEquals(setOf("todo", "habits", "meals"), restart(Selection(owner, true, setOf("retired", "habits", "todo", "meals"))).enabled)
         assertTrue(restart(Selection(owner, false, setOf("todo"))).enabled.isEmpty())
     }
 }

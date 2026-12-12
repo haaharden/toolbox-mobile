@@ -224,16 +224,13 @@ internal class Drive(
     fun collection(prefix: String, index: DriveIndex): CloudFiles {
         verify(identified && prefix.matches(Regex("[A-Za-z0-9-]+-")))
         val parent = directory(index,"_系统")
-        val bodies = when {
-            prefix == "ToolboxReader-v1-" -> directory(index,"阅读","正文")
-            prefix == "Toolbox-v1-meals-" -> directory(index,"饮食","照片")
-            else -> parent
-        }
+        val photos = if (prefix == "Toolbox-v1-meals-") directory(index,"饮食","照片") else null
+        fun parentFor(name: String) = if (name.startsWith("b-")) photos ?: throw CloudCorruption() else parent
         fun add(f: JsonObject) {
             val key = f.property("tb") ?: return
             if (!key.startsWith(prefix)) return
-            checkPrivate(f,if (key.startsWith(prefix+"b-")) bodies else parent)
             val name = key.removePrefix(prefix)
+            checkPrivate(f,parentFor(name))
             verify(name.matches(valid) && f.str("id").matches(validId))
             f["sha256Checksum"]?.let { verify(it.jsonPrimitive.content == name.drop(2)) }
             index.files[f.str("id")] = name
@@ -242,7 +239,7 @@ internal class Drive(
         if (page == null) {
             index.files.clear()
             index.cursor = json(send("drive/v3/changes/startPageToken")).str("startPageToken")
-            val files = setOf(parent,bodies).flatMap { listFiles("trashed = false and '$it' in parents") }
+            val files = listOfNotNull(parent,photos).flatMap { listFiles("trashed = false and '$it' in parents") }
             files.forEach(::add)
         } else {
             val seen = mutableSetOf<String>()
@@ -273,7 +270,7 @@ internal class Drive(
                     val id = index.files.entries.first { it.value == "b-$hash" }.key
                     verify(id.matches(validId))
                     val file = json(send("drive/v3/files/$id",mapOf("fields" to fields)))
-                    checkPrivate(file,bodies)
+                    checkPrivate(file,requireNotNull(photos))
                     verify(file.str("sha256Checksum") == hash && file.str("mimeType") == "image/jpeg")
                     return "https://drive.google.com/file/d/$id/view"
                 }
@@ -292,14 +289,11 @@ internal class Drive(
                 verify(name.matches(valid) && cloudHash(bytes) == name.drop(2))
                 if (name in index.files.values) return
                 val meta = buildJsonObject {
-                    val body = name.startsWith("b-") && bodies != parent
-                    val jpeg = prefix == "Toolbox-v1-meals-"
-                    val epub = bytes.size > 1 && bytes[0].toInt() == 80 && bytes[1].toInt() == 75
-                    if (body) {
-                        put("mimeType", if (jpeg) "image/jpeg" else if (epub) "application/epub+zip" else "text/plain")
-                        put("name",(if (jpeg) "餐照 " else "正文 ") + name.substring(2,14) + if (jpeg) ".jpg" else if (epub) ".epub" else ".txt")
+                    if (name.startsWith("b-")) {
+                        put("mimeType", "image/jpeg")
+                        put("name", "餐照 " + name.substring(2,14) + ".jpg")
                     } else put("name",prefix + name)
-                    putJsonArray("parents") { add(if (body) bodies else parent) }
+                    putJsonArray("parents") { add(parentFor(name)) }
                     putJsonObject("appProperties") { put("tb",prefix+name) }
                 }
                 index.files[upload(meta,bytes)] = name

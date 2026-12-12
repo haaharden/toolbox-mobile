@@ -21,10 +21,22 @@ data class ToolboxSettings(
 ) {
     fun isPluginEnabled(pluginId: String): Boolean = pluginId !in disabledPluginIds
 
+    fun withInstalledPlugins(installed: List<String>): ToolboxSettings {
+        val enabled = installed.filter(::isPluginEnabled)
+        val fallback = preferredFallback(enabled) ?: preferredFallback(installed).orEmpty()
+        return copy(
+            lastPluginId = lastPluginId.takeIf { it in installed } ?: fallback,
+            fixedStartPluginId = fixedStartPluginId.takeIf { it in installed } ?: fallback,
+            disabledPluginIds = disabledPluginIds.intersect(installed.toSet()),
+        )
+    }
+
     companion object {
         const val DEFAULT_UPDATE_REPO = "haaharden/toolbox-mobile"
     }
 }
+
+private fun preferredFallback(ids: List<String>) = if ("todo" in ids) "todo" else ids.firstOrNull()
 
 sealed interface ResolvedRoute {
     data object Hub : ResolvedRoute
@@ -43,22 +55,13 @@ object ToolboxRouter {
         if (claimedPluginId != null && claimedPluginId in enabledPluginIds) {
             return ResolvedRoute.Plugin(claimedPluginId)
         }
-        if (enabledPluginIds.isEmpty()) {
-            return ResolvedRoute.Hub
+        val target = when (settings.startDestination) {
+            ToolboxStartDestination.HUB -> return ResolvedRoute.Hub
+            ToolboxStartDestination.FIXED_PLUGIN -> settings.fixedStartPluginId
+            ToolboxStartDestination.LAST_PLUGIN -> settings.lastPluginId
         }
-        return when (settings.startDestination) {
-            ToolboxStartDestination.HUB -> ResolvedRoute.Hub
-            ToolboxStartDestination.FIXED_PLUGIN -> {
-                val target = settings.fixedStartPluginId.takeIf { it in enabledPluginIds }
-                    ?: enabledPluginIds.first()
-                ResolvedRoute.Plugin(target)
-            }
-            ToolboxStartDestination.LAST_PLUGIN -> {
-                val target = settings.lastPluginId.takeIf { it in enabledPluginIds }
-                    ?: enabledPluginIds.first()
-                ResolvedRoute.Plugin(target)
-            }
-        }
+        val pluginId = target.takeIf { it in enabledPluginIds } ?: preferredFallback(enabledPluginIds)
+        return if (pluginId == null) ResolvedRoute.Hub else ResolvedRoute.Plugin(pluginId)
     }
 }
 
@@ -84,6 +87,7 @@ class ToolboxSettingsStore(context: Context) {
 
     fun update(transform: (ToolboxSettings) -> ToolboxSettings) {
         val next = transform(_settings.value)
+        if (next == _settings.value) return
         _settings.value = next
         _themeMode.value = next.themeMode
         persist(next)

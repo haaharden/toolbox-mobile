@@ -11,8 +11,8 @@ import java.util.UUID
 
 private fun ToolboxApplication.checkTransferTarget() {
     check(!File(noBackupFilesDir, "drive/settings.json").exists() &&
-        plugins.none { it.id in setOf("todo", "reader") && it.isActivated }) {
-        "请在新安装后，首次进入待办、阅读和连接云同步前导入"
+        plugins.none { it.id == "todo" && it.isActivated }) {
+        "请在新安装后，首次进入待办和连接云同步前导入"
     }
     LocalArchive.checkEmpty(filesDir)
 }
@@ -32,13 +32,15 @@ internal fun LocalImport() {
             message = "正在校验备份，请留在此页"
             try {
                 app.checkTransferTarget()
-                val count = withContext(Dispatchers.IO) {
+                message = withContext(Dispatchers.IO) {
                     check(stage.mkdir())
                     val manifest = LocalArchive.read(checkNotNull(app.contentResolver.openInputStream(uri)), stage)
                     app.plugins.forEach { it.validateLocalBackup(stage) }
-                    manifest.count { it == '\n' }
+                    val count = manifest.count { it == '\n' }
+                    val skipped = LocalArchive.skippedFiles(manifest)
+                    if (skipped == 0) "已校验 $count 个文件"
+                    else "已校验 $count 个文件，将导入 ${count - skipped} 个文件，跳过 $skipped 个不支持的插件文件"
                 }
-                message = "已校验 $count 个文件"
                 confirm = stage
             } catch (e: CancellationException) {
                 throw e
@@ -50,7 +52,7 @@ internal fun LocalImport() {
             }
         }
     }
-    Text("仅限空白安装。请在首次使用待办、阅读或云同步之前导入。不会迁入账号和授权。", style = MaterialTheme.typography.bodySmall)
+    Text("仅限空白安装。请在首次使用待办或云同步之前导入。不会迁入账号和授权。", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = !busy && confirm == null, onClick = {
         select.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
     }) { Text("导入备份") }
@@ -69,7 +71,7 @@ internal fun LocalImport() {
                 message = try {
                     app.checkTransferTarget()
                     LocalArchive.install(app.filesDir, stage)
-                    "导入成功。请核对待办、餐照和书架，再按需连接云同步。"
+                    "导入成功。请核对待办与积分、习惯与反思、饮食与照片，再按需连接云同步。"
                 } catch (e: Exception) {
                     "导入未完成。" + (e.message ?: "请核对本机数据")
                 }

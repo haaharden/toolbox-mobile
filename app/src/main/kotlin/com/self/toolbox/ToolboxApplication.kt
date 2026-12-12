@@ -43,6 +43,7 @@ class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.plugi
         settingsStore = ToolboxSettingsStore(this)
         ToolboxShellComponents.init(this, services)
         plugins = discoverBuiltInPlugins(classLoader)
+        settingsStore.update { it.withInstalledPlugins(plugins.map { plugin -> plugin.id }) }
         val enabled = enabledPlugins()
         enabled.forEach { it.onRegisterServices(this, services) }
         DynamicShortcutSync.publish(this, enabled)
