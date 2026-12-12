@@ -162,15 +162,16 @@ internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
     override fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject {
         val shelf = Shelf(local)
         val names = files.names()
-        val source = storage.connection()
-        if (first && files.importMode == ImportMode.INCLUDE) require(source.optString("provider") == "dav" && source.optString("paused") != "done")
-        val dav = if (first && files.importMode == ImportMode.INCLUDE && source.optString("provider") == "dav" && source.optString("paused") != "done") {
+        val dav = if (first && files.importMode == ImportMode.INCLUDE) {
+            val source = storage.connection()
+            if (source.optString("provider") != "dav" || source.optString("paused") == "done")
+                throw MigrationIssue("未找到可迁入的原 WebDAV 书库，请核对原配置或取消迁移后只同步本机与 Drive")
             pending = source.getString("connection")
             storage.saveConnection(source.put("paused", "pending"))
             OldLibrary(source, files).also { dav ->
                 val original = Shelf(buildJsonObject { putJsonObject("books") {}; putJsonObject("revisions") {} })
                 dav.mergeInto(original)
-                require(dav.titles.isNotEmpty()) { "未找到可读的原书库" }
+                if (dav.titles.isEmpty()) throw MigrationIssue("未找到可读的原 WebDAV 书库，请核对旧目录后重试")
                 for ((id,book) in original.books) {
                     files.protect("b-$id",dav.read("b-$id"))
                     shelf.accept(book.jsonObject,original.revisions.getValue(id).jsonPrimitive.content)
@@ -200,7 +201,11 @@ internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
         }
         for ((id, book) in shelf.books) {
             val body = "b-$id"
-            if (body !in names) publish(id, body, (storage.read(body) as? String)?.let(::decode) ?: files.recover(body) ?: requireNotNull(dav).read(body))
+            if (body !in names) {
+                val bytes = (storage.read(body) as? String)?.let(::decode) ?: files.recover(body) ?: dav?.read(body)
+                    ?: throw MigrationIssue("书架缺少正文（${id.take(12)}），请在保有原书的设备上同步或重新导入原书")
+                publish(id, body, bytes)
+            }
             else if (restore != null || first && (id in local.getValue("books").jsonObject || dav?.titles?.contains(id) == true)) files.protect(body, files.read(body))
             if ("r-" + shelf.revisions.getValue(id).jsonPrimitive.content !in names) {
                 val raw = book.toString().toByteArray()

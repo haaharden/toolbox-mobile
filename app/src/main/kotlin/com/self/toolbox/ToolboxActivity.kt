@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -274,7 +275,9 @@ private fun ToolboxAppHost(
 
     val extendedColors = resolveToolboxExtendedColors(settings.themeMode)
     CompositionLocalProvider(LocalToolboxExtendedColors provides extendedColors) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        // Both routes are translucent during the crossfade. The system window can
+        // have the opposite theme when the user overrides it in Toolbox.
+        Box(modifier = Modifier.fillMaxSize().background(extendedColors.rail)) {
             AnimatedContent(
                 targetState = route,
                 transitionSpec = {

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import com.self.toolbox.pluginapi.*
 import kotlinx.coroutines.*
@@ -35,6 +36,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 
 private const val ORIGIN = "https://reader.toolbox.invalid/"
 private class ReaderBridge(private val storage: ReaderStorage, private val cloud: CloudAccess, private val settings: () -> Unit,
@@ -97,12 +99,20 @@ private class ReaderBridge(private val storage: ReaderStorage, private val cloud
     }
 }
 private fun jsonValue(value: Any): String = org.json.JSONArray().put(value).toString().let { it.substring(1,it.length-1) }
+
+// Apply the app theme before the parser sees any CSS. onPageFinished can be
+// several frames too late, especially on a cold WebView.
+internal fun readerIndex(asset: InputStream, dark: Boolean): InputStream =
+    asset.bufferedReader().use { it.readText() }
+        .replace("{{theme}}", if (dark) "dark" else "light").byteInputStream()
+
 private class OfflineClient(private val context: Context, private val theme: () -> String): WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
         val name = request.url.toString().removePrefix(ORIGIN)
         val type = mapOf("index.html" to "text/html", "reader.js" to "text/javascript", "theme.css" to "text/css", "reader.css" to "text/css")[name]
         if(request.method != "GET" || !request.url.toString().startsWith(ORIGIN) || type == null) return WebResourceResponse("text/plain","utf-8",403,"Forbidden",emptyMap(),ByteArrayInputStream(byteArrayOf()))
-        return WebResourceResponse(type,"utf-8",context.assets.open("reader/$name"))
+        val asset = context.assets.open("reader/$name")
+        return WebResourceResponse(type, "utf-8", if (name == "index.html") readerIndex(asset, theme() == "dark") else asset)
     }
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
     override fun onPageFinished(view: WebView, url: String) { if(url == ORIGIN+"index.html") view.evaluateJavascript("document.documentElement.className='${theme()}'",null) }
@@ -131,7 +141,7 @@ class ReaderPlugin: ToolboxPlugin {
         val dark = mode == ToolboxThemeMode.DARK || mode == ToolboxThemeMode.AMOLED || (mode == ToolboxThemeMode.SYSTEM && isSystemInDarkTheme())
         val theme by rememberUpdatedState(if(dark)"dark" else "light")
         var paper by remember { mutableStateOf("auto") }
-        val background = when (paper) {
+        val paperColor = when (paper) {
             "dark" -> Color(0xFF191919)
             "light" -> Color.White
             "sepia" -> Color(0xFFF3EAD7)
@@ -153,9 +163,10 @@ class ReaderPlugin: ToolboxPlugin {
         BackHandler(enabled = backEnabled) {
             webView?.evaluateJavascript("window.dispatchEvent(new Event('readerback'))", null)
         }
-        Box(Modifier.fillMaxSize().background(background).safeDrawingPadding()) {
+        Box(Modifier.fillMaxSize().background(paperColor).safeDrawingPadding()) {
             // The switcher shares the shelf header so the reading viewport can use all safe insets.
             AndroidView(modifier=Modifier.fillMaxSize(),factory={ context -> WebView(context).apply {
+                setBackgroundColor(paperColor.toArgb())
                 settings.javaScriptEnabled=true; settings.allowFileAccess=false; settings.allowContentAccess=false
                 settings.javaScriptCanOpenWindowsAutomatically=false; settings.setSupportMultipleWindows(false)
                 webViewClient=OfflineClient(context) { theme }
@@ -169,8 +180,9 @@ class ReaderPlugin: ToolboxPlugin {
                     this, { showSwitcher = it }, { backEnabled = it }, { paper = it }), "ReaderHost")
                 loadUrl(ORIGIN+"index.html")
             } }, update={
+                it.setBackgroundColor(paperColor.toArgb())
                 it.settings.textZoom = (fontScale * 100).toInt()
-                it.evaluateJavascript("document.documentElement.className='$theme'", null)
+                it.evaluateJavascript("if (document.documentElement) document.documentElement.className='$theme'", null)
             }, onRelease={
                 choose?.onReceiveValue(null)
                 choose = null

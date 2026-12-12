@@ -85,7 +85,15 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (first && hidden) {
             val old = drive.collection(scope.namespace,DriveIndex(),true)
             val keys = old.names().sorted()
-            verify(keys.isNotEmpty())
+            // Enabling a group did not guarantee a legacy upload. In particular,
+            // v1 could finish an empty reader sync without creating any files.
+            val legacy = File(root.parentFile, "${scope.id}.json")
+            if (legacy.isFile) {
+                val prior = wire.decodeFromString<Checkpoint>(legacy.readText())
+                if (!keys.toSet().containsAll(prior.index.files.values) ||
+                    (keys.isEmpty() && prior.success > 0 && scope.prefix == null))
+                    throw MigrationIssue("旧隐藏区缺少已同步的文件，请核对原账号和旧资料后重试")
+            }
             keys.forEach { staged[it] = retain("hidden",it,old.read(it)) }
         }
         val files = object : CloudFiles by destination {
@@ -124,8 +132,10 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         files.checkActive()
         val reset = !first && epoch > state.epoch
         val result = scope.reconcile(if (reset) remote.first() else local, remote, first, files, previous)
+        // The reader also returns device-only seen/removed lists for apply().
+        // Compare the same portable projection that snapshot() returns.
+        val merged = if (scope.prefix == null) result else JsonObject(result.filterKeys { it == "books" || it == "revisions" })
         if (staging) {
-            val merged = if (scope.prefix == null) result else JsonObject(result.filterKeys { it == "books" || it == "revisions" })
             archiveSource("merged",merged)
             backup(merged)
             val text = wire.encodeToString(inventory.toMap())
@@ -135,7 +145,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             val namesToPublish = staged.keys.sorted()
             namesToPublish.forEach { files.checkActive(); destination.put(it,files.read(it)) }
         }
-        val changed = result != local
+        val changed = merged != local
         if (changed && !first && previous == null) backup(local)
         if (previous != null) {
             val seq = (epoch.take(12).toLongOrNull() ?: 0) + 1

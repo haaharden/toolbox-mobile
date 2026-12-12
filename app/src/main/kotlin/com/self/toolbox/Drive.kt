@@ -14,6 +14,25 @@ import java.util.concurrent.TimeUnit
 
 internal class LoginRequired : Exception()
 internal class CloudCorruption : Exception()
+internal class DriveIssue(val hint: String, val retryable: Boolean = false) : Exception(hint)
+
+private fun httpIssue(code: Int, sheets: Boolean, error: ByteArray): DriveIssue {
+    val service = if (sheets) "Google 表格" else "Google Drive"
+    val reason = runCatching {
+        json(error).getValue("error").jsonObject.getValue("errors").jsonArray.first().jsonObject.str("reason")
+    }.getOrNull()
+    return when {
+        code == 429 || reason in setOf("rateLimitExceeded", "userRateLimitExceeded") ->
+            DriveIssue("$service 请求过于频繁（$code），稍后自动重试", true)
+        code >= 500 -> DriveIssue("$service 暂时不可用（$code），稍后自动重试", true)
+        reason == "storageQuotaExceeded" -> DriveIssue("Google Drive 空间不足，请释放云端空间后重试")
+        reason == "accessNotConfigured" -> DriveIssue("$service 接口未启用（$code），请联系应用维护者")
+        code == 403 -> DriveIssue("$service 拒绝访问（403），请核对账号和应用授权")
+        code == 404 -> DriveIssue("$service 找不到文件或无权读取（404），请核对原账号、文件和授权")
+        code == 412 -> DriveIssue("云端明细在同步期间发生变化，请重试")
+        else -> DriveIssue("$service 请求失败（$code），请重试")
+    }
+}
 internal fun verify(value: Boolean) { if (!value) throw CloudCorruption() }
 internal fun json(bytes: ByteArray) = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
 internal fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
@@ -48,7 +67,8 @@ internal class Drive(
                 capture?.invoke(response.header("ETag"))
                 if (response.isSuccessful) return requireNotNull(response.body).bytes().also { guard() }
                 if (response.code == 401) throw LoginRequired()
-                if (body != null || n == 2 || (response.code != 429 && response.code < 500)) error("Drive ${response.code}")
+                if (body != null || n == 2 || (response.code != 429 && response.code < 500))
+                    throw httpIssue(response.code, path.startsWith("sheets/"), response.peekBody(8192).bytes())
                 Thread.sleep((response.header("Retry-After")?.toLongOrNull()?.times(1000) ?: (500L shl n)).coerceIn(500, 30000))
             }
         }
@@ -57,9 +77,20 @@ internal class Drive(
     private val fields = "id,name,mimeType,parents,ownedByMe,shared,trashed,capabilities(canEdit),appProperties,sha256Checksum"
     private fun JsonObject.property(key: String) = get("appProperties")?.jsonObject?.get(key)?.jsonPrimitive?.content
     private fun checkPrivate(file: JsonObject, parent: String) {
-        verify(file.str("id").matches(validId) && file.getValue("parents").jsonArray.single().jsonPrimitive.content == parent &&
-            file.str("shared") == "false" && file.str("ownedByMe") == "true" && file.str("trashed") == "false" &&
-            file.getValue("capabilities").jsonObject.str("canEdit") == "true")
+        verify(file.str("id").matches(validId))
+        if (file["shared"] != JsonPrimitive(false) || file["ownedByMe"] != JsonPrimitive(true) ||
+            file["trashed"] != JsonPrimitive(false) || file["capabilities"]?.jsonObject?.get("canEdit") != JsonPrimitive(true))
+            throw DriveIssue("云端同步目录或文件不再是本人可编辑的私人资料，请核对共享和权限")
+        // drive.file may hide root metadata. A scoped query proves membership even
+        // when the API returns an opaque parent ID or omits parents altogether.
+        if (parent == "root") {
+            val key = file.property("tb") ?: throw CloudCorruption()
+            verify(key.matches(Regex("[a-zA-Z0-9._-]+")))
+            val atRoot = listFiles("trashed = false and 'root' in parents and appProperties has { key='tb' and value='$key' }")
+            if (atRoot.singleOrNull()?.str("id") != file.str("id"))
+                throw DriveIssue("无法确认 Toolbox 位于我的云端硬盘根目录，请核对位置后重试")
+        } else if (file["parents"]?.jsonArray?.singleOrNull()?.jsonPrimitive?.content != parent)
+            throw DriveIssue("云端同步目录或文件的位置已变，请核对原目录后重试")
     }
     private fun listFiles(q: String, space: String = "drive"): List<JsonObject> = buildList {
         var page: String? = null
@@ -95,14 +126,24 @@ internal class Drive(
                 meta.toString().toRequestBody("application/json".toMediaType()))).str("id")
             matches = listFiles(query)
         }
-        val file = matches.single()
+        // The search index can lag behind a successful create. Retry only the
+        // lookup and never issue a second create for a known ID.
+        for (delay in listOf(250L, 750L, 1500L)) {
+            if (matches.isNotEmpty()) break
+            guard()
+            Thread.sleep(delay)
+            matches = listFiles(query)
+        }
+        if (matches.isEmpty()) throw DriveIssue("暂时找不到云端的「$name」，请核对文件位置和授权后重试")
+        val file = matches.singleOrNull() ?: throw DriveIssue("云端有多个「$name」或重复的同步标识，请核对后重试")
+        if ((expected != null && expected != file.str("id")) || file.property("tb") != key || file.str("mimeType") != mime)
+            throw DriveIssue("云端的「$name」与原同步文件不匹配，请核对同名文件和账号")
         checkPrivate(file,parent)
-        verify((expected == null || expected == file.str("id")) && file.property("tb") == key && file.str("mimeType") == mime)
         index.pins[key] = file.str("id")
         return file
     }
     fun directory(index: DriveIndex, vararg parts: String): String {
-        var parent = json(send("drive/v3/files/root",mapOf("fields" to "id"))).str("id")
+        var parent = "root"
         var key = "v2"
         for (name in listOf("Toolbox") + parts) {
             key += "." + cloudHash(name.toByteArray()).take(12)
@@ -122,7 +163,8 @@ internal class Drive(
             val current = json(send("drive/v3/files/$id",mapOf("fields" to fields),capture = { tag = it }))
             checkPrivate(current,parent)
             verify(current.str("sha256Checksum") == file.str("sha256Checksum"))
-            upload(buildJsonObject { putJsonObject("appProperties") { put("tb",key); put("digest",digest) } },bytes,"/$id",requireNotNull(tag))
+            val etag = tag ?: throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，请稍后重试")
+            upload(buildJsonObject { putJsonObject("appProperties") { put("tb",key); put("digest",digest) } },bytes,"/$id",etag)
             verify(cloudHash(download(id)) == digest)
         }
     }

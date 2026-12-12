@@ -68,6 +68,26 @@ internal data class CloudState(val connected: Boolean = false, val legacy: Boole
     val pending: Boolean = false, val busy: String? = null, val error: String? = null,
     val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList())
 
+internal fun syncFailureHint(error: Exception, group: String? = null): String = when (error) {
+    is LoginRequired -> "授权失效或账号有变，请重新连接原账号"
+    is DriveIssue -> error.hint
+    is MigrationIssue -> error.hint
+    is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
+    is java.net.UnknownHostException, is java.net.SocketException, is javax.net.ssl.SSLException ->
+        "无法连接同步服务，请检查网络后重试"
+    is java.io.IOException -> if (group == null) "连接失败，联网后重试" else "同步读写中断，请检查网络和本机可用空间后重试"
+    is CloudCorruption -> "同步文件或记录校验失败，已保留本机数据"
+    is kotlinx.serialization.SerializationException -> "无法解析同步记录，请核对记录格式和应用版本"
+    is SecurityException -> "没有读取同步资料的权限，请核对应用授权"
+    else -> when (group) {
+        "reader" -> "未能合并书架，请核对阅读记录和收件内容后重试"
+        null -> "未能连接同步服务，请重新登录后重试"
+        else -> "未能合并同步记录，请核对本机资料后重试"
+    }
+}
+
+private fun Exception.canRetry() = this is java.io.IOException || (this is DriveIssue && retryable)
+
 internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val root = File(app.noBackupFilesDir, "drive")
     private val prefs = File(root, "settings.json")
@@ -306,13 +326,8 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                         null
                     } catch (e: Exception) {
                         if (e is LoginRequired || e is CancellationException) throw e
-                        if (e is java.io.IOException) retryable = true
-                        when {
-                            e is MigrationIssue -> e.hint
-                            a.id == "reader" -> "书库或正文未通过校验。请核对原书、收件内容及读取权限，补齐后重试。"
-                            e is CloudCorruption -> "文件校验失败，已保留原数据"
-                            else -> "同步未完成，请检查网络和可用空间后重试"
-                        }
+                        if (e.canRetry()) retryable = true
+                        syncFailureHint(e, a.id)
                     }
                     if (generation != version) return@withLock
                     val (success, history) = runCatching { store.status() }.getOrDefault(0L to emptyList())
@@ -323,9 +338,9 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                 }
             } catch (e: Exception) {
                 if (version == generation) {
-                    retryable = e is java.io.IOException
+                    retryable = e.canRetry()
                     expired = e is LoginRequired
-                    state.update { it.copy(pending = true, error = if (expired) "授权失效或账号有变，请重新连接原账号" else "连接失败，联网后重试") }
+                    state.update { it.copy(pending = true, error = syncFailureHint(e)) }
                 }
             } finally {
                 state.update { s -> s.copy(busy = null, pending = s.pending || s.rows.any { it.enabled && it.error != null }) }
