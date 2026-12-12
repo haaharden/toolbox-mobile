@@ -1,6 +1,7 @@
 package com.self.toolbox
 
 import com.self.toolbox.pluginapi.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -19,11 +20,17 @@ internal fun File.atomic(text: String) {
     } finally { tmp.delete() }
 }
 @Serializable internal data class Version(val time: Long, val digest: String, val detail: String, val json: String)
+internal data class ReplicaStatus(val success: Long = 0L, val history: List<Version> = emptyList(), val detailsPending: Boolean = false)
+internal class LocalEdit : Exception()
+internal fun Exception.stopsExportBatch() = this is LoginRequired || this is java.io.IOException ||
+    (this is DriveIssue && serviceUnavailable)
 @Serializable private data class Node(val v: Int, val scope: String, val epoch: String, val parents: List<String>, val data: JsonObject)
 @Serializable private data class Checkpoint(
     val index: DriveIndex = DriveIndex(), val nodes: MutableMap<String, Node> = mutableMapOf(),
     var epoch: String = "", var fingerprint: String = "", var success: Long = 0,
     var retired: Set<String> = emptySet(),
+    // null queues the entire current projection. After a partial export, only failed keys remain.
+    var pendingDetails: Set<String>? = emptySet(),
 )
 internal val CloudScope.namespace get() = prefix ?: "Toolbox-v1-$id-"
 internal class Replica(private val root: File, private val scope: CloudScope) {
@@ -34,13 +41,16 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (!versions.exists()) return emptyList()
         return wire.decodeFromString<List<Version>>(versions.readText()).onEach { verify(cloudHash(it.json.toByteArray()) == it.digest) }
     }
-    fun status() = state().success to history().map { it.copy(json = "") }
-    private fun backup(data: JsonObject, label: String = "") {
+    fun status(): ReplicaStatus {
+        val state = state()
+        return ReplicaStatus(state.success, history().map { it.copy(json = "") }, state.pendingDetails?.isEmpty() != true)
+    }
+    private fun backup(data: JsonObject) {
         val saved = history()
         val text = data.toString()
         val digest = cloudHash(text.toByteArray())
         if (saved.firstOrNull()?.digest == digest) return
-        val version = Version(System.currentTimeMillis(), digest, label + scope.describe(data), text)
+        val version = Version(System.currentTimeMillis(), digest, scope.describe(data), text)
         versions.atomic(wire.encodeToString((listOf(version) + saved).take(20)))
         verify(history().first().digest == digest)
     }
@@ -59,16 +69,30 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         verify(cloudHash(target.readBytes()) == name.drop(2))
         return target
     }
-    fun run(drive: Drive, restore: String? = null, mode: ImportMode = ImportMode.AUTO, hidden: Boolean = false) {
+    /** Return any optional handoff warning separately from a failed primary sync. */
+    fun run(drive: Drive, restore: String? = null): String? {
         val state = state()
         val first = state.success == 0L
         val previous = restore?.let { key -> Json.parseToJsonElement(history().first { it.digest == key }.json).jsonObject }
-        val include = mode == ImportMode.INCLUDE && scope.optionalImport
         val destination = drive.collection(scope.namespace, state.index)
-        if (!first && previous == null && scope.id == "reader") destination.handoff?.let(scope::receive)
+        var handoffWarning: String? = null
+        fun handoff(action: () -> Unit) {
+            try {
+                action()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                destination.checkActive()
+                handoffWarning = when {
+                    e is CloudIssue -> e.hint
+                    scope.id == "reader" -> "阅读收件未完成，请检查收件表内容和授权。"
+                    else -> "交接未完成，请检查表格和授权。"
+                }
+            }
+        }
+        if (!first && previous == null && scope.id == "reader") handoff { destination.handoff?.let(scope::receive) }
         val local = scope.snapshot()
-        if (first || include || previous != null) backup(local)
-        val staging = first || include || previous != null
+        val staging = first || previous != null
+        if (staging) backup(local)
         val staged = mutableMapOf<String,File>()
         val inventory = sortedMapOf<String,Long>()
         fun retain(source: String, name: String, bytes: ByteArray): File {
@@ -76,26 +100,11 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             return preserve(source,name,bytes).also { inventory["$source/$name"] = it.length() }
         }
         fun archiveSource(source: String, data: JsonObject) {
-            require(source in setOf("local","github","webdav","merged","device"))
+            require(source in setOf("local","merged","device"))
             val bytes = data.toString().toByteArray()
             retain(source,"r-" + cloudHash(bytes),bytes)
-            if (source == "github" || source == "webdav") backup(data, if (source == "github") "旧 GitHub · " else "旧 WebDAV · ")
         }
         if (staging) archiveSource("local",local)
-        if (first && hidden) {
-            val old = drive.collection(scope.namespace,DriveIndex(),true)
-            val keys = old.names().sorted()
-            // Enabling a group did not guarantee a legacy upload. In particular,
-            // v1 could finish an empty reader sync without creating any files.
-            val legacy = File(root.parentFile, "${scope.id}.json")
-            if (legacy.isFile) {
-                val prior = wire.decodeFromString<Checkpoint>(legacy.readText())
-                if (!keys.toSet().containsAll(prior.index.files.values) ||
-                    (keys.isEmpty() && prior.success > 0 && scope.prefix == null))
-                    throw MigrationIssue("旧隐藏区缺少已同步的文件，请核对原账号和旧资料后重试")
-            }
-            keys.forEach { staged[it] = retain("hidden",it,old.read(it)) }
-        }
         val files = object : CloudFiles by destination {
             override fun names() = destination.names() + staged.keys
             override fun read(name: String): ByteArray = (staged[name]?.readBytes() ?: destination.read(name)).also {
@@ -108,10 +117,9 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             override fun protect(name: String, bytes: ByteArray) { retain("source",name,bytes) }
             override fun recover(name: String): ByteArray? {
                 verify(name.matches(Regex("b-[a-f0-9]{64}")))
-                return listOf("local","hidden","source").map { File(root, "${scope.id}-backup/$it/$name") }
+                return listOf("local","source").map { File(root, "${scope.id}-backup/$it/$name") }
                     .firstOrNull { it.isFile }?.readBytes()?.also { verify(cloudHash(it) == name.drop(2)) }
             }
-            override val importMode = mode
         }
         val names = files.names().filter { it.startsWith("r-") }
         val parents = state.retired.toMutableSet()
@@ -151,8 +159,8 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             val seq = (epoch.take(12).toLongOrNull() ?: 0) + 1
             epoch = seq.toString().padStart(12, '0') + "-" + UUID.randomUUID().toString().replace("-", "")
         }
-        val dirty = first || include || cloudHash(local.toString().toByteArray()) != state.fingerprint
-        if (scope.prefix == null && (previous != null || ((!reset || include) && dirty && result !in remote))) {
+        val dirty = first || cloudHash(local.toString().toByteArray()) != state.fingerprint
+        if (scope.prefix == null && (previous != null || (!reset && dirty && result !in remote))) {
             val node = Node(1, scope.id, epoch, heads, result)
             val bytes = wire.encodeToString(node).toByteArray()
             val key = "r-" + cloudHash(bytes)
@@ -168,21 +176,53 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (changed && scope.prefix == null) backup(result)
         files.checkActive()
         val saved = scope.apply(local, result, files::checkActive)
-        verify(saved == scope.snapshot())
+        if (saved != scope.snapshot()) throw LocalEdit()
         files.checkActive()
-        if (first || dirty || changed || previous != null) (scope.details(saved) + scope.attachmentDetails(saved,state.index.files)).forEach {
-            drive.detail(state.index,it.path,it.key,it.title,it.content)
-        }
+        if (dirty || changed || previous != null) state.pendingDetails = null
         state.fingerprint = cloudHash(saved.toString().toByteArray())
         state.epoch = epoch
         state.success = System.currentTimeMillis()
         if (first || changed || dirty) backup(saved)
         files.checkActive()
         checkpoint.atomic(wire.encodeToString(state))
-        scope.committed()
-        if (!first && previous == null) {
+        if (!first && previous == null) handoff {
+            val pins = state.index.pins.toMap()
             scope.exchange(files)
-            checkpoint.atomic(wire.encodeToString(state))
+            files.checkActive()
+            if (pins != state.index.pins) checkpoint.atomic(wire.encodeToString(state))
         }
+        return handoffWarning
+    }
+
+    /** Run only after the primary checkpoints are durable. A retry never reapplies business data. */
+    fun exportDetails(drive: Drive, hasEdits: () -> Boolean = { false }) {
+        val state = state()
+        val pending = state.pendingDetails
+        if (pending?.isEmpty() == true) return
+        val saved = scope.snapshot()
+        if (cloudHash(saved.toString().toByteArray()) != state.fingerprint) throw LocalEdit()
+        val docs = (scope.details(saved) + scope.attachmentDetails(saved, state.index.files))
+            .filter { pending == null || it.key in pending }
+        val remaining = docs.mapTo(mutableSetOf()) { it.key }
+        verify(remaining.size == docs.size)
+        var failure: Exception? = null
+        for (doc in docs) {
+            if (hasEdits()) throw LocalEdit()
+            try {
+                drive.detail(state.index, doc.path, doc.key, doc.title, doc.content)
+                remaining.remove(doc.key)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // A conflict affects one file. Connection and authorization failures affect the whole batch.
+                if (e.stopsExportBatch()) {
+                    failure = e
+                    break
+                }
+                if (failure == null || e is DriveIssue && e.retryable) failure = e
+            }
+        }
+        state.pendingDetails = remaining
+        checkpoint.atomic(wire.encodeToString(state))
+        failure?.let { throw it }
     }
 }

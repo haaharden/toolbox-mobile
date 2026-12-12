@@ -39,13 +39,13 @@ class DotExchangeTest {
             assertTrue(pending.isEmpty())
             val id = repo.addCapturedMeal(MealType.DINNER,bytes,note="=只是文字",idOverride="new").id
             fun normalize() {
-                val adapter = MealCloud({repo}) { emptyList() }
+                val adapter = MealCloud { repo }
                 val before = adapter.snapshot()
                 adapter.apply(before,adapter.reconcile(before,emptyList(),false,files,null)) {}
             }
             normalize()
             tables.denied=true
-            assertTrue(runCatching { DotExchange(repo,tables).run() }.exceptionOrNull() is MigrationIssue)
+            assertTrue(runCatching { DotExchange(repo,tables).run() }.exceptionOrNull() is CloudIssue)
             tables.denied=false
             repo = MealRepository(dir).apply { activeOwner = { tables.owner } }
             val exchange = DotExchange(repo,tables)

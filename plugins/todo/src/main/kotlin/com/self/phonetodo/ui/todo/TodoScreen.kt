@@ -733,7 +733,7 @@ private fun TodoPaperRow(
     val effectiveLocalDate = remember(effectiveDay) { PlannerEngine.parseDayKeyOrNull(effectiveDay) }
     val isOverdueDay = !task.done && effectiveLocalDate != null && effectiveLocalDate.isBefore(todayDate)
     val overdueText = remember(isOverdueDay, effectiveLocalDate, todayDate) {
-        if (!isOverdueDay || effectiveLocalDate == null) null
+        if (!isOverdueDay) null
         else {
             val days = ChronoUnit.DAYS.between(effectiveLocalDate, todayDate)
             when {

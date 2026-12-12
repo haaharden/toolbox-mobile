@@ -49,8 +49,6 @@ data class AppSettings(
     val memoTidyThreshold: Int = 20,
     val memoTidyMaxDays: Int = 7,
     val memoLastRemindedDay: String = "",
-    // The previous repository location is used only for explicit migration.
-    val githubSyncRepo: String = "",
     val focusTracker: FocusTracker = FocusTracker(),
     val reflectionReminderTime: String? = null,
     val reflectionRemindedOn: String? = null,
@@ -60,8 +58,6 @@ data class AppSettings(
     val mealLunchTime: String? = "12:00",
     val mealDinnerTime: String? = "18:30",
     val mealRemindedOn: Map<String, String> = emptyMap(),
-    val mealSyncRepo: String = "haaharden/health-meals",
-    val customPointsMigrated: Boolean = false,
 ) {
     fun mealReminderTime(type: MealType): String? = when (type) {
         MealType.BREAKFAST -> mealBreakfastTime

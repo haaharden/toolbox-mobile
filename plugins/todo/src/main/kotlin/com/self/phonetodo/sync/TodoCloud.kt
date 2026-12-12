@@ -8,20 +8,19 @@ import com.self.toolbox.pluginapi.CloudScope
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.*
 
-private val codec = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 internal fun splitTodos(data: TodoData, habits: Boolean): JsonObject {
     val portable = data.copy(inboxCollapsed = false, categories = data.categories.map { it.copy(collapsed = false) })
-    return JsonObject(codec.encodeToJsonElement(portable).jsonObject.filterKeys {
+    return JsonObject(todoCodec.encodeToJsonElement(portable).jsonObject.filterKeys {
         if (habits) it == "version" || it == "habits" else it != "habits"
     })
 }
 internal fun mergeProjection(habits: Boolean, local: JsonObject, heads: List<JsonObject>, now: Long): JsonObject {
     fun <T> mergePart(key: String, serializer: KSerializer<T>, empty: T, merge: (T, T, Long) -> T): JsonObject {
-        fun decode(doc: JsonObject) = GithubSyncManager.decodeRemote(doc.getValue(key).jsonObject, serializer, empty)
+        fun decode(doc: JsonObject) = decodeRemote(doc.getValue(key).jsonObject, serializer, empty)
         var data = decode(local)
         heads.forEach { data = merge(data, decode(it), now) }
-        var encoded = codec.encodeToJsonElement(serializer, data)
-        for (doc in listOf(local) + heads) encoded = GithubSyncManager.preserveRemoteFields(encoded, doc[key])
+        var encoded = todoCodec.encodeToJsonElement(serializer, data)
+        for (doc in listOf(local) + heads) encoded = preserveRemoteFields(encoded, doc[key])
         return encoded.jsonObject
     }
     return buildJsonObject {
@@ -36,8 +35,7 @@ internal fun mergeProjection(habits: Boolean, local: JsonObject, heads: List<Jso
 }
 
 class TodoStores(val todoRepository: TodoRepository, val journalRepository: JournalRepository,
-    val thoughtRepository: ThoughtRepository, val rewardRepository: RewardRepository,
-    val legacy: (Boolean) -> JsonObject? = { null })
+    val thoughtRepository: ThoughtRepository, val rewardRepository: RewardRepository)
 
 class TodoCloud(stores: () -> TodoStores, private val habits: Boolean) : CloudScope {
     private val plugin by lazy(stores)
@@ -45,10 +43,10 @@ class TodoCloud(stores: () -> TodoStores, private val habits: Boolean) : CloudSc
     override val title = if (habits) "习惯与反思" else "待办与积分"
     override fun snapshot() = buildJsonObject {
         put("todos", splitTodos(plugin.todoRepository.data.value, habits))
-        if (habits) put("journals", codec.encodeToJsonElement(plugin.journalRepository.data.value))
+        if (habits) put("journals", todoCodec.encodeToJsonElement(plugin.journalRepository.data.value))
         else {
-            put("thoughts", codec.encodeToJsonElement(plugin.thoughtRepository.data.value))
-            put("rewards", codec.encodeToJsonElement(plugin.rewardRepository.data.value))
+            put("thoughts", todoCodec.encodeToJsonElement(plugin.thoughtRepository.data.value))
+            put("rewards", todoCodec.encodeToJsonElement(plugin.rewardRepository.data.value))
         }
     }
     override fun describe(data: JsonObject): String {
@@ -61,14 +59,8 @@ class TodoCloud(stores: () -> TodoStores, private val habits: Boolean) : CloudSc
             val todo = head.getValue("todos").jsonObject
             require(if (habits) todo["habits"] is JsonArray else "habits" !in todo && todo["todos"] is JsonArray)
         }
-        val legacy = try {
-            if (first && files.importMode == com.self.toolbox.pluginapi.ImportMode.INCLUDE) plugin.legacy(habits) else null
-        } catch (_: Exception) {
-            throw com.self.toolbox.pluginapi.MigrationIssue("无法读取旧 GitHub 仓库，请核对旧授权或取消迁移后仅同步本机资料")
-        }
         files.checkActive()
-        if (legacy != null) files.archive("github",mergeProjection(habits,legacy,emptyList(),0L))
-        return mergeProjection(habits, restore ?: local, if (restore != null) emptyList() else listOfNotNull(legacy) + heads, System.currentTimeMillis())
+        return mergeProjection(habits, restore ?: local, if (restore != null) emptyList() else heads, System.currentTimeMillis())
     }
     override fun details(data: JsonObject): List<com.self.toolbox.pluginapi.CloudDetail> {
         fun canonical(v: JsonElement): String = when(v) {
@@ -101,25 +93,25 @@ class TodoCloud(stores: () -> TodoStores, private val habits: Boolean) : CloudSc
         val thoughts = thoughtRepository.data.value
         val rewards = rewardRepository.data.value
         check(before == snapshot())
-        val incoming = codec.decodeFromJsonElement<TodoData>(result.getValue("todos"))
+        val incoming = todoCodec.decodeFromJsonElement<TodoData>(result.getValue("todos"))
         val folded = todos.categories.associate { it.id to it.collapsed }
         val next = if (habits) todos.copy(habits = incoming.habits) else incoming.copy(habits = todos.habits,
             inboxCollapsed = todos.inboxCollapsed, categories = incoming.categories.map { it.copy(collapsed = folded[it.id] ?: false) })
         if (habits) {
-            val value = codec.decodeFromJsonElement<JournalData>(result.getValue("journals"))
+            val value = todoCodec.decodeFromJsonElement<JournalData>(result.getValue("journals"))
             checkActive()
             todoRepository.driveReplace(todos, next)
             journalRepository.driveReplace(journal, value)
-            buildJsonObject { put("todos", splitTodos(next, true)); put("journals", codec.encodeToJsonElement(value)) }
+            buildJsonObject { put("todos", splitTodos(next, true)); put("journals", todoCodec.encodeToJsonElement(value)) }
         } else {
-            val messages = codec.decodeFromJsonElement<ThoughtData>(result.getValue("thoughts"))
-            val balance = codec.decodeFromJsonElement<RewardData>(result.getValue("rewards"))
+            val messages = todoCodec.decodeFromJsonElement<ThoughtData>(result.getValue("thoughts"))
+            val balance = todoCodec.decodeFromJsonElement<RewardData>(result.getValue("rewards"))
             checkActive()
             todoRepository.driveReplace(todos, next)
             thoughtRepository.driveReplace(thoughts, messages)
             rewardRepository.driveReplace(rewards, balance)
             buildJsonObject {
-                put("todos", splitTodos(next, false)); put("thoughts", codec.encodeToJsonElement(messages)); put("rewards", codec.encodeToJsonElement(balance))
+                put("todos", splitTodos(next, false)); put("thoughts", todoCodec.encodeToJsonElement(messages)); put("rewards", todoCodec.encodeToJsonElement(balance))
             }
         }
     }

@@ -408,7 +408,7 @@ object NotificationHelper {
     /**
      * Dismisses already-posted status-bar reminder notifications (and any active strong-alert audio/overlay)
      * whose todo has been completed (including recurring "complete this cycle"), finished permanently,
-     * deleted, snoozed, rescheduled, or cleared — whether locally or via cross-device GitHub sync.
+     * deleted, snoozed, rescheduled, or cleared — whether locally or via cross-device Drive sync.
      */
     fun cancelStaleReminderNotifications(context: Context, data: TodoData) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

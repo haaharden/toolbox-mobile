@@ -1,22 +1,14 @@
 package com.self.phonetodo.data
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import com.self.phonetodo.model.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
-class SettingsRepository internal constructor(private val dataDir: File) {
+class SettingsRepository internal constructor(dataDir: File) {
     constructor(context: Context) : this(File(context.filesDir, "phone-todo-data"))
 
     private val json = Json {
@@ -27,15 +19,9 @@ class SettingsRepository internal constructor(private val dataDir: File) {
 
     private val lock = Any()
     private val store = DurableJsonFile(File(dataDir.apply { mkdirs() }, "settings.json"), json, AppSettings.serializer())
-    private val githubTokenFile = File(dataDir, "github_token.enc")
 
     private val _settings = MutableStateFlow(store.load() ?: AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
-
-    init {
-        // Clean up any legacy Google OAuth token cache file from older versions
-        runCatching { File(dataDir, "oauth_tokens.enc").delete() }
-    }
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings {
         synchronized(lock) {
@@ -65,7 +51,7 @@ class SettingsRepository internal constructor(private val dataDir: File) {
 
     /**
      * Rearms device-local `reflectionRemindedOn` when `journals.reflectionReminderTime` changes
-     * (either locally or via GitHub sync) to a new, still-future time today.
+     * (either locally or via Drive sync) to a new, still-future time today.
      */
     fun rearmReflectionIfFuture(
         previousTime: String?,
@@ -146,44 +132,4 @@ class SettingsRepository internal constructor(private val dataDir: File) {
             settings.copy(focusTracker = edit(tracker))
         }
     }
-
-    // --- Encrypted GitHub PAT Storage via Android Keystore AES-256-GCM ---
-
-    private fun getOrCreateKey(): SecretKey {
-        val alias = "phone_todo_sync_key_v1"
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(
-                alias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return gen.generateKey()
-    }
-
-    private fun decryptSecretFromFile(target: File): String {
-        if (!target.exists()) return ""
-        return runCatching {
-            val parts = target.readText(Charsets.UTF_8).split(":")
-            if (parts.size != 2) return ""
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val enc = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(enc), Charsets.UTF_8).trim()
-        }.getOrElse { "" }
-    }
-
-    fun loadGithubToken(): String = synchronized(lock) {
-        decryptSecretFromFile(githubTokenFile)
-    }
-
-    fun hasGithubToken(): Boolean = loadGithubToken().isNotBlank()
-
 }

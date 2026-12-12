@@ -84,7 +84,7 @@ class ZaiPlugin internal constructor(
     override val subtitle: String = "个人 AI 对话与手机自动化操控"
     override val icon = Icons.Rounded.AutoAwesome
     override val accentColor: Color = Color(0xFFC4613C)
-    override val versionName: String = BuildConfig.PLUGIN_VERSION
+    override val versionName: String = BuildConfig.VERSION_NAME
     override val order: Int = 10
 
     override val shortcuts: List<PluginShortcut> = listOf(

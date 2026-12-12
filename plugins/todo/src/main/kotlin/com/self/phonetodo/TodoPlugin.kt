@@ -121,8 +121,6 @@ import com.self.phonetodo.reminder.ReminderScheduler
 import com.self.phonetodo.reminder.StrongAlertActivityDelegate
 import com.self.phonetodo.service.TodoBackgroundServiceController
 import com.self.phonetodo.service.TodoBootBroadcastDelegate
-import com.self.phonetodo.sync.GithubSyncManager
-import com.self.phonetodo.sync.MealSyncManager
 import com.self.phonetodo.ui.components.EditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.TodoHaptics
@@ -192,30 +190,45 @@ private data class ActionBannerState(
 /**
  * Fully self-contained, lazily-activated Toolbox plugin for decoupled Todos (Today/All),
  * Personal Plans (Goals/Projects), Habits, Memos with tidy reminders, Usage Rhythm,
- * GitHub sync & Glance widget.
+ * Google Drive sync & Glance widget.
  *
  * Discovered automatically via `META-INF/services/com.self.toolbox.pluginapi.ToolboxPlugin`.
  */
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
+    override fun validateLocalBackup(root: File) {
+        val dir = File(root, "phone-todo-data")
+        fun <T> validate(name: String, serializer: kotlinx.serialization.KSerializer<T>) {
+            val file = File(dir, name)
+            if (!file.isFile) return
+            val text = file.readText()
+            com.self.phonetodo.domain.validateJsonDocument(text)
+            kotlinx.serialization.json.Json.decodeFromString(serializer, text)
+        }
+        validate("data.json", com.self.phonetodo.model.TodoData.serializer())
+        validate("rewards.json", com.self.phonetodo.model.RewardData.serializer())
+        validate("thoughts.json", com.self.phonetodo.model.ThoughtData.serializer())
+        validate("journals.json", com.self.phonetodo.model.JournalData.serializer())
+        validate("meals/meals.json", com.self.phonetodo.model.MealData.serializer())
+    }
 
     private val cloud get() = (appRef as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
     private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true
     override fun cloudScopes(app: Application, storage: com.self.toolbox.pluginapi.PluginStorageSandbox) = listOf(
         com.self.phonetodo.sync.TodoCloud(::stores, false), com.self.phonetodo.sync.TodoCloud(::stores, true),
-        com.self.phonetodo.sync.MealCloud({
+        com.self.phonetodo.sync.MealCloud {
             onActivate(app)
             mealRepository
-        }) { mealSyncManager.legacy(it) },
+        },
     )
     private fun stores() = com.self.phonetodo.sync.TodoStores(requireTodoRepository(), journalRepository, thoughtRepository,
-        rewardRepository, githubSyncManager::legacy)
+        rewardRepository)
     override val id: String = PLUGIN_ID
     override val displayName: String = "待办与规划"
     override val shortLabel: String = "待办"
     override val subtitle: String = "待办、规划、饮食、反思、思考与积分"
     override val icon = Icons.Rounded.CheckCircleOutline
     override val accentColor: Color = Color(0xFF227854)
-    override val versionName: String = BuildConfig.PLUGIN_VERSION
+    override val versionName: String = BuildConfig.VERSION_NAME
     override val order: Int = 20
 
     override val shortcuts: List<PluginShortcut> = listOf(
@@ -306,10 +319,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     lateinit var reminderScheduler: ReminderScheduler
         private set
     lateinit var unlockBannerController: UnlockBannerController
-        private set
-    lateinit var githubSyncManager: GithubSyncManager
-        private set
-    lateinit var mealSyncManager: MealSyncManager
         private set
 
     private var reminderSyncJob: Job? = null
@@ -411,14 +420,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             usageRepository = usageRepository,
             settingsRepository = settingsRepository,
         )
-        githubSyncManager = GithubSyncManager(
-            settingsRepository = settingsRepository, runtime = runtime,
-        )
-        mealSyncManager = MealSyncManager(
-            mealRepository = mealRepository,
-            settingsRepository = settingsRepository,
-            runtime = runtime,
-        )
 
         todoRepository.onDataMutated = changed@{ _, triggerSync ->
             if (!runtime.active) return@changed
@@ -460,10 +461,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
         usageRepository.refresh()
         runtime.activate()
-        if (!settingsRepository.settings.value.customPointsMigrated) {
-            rewardRepository.migrateCustomPoints()
-            settingsRepository.update { it.copy(customPointsMigrated = true) }
-        }
         val legacyReflectionTime = settingsRepository.settings.value.reflectionReminderTime
         if (journalRepository.data.value.reflectionReminderUpdatedAt == 0L && legacyReflectionTime != null) {
             journalRepository.migrateLegacyReflectionReminder(legacyReflectionTime)
@@ -489,8 +486,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             runtime.disable(cancelNetwork = {
                 reminderSyncJob?.cancel()
                 reminderSyncJob = null
-                if (::githubSyncManager.isInitialized) githubSyncManager.cancelNetwork()
-                if (::mealSyncManager.isInitialized) mealSyncManager.cancelNetwork()
             }, cancelReminders = {
                 try {
                     val scheduler = if (::reminderScheduler.isInitialized) reminderScheduler else

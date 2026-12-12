@@ -29,7 +29,7 @@
 
 Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarget` 为日期键，BACKLOG 为 `null`，旧 WEEK/MONTH 读入 `YYYY-Www`/`YYYY-MM`。Plan 的 `periodKey` 按 `horizonType` 为 `null`、`YYYY-MM`、`YYYY-Q1` 至 `YYYY-Q4`、`YYYY` 或 `YYYY-MM-DD`。
 
-`stageFocus`、`focusOrder`、`bucket`、优先级、精力、时段及第一步等旧字段继续按原类型往返同步。新版桌面视图不以这些字段分类或展示，不删除旧客户端写入的值。`vaultEnabled`、`vaultPath`、`customPointsMigrated`、`focusTracker`、`habitRemindedOn`、`reflectionRemindedOn` 为设备本地设置，不属于云文档。`focusTracker` 包含 `dayKey`、`todaySeconds`、`monthKey`、`monthSeconds`、`runningStartedAt`（可空）、`pointsPerMinute`（默认 1，非负整数）与最多 90 个 `settledDays`。
+`stageFocus`、`focusOrder`、`bucket`、优先级、精力、时段及第一步等旧字段继续按原类型往返同步。新版桌面视图不以这些字段分类或展示，不删除旧客户端写入的值。`vaultEnabled`、`vaultPath`、`focusTracker`、`habitRemindedOn`、`reflectionRemindedOn` 为设备本地设置，不属于云文档。`focusTracker` 包含 `dayKey`、`todaySeconds`、`monthKey`、`monthSeconds`、`runningStartedAt`（可空）、`pointsPerMinute`（默认 1，非负整数）与最多 90 个 `settledDays`。
 
 ## 合并
 
@@ -87,7 +87,8 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 - `Todo.planId` 与 `Habit.planId` 表示显式归属，与执行日期、任务父子关系分开。由父任务创建子任务时可继承归属。删除规划后保留引用 ID，便于恢复规划后重新解析。完成归属任务不会直接写入 Plan 完成状态。
 - 积分流水先按 `id` 选 `createdAt` 较大者，时间相同按规范内容破平，真实 `revokedAt` 独立取最大非空值。相同 `sourceKey` 的不同 ID 各保留审计记录。有 `sourceKey` 且非空的 `revokedAt != createdAt` 表示真实撤销，新写入的撤销始终 `> createdAt` 并向同源且 `createdAt < revokedAt` 的记录传播（取最大撤销时间），旧数据的 `revokedAt < createdAt` 只保留本条撤销态。撤销生效时刻或之后的新记录允许重新计分。在按统一顺序保留的前 600 条中，仍活跃的同来源记录选最早 `createdAt`、最小 `id` 的一条计分，其余写 `revokedAt = createdAt` 作为去重标记。该标记为派生状态，合并时重算，旧标记不传播。实际撤销在与创建同一毫秒发生时，使用 `createdAt + 1`。同来源重新计分的时间不早于已有撤销时间。空 `sourceKey` 的记录只按 ID 合并。使用裁剪前的证据计算当轮撤销，证据在后续同步中仅随 600 条流水保留窗口传播，已撤销记录计入上限。余额来自未撤销记录的 `pointsDelta` 之和，最低为 0。
 - 桌面版的待办、子任务、规划、子规划及习惯只有 `rewardPoints` 非零才记分。正数写入 `earn`，负数写入 `adjust`，`ruleId=null`。来源键为 `todo:<id>:<dayKey>:custom`、`habit:<id>:<dayKey>:custom` 或 `plan:<id>:custom`。取消完成时按对应来源前缀撤销，适用于无规则 ID 的流水。日期使用业务动作发生的设备本地日期，习惯使用实际被打卡的日期。
-- 一次迁移将 `todo_complete`、`habit_checkin` 和 `plan_complete` 旧自动规则设为停用并同步，不改动既有流水、奖励、手动或手机使用规则。旧来源键仍可读取。手动记分规则为非零有符号整数，默认扣分项为咬手指、二郎腿，各 -5 分。手机使用统计继续使用 `usage:<dayKey>:<ruleId>`。
+- 本地无可用积分文档或可恢复备份时，两端使用相同的初始目录，包含 6 条手动规则、4 条手机使用规则和 4 个奖励。初始记录的 ID、创建时间与更新时间在两端相同。启动时保留已有文档中的自定义、停用和删除记录，也保留用户清空的目录。
+- 同步合并时将 `todo_complete`、`habit_checkin` 和 `plan_complete` 旧自动规则设为停用。旧来源键仍可读取。手动记分规则为非零有符号整数，默认扣分项为咬手指、二郎腿，各 -5 分。手机使用统计继续使用 `usage:<dayKey>:<ruleId>`。
 - 独立专注计时不与待办关联。在设备本地午夜拆分跨日计时，次日把上日的整分钟乘每分钟积分记入 `focus-daily:<dayKey>`，每日最多一次。进入新月份时重置月累计时长。计时状态仅保存在本机，已结算流水继续跨端同步。
 
 ## 每日反思

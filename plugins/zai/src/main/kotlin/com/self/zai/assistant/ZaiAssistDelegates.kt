@@ -58,7 +58,7 @@ class ZaiVoiceAssistantDelegate : ZaiVoiceAssistantHandler {
         val container = context.findToolboxService<ZaiContainerProvider>()?.container ?: return
         val bridge = container.assistantSessionBridge
         if (bridge.currentValidScreenContext() != null) return
-        val extracted = AssistantSessionBridge.extractAssistStructureSummary(assistStructure) ?: return
+        val extracted = AssistantSessionBridge.extractAssistStructureSummary(assistStructure, context.packageName) ?: return
         val resolvedLabel = container.appDirectory.resolveAppLabel(extracted.packageName)
             .takeIf { it.isNotBlank() }
             ?: extracted.appLabel

@@ -61,10 +61,10 @@ class AssistantSessionBridge {
         /**
          * Extracts compact readable text lines from Android's [AssistStructure].
          */
-        fun extractAssistStructureSummary(structure: AssistStructure?): CapturedScreenContext? {
+        fun extractAssistStructureSummary(structure: AssistStructure?, ownPackage: String): CapturedScreenContext? {
             if (structure == null || structure.windowNodeCount <= 0) return null
             val pkg = structure.activityComponent?.packageName.orEmpty()
-            if (pkg.isBlank() || pkg == "com.self.zai") return null
+            if (pkg.isBlank() || pkg == ownPackage) return null
 
             val lines = LinkedHashSet<String>()
             fun walk(node: AssistStructure.ViewNode?, depth: Int) {

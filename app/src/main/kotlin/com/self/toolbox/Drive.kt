@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 internal class LoginRequired : Exception()
 internal class CloudCorruption : Exception()
-internal class DriveIssue(val hint: String, val retryable: Boolean = false) : Exception(hint)
+internal class DriveIssue(val hint: String, val retryable: Boolean = false, val serviceUnavailable: Boolean = false) : Exception(hint)
 
 private fun httpIssue(code: Int, sheets: Boolean, error: ByteArray): DriveIssue {
     val service = if (sheets) "Google 表格" else "Google Drive"
@@ -23,8 +23,8 @@ private fun httpIssue(code: Int, sheets: Boolean, error: ByteArray): DriveIssue 
     }.getOrNull()
     return when {
         code == 429 || reason in setOf("rateLimitExceeded", "userRateLimitExceeded") ->
-            DriveIssue("$service 请求过于频繁（$code），稍后自动重试", true)
-        code >= 500 -> DriveIssue("$service 暂时不可用（$code），稍后自动重试", true)
+            DriveIssue("$service 请求过于频繁（$code），稍后自动重试", true, serviceUnavailable = true)
+        code >= 500 -> DriveIssue("$service 暂时不可用（$code），稍后自动重试", true, serviceUnavailable = true)
         reason == "storageQuotaExceeded" -> DriveIssue("Google Drive 空间不足，请释放云端空间后重试")
         reason == "accessNotConfigured" -> DriveIssue("$service 接口未启用（$code），请联系应用维护者")
         code == 403 -> DriveIssue("$service 拒绝访问（403），请核对账号和应用授权")
@@ -55,16 +55,20 @@ internal class Drive(
         identified = true
         return owner
     }
-    private fun send(path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null, capture: ((String?) -> Unit)? = null): ByteArray {
+    private fun send(path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null): ByteArray {
         val url = (if (path.startsWith("sheets/")) "https://sheets.googleapis.com/" + path.removePrefix("sheets/") else "https://www.googleapis.com/$path").toHttpUrl().newBuilder().apply {
             params.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $token").apply { if (etag != null) { header("If-Match",etag); patch(requireNotNull(body)) } else if (body != null) post(body) }.build()
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
+            if (etag != null) {
+                header("If-Match", etag)
+                put(requireNotNull(body))
+            } else if (body != null) post(body)
+        }.build()
         for (n in 0..2) {
             guard()
             http.newCall(request).execute().use { response ->
                 guard()
-                capture?.invoke(response.header("ETag"))
                 if (response.isSuccessful) return requireNotNull(response.body).bytes().also { guard() }
                 if (response.code == 401) throw LoginRequired()
                 if (body != null || n == 2 || (response.code != 429 && response.code < 500))
@@ -76,10 +80,11 @@ internal class Drive(
     }
     private val fields = "id,name,mimeType,parents,ownedByMe,shared,trashed,capabilities(canEdit),appProperties,sha256Checksum"
     private fun JsonObject.property(key: String) = get("appProperties")?.jsonObject?.get(key)?.jsonPrimitive?.content
-    private fun checkPrivate(file: JsonObject, parent: String) {
+    private fun checkPrivate(file: JsonObject, parent: String, v2: Boolean = false) {
         verify(file.str("id").matches(validId))
+        val trashed = if (v2) file["labels"]?.jsonObject?.get("trashed") else file["trashed"]
         if (file["shared"] != JsonPrimitive(false) || file["ownedByMe"] != JsonPrimitive(true) ||
-            file["trashed"] != JsonPrimitive(false) || file["capabilities"]?.jsonObject?.get("canEdit") != JsonPrimitive(true))
+            trashed != JsonPrimitive(false) || file["capabilities"]?.jsonObject?.get("canEdit") != JsonPrimitive(true))
             throw DriveIssue("云端同步目录或文件不再是本人可编辑的私人资料，请核对共享和权限")
         // drive.file may hide root metadata. A scoped query proves membership even
         // when the API returns an opaque parent ID or omits parents altogether.
@@ -89,14 +94,17 @@ internal class Drive(
             val atRoot = listFiles("trashed = false and 'root' in parents and appProperties has { key='tb' and value='$key' }")
             if (atRoot.singleOrNull()?.str("id") != file.str("id"))
                 throw DriveIssue("无法确认 Toolbox 位于我的云端硬盘根目录，请核对位置后重试")
-        } else if (file["parents"]?.jsonArray?.singleOrNull()?.jsonPrimitive?.content != parent)
-            throw DriveIssue("云端同步目录或文件的位置已变，请核对原目录后重试")
+        } else {
+            val entry = file["parents"]?.jsonArray?.singleOrNull()
+            val parentId = if (v2) entry?.jsonObject?.get("id") else entry
+            if (parentId != JsonPrimitive(parent)) throw DriveIssue("云端同步目录或文件的位置已变，请核对原目录后重试")
+        }
     }
-    private fun listFiles(q: String, space: String = "drive"): List<JsonObject> = buildList {
+    private fun listFiles(q: String): List<JsonObject> = buildList {
         var page: String? = null
         val seen = mutableSetOf<String>()
         do {
-            val params = mutableMapOf("spaces" to space, "pageSize" to "1000", "q" to q,
+            val params = mutableMapOf("spaces" to "drive", "pageSize" to "1000", "q" to q,
                 "fields" to "incompleteSearch,nextPageToken,files($fields)")
             page?.let { verify(seen.add(it)); params["pageToken"] = it }
             val data = json(send("drive/v3/files",params))
@@ -105,12 +113,15 @@ internal class Drive(
             page = data["nextPageToken"]?.jsonPrimitive?.content
         } while (!page.isNullOrEmpty())
     }
-    private fun upload(meta: JsonObject, bytes: ByteArray, suffix: String = "", etag: String? = null): String {
+    private fun multipart(meta: JsonObject, bytes: ByteArray, mediaType: String): okhttp3.RequestBody {
         val boundary = UUID.randomUUID().toString()
-        val before = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n"
+        val before = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: $mediaType\r\n\r\n"
         val payload = before.toByteArray() + bytes + "\r\n--$boundary--\r\n".toByteArray()
-        return json(send("upload/drive/v3/files$suffix", mapOf("uploadType" to "multipart", "fields" to "id"),
-            payload.toRequestBody("multipart/related; boundary=$boundary".toMediaType()),etag)).str("id").also { verify(it.matches(validId)) }
+        return payload.toRequestBody("multipart/related; boundary=$boundary".toMediaType())
+    }
+    private fun upload(meta: JsonObject, bytes: ByteArray): String {
+        return json(send("upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"),
+            multipart(meta, bytes, "application/octet-stream"))).str("id").also { verify(it.matches(validId)) }
     }
     private fun resolve(index: DriveIndex, parent: String, key: String, name: String, mime: String, bytes: ByteArray? = null): JsonObject {
         verify(identified && parent.matches(validId) && key.matches(Regex("[a-zA-Z0-9._-]+")) && !name.contains("'"))
@@ -151,23 +162,47 @@ internal class Drive(
         }
         return parent
     }
+    // Drive v3 metadata may have no ETag header. Obtain the tag and check the
+    // same file snapshot in v2, then use v2 for the conditional update too.
+    private fun detailEtag(id: String, parent: String, key: String, checksum: String): String {
+        val fields = "id,etag,sha256Checksum,mimeType,parents(id),ownedByMe,shared,labels(trashed),capabilities(canEdit),properties(key,value,visibility)"
+        val current = json(send("drive/v2/files/$id", mapOf("fields" to fields)))
+        verify(current["id"] == JsonPrimitive(id) && current["mimeType"] == JsonPrimitive("text/plain"))
+        checkPrivate(current, parent, v2 = true)
+        if (current["sha256Checksum"] != JsonPrimitive(checksum))
+            throw DriveIssue("云端明细在同步期间发生变化，稍后自动重试", true)
+        val properties = current["properties"]?.jsonArray?.map { it.jsonObject } ?: throw CloudCorruption()
+        fun privateValue(name: String) = properties.singleOrNull {
+            it["visibility"] == JsonPrimitive("PRIVATE") && it["key"] == JsonPrimitive(name)
+        }?.get("value")
+        verify(privateValue("tb") == JsonPrimitive(key) && privateValue("digest") == JsonPrimitive(checksum))
+        val tag = (current["etag"] as? JsonPrimitive)?.content
+        if (tag == null || !tag.matches(Regex("\"[!#-~]+\"")))
+            throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，稍后自动重试", true)
+        return tag
+    }
     fun detail(index: DriveIndex, path: List<String>, key: String, title: String, content: String) {
         val parent = directory(index,*path.toTypedArray())
         val bytes = content.toByteArray()
         val digest = cloudHash(bytes)
         val file = resolve(index,parent,key,title,"text/plain",bytes)
         val id = file.str("id")
-        if (file["sha256Checksum"] == null || file.str("sha256Checksum") != file.property("digest"))
+        val checksum = file["sha256Checksum"]?.jsonPrimitive?.contentOrNull
+        if (checksum == null || !checksum.matches(Regex("[a-f0-9]{64}")) || checksum != file.property("digest"))
             throw DriveIssue("云端明细「$title」与上次写入不一致，已暂停覆盖")
-        if (file.str("sha256Checksum") != digest) {
-            var tag: String? = null
-            val current = json(send("drive/v3/files/$id",mapOf("fields" to fields),capture = { tag = it }))
-            checkPrivate(current,parent)
-            if (current.str("sha256Checksum") != file.str("sha256Checksum"))
-                throw DriveIssue("云端明细在同步期间发生变化，稍后自动重试", true)
-            verify(current.property("tb") == key && current.property("digest") == current.str("sha256Checksum"))
-            val etag = tag ?: throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，稍后自动重试", true)
-            upload(buildJsonObject { putJsonObject("appProperties") { put("tb",key); put("digest",digest) } },bytes,"/$id",etag)
+        if (checksum != digest) {
+            val tag = detailEtag(id, parent, key, checksum)
+            val meta = buildJsonObject {
+                put("mimeType", "text/plain")
+                putJsonArray("properties") {
+                    for ((name, value) in mapOf("tb" to key, "digest" to digest)) addJsonObject {
+                        put("key", name); put("value", value); put("visibility", "PRIVATE")
+                    }
+                }
+            }
+            val result = json(send("upload/drive/v2/files/$id", mapOf("uploadType" to "multipart", "fields" to "id"),
+                multipart(meta, bytes, "text/plain"), tag))
+            verify(result["id"] == JsonPrimitive(id))
             verify(cloudHash(download(id)) == digest)
         }
     }
@@ -186,30 +221,28 @@ internal class Drive(
         verify(id.matches(validId))
         return send("drive/v3/files/$id",mapOf("alt" to "media"))
     }
-    fun collection(prefix: String, index: DriveIndex, hidden: Boolean = false): CloudFiles {
+    fun collection(prefix: String, index: DriveIndex): CloudFiles {
         verify(identified && prefix.matches(Regex("[A-Za-z0-9-]+-")))
-        val parent = if (hidden) "appDataFolder" else directory(index,"_系统")
+        val parent = directory(index,"_系统")
         val bodies = when {
-            hidden -> parent
             prefix == "ToolboxReader-v1-" -> directory(index,"阅读","正文")
             prefix == "Toolbox-v1-meals-" -> directory(index,"饮食","照片")
             else -> parent
         }
         fun add(f: JsonObject) {
-            val key = if (hidden) f.str("name") else f.property("tb") ?: return
+            val key = f.property("tb") ?: return
             if (!key.startsWith(prefix)) return
-            if (!hidden) checkPrivate(f,if (key.startsWith(prefix+"b-")) bodies else parent)
+            checkPrivate(f,if (key.startsWith(prefix+"b-")) bodies else parent)
             val name = key.removePrefix(prefix)
             verify(name.matches(valid) && f.str("id").matches(validId))
             f["sha256Checksum"]?.let { verify(it.jsonPrimitive.content == name.drop(2)) }
             index.files[f.str("id")] = name
         }
         var page = index.cursor
-        if (page == null || hidden) {
+        if (page == null) {
             index.files.clear()
-            if (!hidden) index.cursor = json(send("drive/v3/changes/startPageToken")).str("startPageToken")
-            val files = if (hidden) listFiles("trashed = false and name contains '$prefix'","appDataFolder")
-                else setOf(parent,bodies).flatMap { listFiles("trashed = false and '$it' in parents") }
+            index.cursor = json(send("drive/v3/changes/startPageToken")).str("startPageToken")
+            val files = setOf(parent,bodies).flatMap { listFiles("trashed = false and '$it' in parents") }
             files.forEach(::add)
         } else {
             val seen = mutableSetOf<String>()
@@ -228,9 +261,9 @@ internal class Drive(
                 page = result["nextPageToken"]?.jsonPrimitive?.content
             } while (!page.isNullOrEmpty())
         }
-        verify(hidden || !index.cursor.isNullOrBlank())
+        verify(!index.cursor.isNullOrBlank())
         return object : CloudFiles {
-            override val handoff = if (hidden) null else object : com.self.toolbox.pluginapi.Handoff {
+            override val handoff = object : com.self.toolbox.pluginapi.Handoff {
                 override val owner = identity
                 override fun sheet(key: String, name: String) = this@Drive.sheet(index,key,name)
                 override fun readRows(id: String) = rows(id)
@@ -256,7 +289,7 @@ internal class Drive(
                 throw CloudCorruption()
             }
             override fun put(name: String, bytes: ByteArray) {
-                verify(!hidden && name.matches(valid) && cloudHash(bytes) == name.drop(2))
+                verify(name.matches(valid) && cloudHash(bytes) == name.drop(2))
                 if (name in index.files.values) return
                 val meta = buildJsonObject {
                     val body = name.startsWith("b-") && bodies != parent

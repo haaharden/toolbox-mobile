@@ -27,7 +27,7 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.self.zai"
+    applicationId = "com.self.toolbox"
     minSdk = 29
     targetSdk = 35
     versionCode = rootProject.extra["toolboxVersionCode"] as Int

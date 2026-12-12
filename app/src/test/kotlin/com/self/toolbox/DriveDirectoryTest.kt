@@ -56,17 +56,20 @@ class DriveDirectoryTest {
             }
         }
 
-        fun connect(): Drive {
+        fun connect(intercept: (Request) -> Response? = { null }): Drive {
             val http = Drive.client().newBuilder().addInterceptor { chain ->
                 val request = chain.request()
+                intercept(request)?.let { return@addInterceptor it }
                 var status = 200
                 val body = when (val path = request.url.encodedPath) {
                     "/drive/v3/about" -> buildJsonObject { putJsonObject("user") { put("permissionId", "synthetic") } }
                     "/drive/v3/files/root" -> { rootReads++; status = 404; buildJsonObject {} }
                     "/drive/v3/files" -> when {
                         request.method == "POST" -> create(request)
-                        request.url.queryParameter("spaces") == "appDataFolder" -> buildJsonObject { putJsonArray("files") {} }
-                        else -> list(request.url.queryParameter("q")!!)
+                        else -> {
+                            assertEquals("drive", request.url.queryParameter("spaces"))
+                            list(request.url.queryParameter("q")!!)
+                        }
                     }
                     "/drive/v3/changes/startPageToken" -> buildJsonObject { put("startPageToken", "1") }
                     "/drive/v3/changes" -> buildJsonObject { put("newStartPageToken", "2"); putJsonArray("changes") {} }
@@ -79,7 +82,116 @@ class DriveDirectoryTest {
         }
     }
 
-    private class EmptyReader : CloudScope {
+    private class DetailDrive {
+        private val cloud = FakeDrive()
+        private val checksum = cloudHash("旧内容".toByteArray())
+        var etag: String? = "\"file-rev-1\""
+        var visibility = "PRIVATE"
+        var stale = false
+        var conflict = false
+        var downloaded = "新内容"
+        val calls = mutableListOf<String>()
+
+        val listed = mutableListOf<String>()
+        private fun metadata(v2: Boolean, key: String = "todo.list") = buildJsonObject {
+            val parent = cloud.folders.last().id
+            put("id", if (key == "todo.list") "detail" else "other"); put("mimeType", "text/plain")
+            put("ownedByMe", true); put("shared", false)
+            putJsonObject("capabilities") { put("canEdit", true) }
+            put("sha256Checksum", if (v2 && stale) "a".repeat(64) else checksum)
+            if (v2) {
+                etag?.let { put("etag", it) }
+                putJsonObject("labels") { put("trashed", false) }
+                putJsonArray("parents") { addJsonObject { put("id", parent) } }
+                putJsonArray("properties") {
+                    addJsonObject { put("key", "tb"); put("value", "todo.list"); put("visibility", visibility) }
+                    addJsonObject { put("key", "digest"); put("value", checksum); put("visibility", "PRIVATE") }
+                }
+            } else {
+                put("trashed", false)
+                putJsonArray("parents") { add(parent) }
+                putJsonObject("appProperties") { put("tb", key); put("digest", checksum) }
+            }
+        }
+
+        val drive = cloud.connect { request ->
+            val url = request.url
+            var status = 200
+            val body = when (url.encodedPath) {
+                "/drive/v3/files" -> {
+                    val query = url.queryParameter("q") ?: return@connect null
+                    val key = listOf("todo.list", "todo.other").firstOrNull { "'$it'" in query } ?: return@connect null
+                    listed.add(key)
+                    buildJsonObject { putJsonArray("files") { add(metadata(false, key)) } }.toString()
+                }
+                "/drive/v2/files/detail" -> {
+                    calls.add("metadata")
+                    assertTrue("etag" in requireNotNull(url.queryParameter("fields")).split(","))
+                    metadata(true).toString()
+                }
+                "/upload/drive/v2/files/detail" -> {
+                    calls.add("upload")
+                    assertEquals("PUT", request.method)
+                    assertEquals("multipart", url.queryParameter("uploadType"))
+                    assertEquals("\"file-rev-1\"", request.header("If-Match"))
+                    val payload = Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
+                    val meta = Json.parseToJsonElement(payload.substringAfter("\r\n\r\n").substringBefore("\r\n--")).jsonObject
+                    assertEquals("text/plain", meta.str("mimeType"))
+                    val props = meta.getValue("properties").jsonArray.map { it.jsonObject }
+                    assertTrue(props.all { it.str("visibility") == "PRIVATE" })
+                    assertEquals(mapOf("tb" to "todo.list", "digest" to cloudHash("新内容".toByteArray())),
+                        props.associate { it.str("key") to it.str("value") })
+                    assertTrue("Content-Type: text/plain\r\n\r\n新内容\r\n--" in payload)
+                    if (conflict) status = 412
+                    """{"id":"detail"}"""
+                }
+                "/drive/v3/files/detail" -> {
+                    calls.add("download")
+                    assertEquals("media", url.queryParameter("alt"))
+                    downloaded
+                }
+                else -> return@connect null
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Test")
+                .body(body.toResponseBody()).build()
+        }
+        fun write(content: String = "新内容") = drive.detail(DriveIndex(), listOf("待办"), "todo.list", "任务", content)
+    }
+
+    @Test fun updateUsesV2FileEtagWithoutResponseHeaderAndChecksWrittenContent() {
+        val cloud = DetailDrive()
+        cloud.write("旧内容")
+        assertTrue(cloud.calls.isEmpty())
+        cloud.write()
+        assertEquals(listOf("metadata", "upload", "download"), cloud.calls)
+        cloud.downloaded = "损坏"
+        assertThrows(CloudCorruption::class.java) { cloud.write() }
+    }
+
+    @Test fun rejectsUnusableEtagAndChangedMetadataBeforeWriting() {
+        val cloud = DetailDrive()
+        for (tag in listOf(null, "*", "W/\"weak\"", "\"one\", \"two\"", "unquoted")) {
+            cloud.etag = tag
+            val error = assertThrows(DriveIssue::class.java) { cloud.write() }
+            assertTrue(error.hint.contains("版本标识"))
+        }
+        cloud.etag = "\"file-rev-1\""
+        cloud.visibility = "PUBLIC"
+        assertThrows(CloudCorruption::class.java) { cloud.write() }
+        cloud.visibility = "PRIVATE"
+        cloud.stale = true
+        assertTrue(assertThrows(DriveIssue::class.java) { cloud.write() }.retryable)
+        assertTrue(cloud.calls.all { it == "metadata" })
+    }
+
+    @Test fun preconditionFailureNeverFallsBackToAnUnconditionalWrite() {
+        val cloud = DetailDrive()
+        cloud.conflict = true
+        assertTrue(assertThrows(DriveIssue::class.java) { cloud.write() }.retryable)
+        assertEquals(listOf("metadata", "upload"), cloud.calls)
+    }
+
+    private open class EmptyReader(private val docs: List<CloudDetail> = emptyList()) : CloudScope {
         override val id = "reader"
         override val title = "阅读"
         override val prefix = "ToolboxReader-v1-"
@@ -94,30 +206,83 @@ class DriveDirectoryTest {
         }
         override fun details(data: JsonObject): List<CloudDetail> {
             detailChecks++
-            return emptyList()
+            return docs
         }
     }
 
-    @Test fun emptyLegacyReaderCanMigrateAndDeviceOnlyFieldsDoNotRepublishDetails() {
-        for (hasCheckpoint in listOf(false, true)) {
-            val account = folder.newFolder()
-            if (hasCheckpoint) File(account, "reader.json").atomic("""{"success":10,"index":{"files":{}}}""")
-            val reader = EmptyReader()
-            val replica = Replica(File(account, "v2"), reader)
-            val cloud = FakeDrive()
-            replica.run(cloud.connect(), hidden = true)
-            assertTrue(replica.status().first > 0)
-            replica.run(cloud.connect())
-            assertEquals(1, reader.detailChecks)
+    @Test fun deviceOnlyFieldsDoNotRepublishDetails() {
+        val reader = EmptyReader()
+        val replica = Replica(folder.root, reader)
+        val cloud = FakeDrive()
+        repeat(2) {
+            val drive = cloud.connect()
+            replica.run(drive)
+            replica.exportDetails(drive)
+            assertTrue(replica.status().success > 0)
         }
+        assertEquals(1, reader.detailChecks)
     }
 
-    @Test fun missingPreviouslyIndexedHiddenFilesBlockMigration() {
-        val oldName = "r-" + "a".repeat(64)
-        File(folder.root, "reader.json").atomic("""{"success":10,"index":{"files":{"id":"$oldName"}}}""")
-        val replica = Replica(File(folder.root, "v2"), EmptyReader())
-        assertThrows(MigrationIssue::class.java) { replica.run(FakeDrive().connect(), hidden = true) }
-        assertEquals(0L, replica.status().first)
+    @Test fun failedDetailDoesNotBlockCommitOrOtherDetailsAndOnlyFailedKeysRetryAfterRestart() {
+        val cloud = DetailDrive().apply { etag = null }
+        val reader = EmptyReader(listOf(
+            CloudDetail(listOf("待办"), "todo.list", "清单", "新内容"),
+            CloudDetail(listOf("待办"), "todo.other", "其他", "旧内容")
+        ))
+        val replica = Replica(folder.root, reader)
+        replica.run(cloud.drive)
+        val committed = replica.status()
+        assertTrue(committed.success > 0)
+        assertTrue(committed.detailsPending)
+        assertEquals(0, reader.detailChecks)
+        assertThrows(DriveIssue::class.java) { replica.exportDetails(cloud.drive) }
+        assertEquals(listOf("todo.list", "todo.other"), cloud.listed)
+        val restarted = Replica(folder.root, reader)
+        assertEquals(committed, restarted.status())
+        cloud.etag = "\"file-rev-1\""
+        restarted.exportDetails(cloud.drive)
+        assertEquals(committed.copy(detailsPending = false), restarted.status())
+        assertEquals(listOf("todo.list", "todo.other", "todo.list"), cloud.listed)
+        assertEquals(listOf("metadata", "metadata", "upload", "download"), cloud.calls)
+    }
+
+    @Test fun editDuringExportLeavesNewDataForTheNextPrimarySync() {
+        val cloud = DetailDrive()
+        val reader = EmptyReader(listOf(
+            CloudDetail(listOf("待办"), "todo.other", "其他", "旧内容"),
+            CloudDetail(listOf("待办"), "todo.list", "清单", "新内容")
+        ))
+        val replica = Replica(folder.root, reader)
+        replica.run(cloud.drive)
+        val committed = replica.status()
+        assertThrows(LocalEdit::class.java) {
+            replica.exportDetails(cloud.drive) { cloud.listed.isNotEmpty() }
+        }
+        assertEquals(listOf("todo.other"), cloud.listed)
+        assertEquals(committed, replica.status())
+        assertTrue(cloud.calls.isEmpty())
+    }
+
+    @Test fun handoffFailuresLeavePrimarySyncAndPendingExportsIntact() {
+        val reader = object : EmptyReader() {
+            var failInbox = true
+            override fun receive(api: Handoff) {
+                if (failInbox) throw IllegalArgumentException("raw provider message")
+            }
+            override fun exchange(files: CloudFiles) {
+                if (!failInbox) throw CloudIssue("交接未完成")
+            }
+        }
+        val replica = Replica(folder.root, reader)
+        val drive = FakeDrive().connect()
+        assertNull(replica.run(drive))
+        assertTrue(replica.run(drive)!!.startsWith("阅读收件未完成"))
+        reader.failInbox = false
+        assertEquals("交接未完成", replica.run(drive))
+        assertTrue(replica.status().success > 0)
+        assertTrue(replica.status().detailsPending)
+        replica.exportDetails(drive)
+        assertFalse(replica.status().detailsPending)
     }
 
     @Test fun httpFailuresAreNotReportedAsDamagedBooksOrLocalStorage() {

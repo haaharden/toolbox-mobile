@@ -77,7 +77,7 @@ class ToolboxUnitTests {
     }
 
     @Test fun removedPluginFallsBackWithoutEnablingDisabledPlugins() {
-        val old = decodeToolboxSettings("""{"lastPluginId":"gkd","fixedStartPluginId":"gkd","disabledPluginIds":["todo","reader","zai"]}""").first
+        val old = decodeToolboxSettings("""{"lastPluginId":"gkd","fixedStartPluginId":"gkd","disabledPluginIds":["todo","reader","zai"]}""")
         for (mode in listOf(ToolboxStartDestination.LAST_PLUGIN, ToolboxStartDestination.FIXED_PLUGIN)) {
             val settings = old.copy(startDestination = mode)
             assertEquals(ResolvedRoute.Hub, ToolboxRouter.resolveInitialRoute(settings, emptyList(), "gkd"))
@@ -114,28 +114,41 @@ class ToolboxUnitTests {
     }
 
     @Test
-    fun `legacy settings migrate only the former default update source`() {
-        val (migrated, didMigrate) = decodeToolboxSettings(
-            """{"githubUpdateRepo":"haaharden/toolbox","dynamicPluginRegistryUrl":"legacy","lastPluginId":"todo","disabledPluginIds":["zai"]}""",
-        )
-        assertTrue(didMigrate)
-        assertEquals("haaharden/toolbox-mobile", migrated.githubUpdateRepo)
-        assertEquals("todo", migrated.lastPluginId)
-        assertFalse(migrated.isPluginEnabled("zai"))
-
-        val (custom, didMigrateCustom) = decodeToolboxSettings("""{"githubUpdateRepo":"example/toolbox"}""")
-        assertFalse(didMigrateCustom)
+    fun `update source uses the mobile repository and respects a custom value`() {
+        val custom = decodeToolboxSettings("""{"githubUpdateRepo":"example/toolbox"}""")
         assertEquals("example/toolbox", custom.githubUpdateRepo)
-        assertEquals("haaharden/toolbox-mobile", decodeToolboxSettings("{}").first.githubUpdateRepo)
+        assertEquals("haaharden/toolbox-mobile", decodeToolboxSettings("{}").githubUpdateRepo)
     }
 
     @Test
-    fun `updater semver comparison handles v-prefix and multi-digit versions`() {
-        assertTrue(ToolboxUpdater.isRemoteVersionNewer("1.0.0", "1.1.0"))
-        assertTrue(ToolboxUpdater.isRemoteVersionNewer("1.0.0", "v1.1.0"))
-        assertTrue(ToolboxUpdater.isRemoteVersionNewer("1.9.0", "1.10.0"))
-        assertFalse(ToolboxUpdater.isRemoteVersionNewer("1.1.0", "1.1.0"))
-        assertFalse(ToolboxUpdater.isRemoteVersionNewer("1.2.0", "1.1.9"))
+    fun `updater ignores other app series and unpublished versions`() {
+        val body = """[
+            {"tag_name":"v2.8.2"},
+            {"tag_name":"desktop-v3.0.0"},
+            {"tag_name":"mobile-v1.1.0","draft":true},
+            {"tag_name":"mobile-v1.0.0","prerelease":true},
+            {"tag_name":"mobile-v1.0.0-rc.1"},
+            {"tag_name":"mobile-v1.0"},
+            {"tag_name":"mobile-v01.0.0"},
+            {"tag_name":"mobile-v99999999999.0.0"}
+        ]"""
+        assertNull(ToolboxUpdater.selectRelease(body, "example/mobile", "0.1.0"))
+    }
+
+    @Test
+    fun `highest stable mobile release supplies the version and matching apk`() {
+        val body = """[
+            {"tag_name":"v2.8.2","assets":[{"name":"old.apk","browser_download_url":"https://example.org/old.apk"}]},
+            {"tag_name":"mobile-v0.10.0","assets":[{"name":"next.apk","browser_download_url":"https://example.org/next.apk"}]},
+            {"tag_name":"mobile-v0.9.0"}
+        ]"""
+        fun check(current: String) = requireNotNull(ToolboxUpdater.selectRelease(body, "example/mobile", current))
+        val release = check("0.9.0")
+        assertEquals("0.10.0", release.versionName)
+        assertEquals("https://example.org/next.apk", release.apkDownloadUrl)
+        assertTrue(release.isNewer)
+        assertFalse(check("0.10.0").isNewer)
+        assertFalse(check("1.0.0").isNewer)
     }
 
     @Test
@@ -145,7 +158,7 @@ class ToolboxUnitTests {
         assertEquals(listOf("zai", "todo", "reader"), ids)
         assertEquals(listOf("Zai", "待办", "阅读"), discovered.map { it.shortLabel })
         assertTrue(discovered.all { !it.isActivated })
-        assertEquals(listOf("1.0.2", "1.3.2", "1.0.0"), discovered.map { it.versionName })
+        assertEquals(setOf(BuildConfig.VERSION_NAME), discovered.map { it.versionName }.toSet())
     }
 
     @Test

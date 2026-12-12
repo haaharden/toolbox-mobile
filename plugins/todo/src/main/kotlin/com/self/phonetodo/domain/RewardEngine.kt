@@ -22,7 +22,7 @@ import com.self.phonetodo.model.UsageMetricProgress
 object RewardEngine {
 
     private const val LEDGER_MAX_ENTRIES = 600
-    private val defaultRuleOffsets = listOf(0, 1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 33)
+    private val ruleOutputOrder = compareBy(RewardRule::createdAt).thenBy(RewardRule::id)
     private val ruleOrder = syncRecordOrder(RewardRule.serializer(), RewardRule::deletedAt) {
         maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
     }
@@ -52,6 +52,7 @@ object RewardEngine {
         settledUsageDays = emptyList(),
     )
 
+    // Match desktop's stable timestamps and merge order from the very first save.
     fun defaultRules(): List<RewardRule> = listOf(
         // 1. One-tap Manual Actions (ADHD-friendly: reward starting & studying!)
         RewardRule(
@@ -61,6 +62,7 @@ object RewardEngine {
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
             dailyLimit = 6,
             iconKey = "study",
+            createdAt = 1L,
         ),
         RewardRule(
             id = "rule_manual_start",
@@ -69,6 +71,7 @@ object RewardEngine {
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
             dailyLimit = 5,
             iconKey = "bolt",
+            createdAt = 2L,
         ),
         RewardRule(
             id = "rule_manual_exercise",
@@ -77,6 +80,7 @@ object RewardEngine {
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
             dailyLimit = 2,
             iconKey = "fitness",
+            createdAt = 3L,
         ),
         RewardRule(
             id = "rule_manual_putdown",
@@ -85,70 +89,11 @@ object RewardEngine {
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
             dailyLimit = 2,
             iconKey = "phone",
+            createdAt = 4L,
         ),
-        // 2. Todo auto-link rules
-        RewardRule(
-            id = "rule_todo_basic",
-            name = "完成一条待办",
-            points = 5,
-            triggerKind = RewardTriggerKind.TODO_COMPLETE,
-            dailyLimit = 12,
-            iconKey = "check",
-            todoScope = TodoMatchScope.TOP_LEVEL_ONLY,
-        ),
-        RewardRule(
-            id = "rule_todo_pinned",
-            name = "置顶关键待办加成",
-            points = 10,
-            triggerKind = RewardTriggerKind.TODO_COMPLETE,
-            dailyLimit = 6,
-            iconKey = "star",
-            todoScope = TodoMatchScope.PINNED_ONLY,
-        ),
-        RewardRule(
-            id = "rule_todo_subtask",
-            name = "完成子任务",
-            points = 2,
-            triggerKind = RewardTriggerKind.TODO_COMPLETE,
-            dailyLimit = 15,
-            iconKey = "check",
-            todoScope = TodoMatchScope.SUBTASK_ONLY,
-        ),
-        RewardRule(
-            id = "rule_todo_study_kw",
-            name = "学习类待办加成",
-            points = 10,
-            triggerKind = RewardTriggerKind.TODO_COMPLETE,
-            dailyLimit = 6,
-            iconKey = "study",
-            todoScope = TodoMatchScope.ANY,
-            keyword = "学习,阅读,背单词,复习,看书",
-        ),
-        // 3. Habit & Plan auto-link rules
-        RewardRule(
-            id = "rule_habit_any",
-            name = "习惯打卡完成",
-            points = 10,
-            triggerKind = RewardTriggerKind.HABIT_CHECKIN,
-            iconKey = "flame",
-        ),
-        RewardRule(
-            id = "rule_plan_sub",
-            name = "完成子规划",
-            points = 25,
-            triggerKind = RewardTriggerKind.PLAN_COMPLETE,
-            iconKey = "flag",
-            planScope = PlanMatchScope.SUBPLAN_ONLY,
-        ),
-        RewardRule(
-            id = "rule_plan_main",
-            name = "完成主规划",
-            points = 80,
-            triggerKind = RewardTriggerKind.PLAN_COMPLETE,
-            iconKey = "trophy",
-            planScope = PlanMatchScope.TOP_LEVEL_ONLY,
-        ),
-        // 4. Phone discipline rules (tiered by default to prevent all-or-nothing relapse)
+        RewardRule("rule_penalty_fingers", "咬手指", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),
+        RewardRule("rule_penalty_posture", "二郎腿", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),
+        // Phone discipline rules
         RewardRule(
             id = "rule_usage_unlocks_25",
             name = "全天解锁 ≤ 25 次",
@@ -158,6 +103,7 @@ object RewardEngine {
             usageMetric = PhoneUsageMetric.UNLOCKS_UNDER,
             maxUnlocks = 25,
             tierGroup = true,
+            createdAt = 31L,
         ),
         RewardRule(
             id = "rule_usage_unlocks_40",
@@ -168,6 +114,7 @@ object RewardEngine {
             usageMetric = PhoneUsageMetric.UNLOCKS_UNDER,
             maxUnlocks = 40,
             tierGroup = true,
+            createdAt = 32L,
         ),
         RewardRule(
             id = "rule_usage_screen_120",
@@ -178,6 +125,7 @@ object RewardEngine {
             usageMetric = PhoneUsageMetric.SCREEN_MINUTES_UNDER,
             maxScreenMinutes = 120,
             tierGroup = true,
+            createdAt = 33L,
         ),
         RewardRule(
             id = "rule_usage_screen_210",
@@ -188,11 +136,9 @@ object RewardEngine {
             usageMetric = PhoneUsageMetric.SCREEN_MINUTES_UNDER,
             maxScreenMinutes = 210,
             tierGroup = true,
+            createdAt = 34L,
         ),
-    ).mapIndexed { index, rule ->
-        val at = 1L + defaultRuleOffsets[index]
-        rule.copy(createdAt = at, updatedAt = at)
-    }
+    ).sortedWith(ruleOutputOrder)
 
     fun defaultRewards(): List<RewardItem> = listOf(
         RewardItem(
@@ -415,7 +361,7 @@ object RewardEngine {
         return RewardData(
             version = REWARD_DATA_VERSION,
             rules = mergeSyncRecords(local.rules, remote.rules, RewardRule::id, RewardRule::deletedAt, cutoff, ruleOrder)
-                .sortedWith(compareBy(RewardRule::createdAt).thenBy(RewardRule::id)),
+                .sortedWith(ruleOutputOrder),
             rewards = mergeSyncRecords(local.rewards, remote.rewards, RewardItem::id, RewardItem::deletedAt, cutoff, rewardOrder)
                 .sortedWith(compareBy(RewardItem::createdAt).thenBy(RewardItem::id)),
             ledger = normalizeLedger(local.ledger + remote.ledger),

@@ -43,26 +43,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-        </activity>
-
-        <!--
-            Keep the launcher entrypoint under `com.self.zai.MainActivity` so overwriting an
-            existing Zai installation preserves home-screen icon placement cleanly, showing only
-            one "Toolbox" launcher icon. Dynamic shortcuts are published by enabled plugins.
-        -->
-        <activity-alias
-            android:name="com.self.zai.MainActivity"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity="com.self.toolbox.ToolboxActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

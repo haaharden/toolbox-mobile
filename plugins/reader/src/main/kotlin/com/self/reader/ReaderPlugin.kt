@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import com.self.toolbox.pluginapi.*
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
@@ -118,6 +117,10 @@ private class OfflineClient(private val context: Context, private val theme: () 
     override fun onPageFinished(view: WebView, url: String) { if(url == ORIGIN+"index.html") view.evaluateJavascript("document.documentElement.className='${theme()}'",null) }
 }
 class ReaderPlugin: ToolboxPlugin {
+    override fun validateLocalBackup(root: java.io.File) {
+        val shelf = java.io.File(root, "plugins/reader/shelf")
+        if (shelf.isFile) validateBackupShelf(shelf.readText())
+    }
     private var store: ReaderStorage? = null
     @Synchronized private fun library(storage: PluginStorageSandbox) = store ?: ReaderStorage(storage).also { store = it }
     override fun cloudScopes(app: android.app.Application, storage: PluginStorageSandbox): List<CloudScope> = listOf(ReaderCloud(library(storage)))
@@ -127,7 +130,7 @@ class ReaderPlugin: ToolboxPlugin {
     override val icon = Icons.Rounded.MenuBook
     override val accentColor = Color(0xFF446D8B)
     override val order = 40
-    override val versionName = "1.0.0"
+    override val versionName = BuildConfig.VERSION_NAME
     override var isActivated = false
         private set
     override fun onActivate(app: android.app.Application) { isActivated = true }

@@ -27,7 +27,6 @@ import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.model.TodoMatchScope
 import com.self.phonetodo.reminder.NotificationHelper
 import com.self.phonetodo.domain.ReminderCalculator
-import com.self.phonetodo.sync.GithubSyncManager
 import com.self.phonetodo.domain.SyncMerger
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -183,28 +182,35 @@ class PhoneTodoUnitTests {
         try {
             val repo = RewardRepository(folder)
             val defaults = repo.data.value
-            val defaultRuleTimestamps = listOf(1L, 2L, 3L, 4L, 11L, 12L, 13L, 14L, 21L, 22L, 23L, 31L, 32L, 33L, 34L)
+            val defaultRuleTimestamps = listOf(1L, 1L, 1L, 2L, 3L, 4L, 31L, 32L, 33L, 34L)
+            assertEquals(listOf(
+                "rule_manual_study", "rule_penalty_fingers", "rule_penalty_posture",
+                "rule_manual_start", "rule_manual_exercise", "rule_manual_putdown",
+                "rule_usage_unlocks_25", "rule_usage_unlocks_40", "rule_usage_screen_120", "rule_usage_screen_210",
+            ), defaults.rules.map { it.id })
             assertEquals(defaultRuleTimestamps, defaults.rules.map { it.createdAt })
             assertEquals(defaultRuleTimestamps, defaults.rules.map { it.updatedAt })
             for ((index, item) in defaults.rewards.withIndex()) {
                 assertEquals(index + 1L, item.createdAt)
                 assertEquals(item.createdAt, item.updatedAt)
             }
-            val changed = defaults.rules[0].copy(name = "Customized", updatedAt = 120L)
-            val deletedRule = defaults.rules[1].copy(updatedAt = 121L, deletedAt = 121L)
+            assertTrue(defaults === repo.mergeFromSync(defaults, nowMs = 200L))
+            val changed = defaults.rules.single { it.id == "rule_manual_study" }.copy(name = "Customized", updatedAt = 120L)
+            val originalRule = defaults.rules.single { it.id == "rule_manual_start" }
+            val deletedRule = originalRule.copy(updatedAt = 121L, deletedAt = 121L)
             val deleted = defaults.rewards[0].copy(updatedAt = 122L, deletedAt = 122L)
             val initialItem = defaults.rewards[1]
             val changedItem = initialItem.copy(note = "Remote note", updatedAt = 123L)
             val merged = repo.mergeFromSync(
                 RewardData(rules = listOf(changed, deletedRule), rewards = listOf(deleted, changedItem)), nowMs = 200L,
             )
-            assertEquals(changed, merged.rules.first())
+            assertEquals(changed, merged.rules.single { it.id == changed.id })
             assertEquals(deleted, merged.rewards.first())
             repo.saveRewardItem(defaults.rewards.first().copy(name = "Stale draft"), nowMs = 1_000L)
-            repo.saveRule(defaults.rules[1].copy(name = "Stale rule"), nowMs = 1_000L)
+            repo.saveRule(originalRule.copy(name = "Stale rule"), nowMs = 1_000L)
             repo.toggleRuleEnabled(deletedRule.id, !deletedRule.enabled, nowMs = 2_000L)
             assertEquals(deleted, repo.data.value.rewards.first())
-            assertEquals(deletedRule, repo.data.value.rules[1])
+            assertEquals(deletedRule, repo.data.value.rules.single { it.id == deletedRule.id })
             val saved = repo.saveRewardItem(initialItem, initialItem.copy(name = "Local name"))!!
             assertEquals("Local name", saved.name)
             assertEquals("Remote note", saved.note)
@@ -432,13 +438,7 @@ class PhoneTodoUnitTests {
     }
 
     @Test
-    fun githubSyncManager_normalizesRepoAndChecksEquality() {
-        assertEquals("haaharden/todo-sync", GithubSyncManager.normalizeRepo("haaharden/todo-sync"))
-        assertEquals("haaharden/todo-sync", GithubSyncManager.normalizeRepo("https://github.com/haaharden/todo-sync.git"))
-        assertEquals("haaharden/todo-sync", GithubSyncManager.normalizeRepo("  github.com/haaharden/todo-sync/  "))
-        assertNull(GithubSyncManager.normalizeRepo("invalid-repo"))
-        assertNull(GithubSyncManager.normalizeRepo("a/b/c"))
-
+    fun semanticEqualityIgnoresDeviceLocalCollapseState() {
         val a = TodoData(
             version = 3,
             categories = listOf(Category("c1", "工作", collapsed = true, updatedAt = 100L)),
@@ -449,7 +449,7 @@ class PhoneTodoUnitTests {
             categories = listOf(Category("c1", "工作", collapsed = false, updatedAt = 100L)),
             inboxCollapsed = false,
         )
-        assertTrue(GithubSyncManager.isSemanticallyEqual(a, b))
+        assertTrue(SyncMerger.isSemanticallyEqual(a, b))
     }
 
     @Test
@@ -1209,8 +1209,8 @@ class PhoneTodoUnitTests {
         assertEquals("12月保持规律作息", merged.stageFocus.text)
         assertEquals("pl_1", merged.todos.first { it.id == "t_1" }.planId)
         assertEquals("pl_1", merged.habits.first { it.id == "hb_1" }.planId)
-        // And GithubSyncManager detects that remoteV5 needs re-upload to restore v6 fields
-        assertFalse(GithubSyncManager.isSemanticallyEqual(merged, remoteV5))
+        // The extra v6 fields must still participate in the next sync.
+        assertFalse(SyncMerger.isSemanticallyEqual(merged, remoteV5))
     }
 
     @Test

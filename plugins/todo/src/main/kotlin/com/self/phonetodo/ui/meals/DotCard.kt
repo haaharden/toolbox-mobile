@@ -18,7 +18,7 @@ internal val LocalDot = compositionLocalOf<MealRepository?> { null }
     val data by repo.data.collectAsState()
     val active = owner != null && data.dotOwner == owner
     Text("Dot 餐照分析",style=MaterialTheme.typography.titleMedium)
-    Text(if (owner == null) "请先在全局云同步完成饮食迁入。" else
+    Text(if (owner == null) "请先在全局设置中开启“饮食与照片”，完成首次同步。" else
         "仅投递本机开启后新记的餐。所连接的 AI 将读取照片和备注。需另行设置 Dot 任务，可能需要你批准写回。关闭后联网撤回，已读取的内容无法收回。",
         style=MaterialTheme.typography.bodySmall)
     Button(enabled=owner != null,onClick={ repo.consent(if (active) null else owner); refresh() }) {

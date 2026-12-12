@@ -128,7 +128,7 @@ fun ToolboxUpdateCenterScreen(
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Toolbox v${BuildConfig.VERSION_NAME}",
+                                    text = "${context.getString(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
                                     style = type.headlineMedium,
                                     color = colors.onSurface,
                                 )
@@ -138,7 +138,7 @@ fun ToolboxUpdateCenterScreen(
                                         newer != null -> "发现新版本 v${newer.versionName}"
                                         checkError != null -> "未能检查更新"
                                         release != null -> "已是最新版本"
-                                        else -> "尚未检查更新"
+                                        else -> "更新源暂无本系列正式版本"
                                     },
                                     style = type.bodyMedium,
                                     fontWeight = if (newer != null) FontWeight.Medium else FontWeight.Normal,

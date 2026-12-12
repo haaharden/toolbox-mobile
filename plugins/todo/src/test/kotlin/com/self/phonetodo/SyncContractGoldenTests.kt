@@ -24,7 +24,8 @@ import com.self.phonetodo.model.RewardLedgerKind
 import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
-import com.self.phonetodo.sync.GithubSyncManager
+import com.self.phonetodo.sync.decodeRemote
+import com.self.phonetodo.sync.preserveRemoteFields
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -34,11 +35,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,7 +45,6 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.time.Instant
-import java.util.Base64
 import java.util.TimeZone
 
 class SyncContractGoldenTests {
@@ -329,36 +324,6 @@ class SyncContractGoldenTests {
         assertTrue(todoRepo.data.value.inboxCollapsed)
     }
 
-    @Test fun largeCloudFileUsesGitBlobWithUncachedRequests() {
-        val cloud = "{\"todos\":[],\"desktopExtension\":\"测试\"}"
-        val encoded = Base64.getEncoder().encodeToString(cloud.toByteArray(Charsets.UTF_8))
-        val paths = mutableListOf<String>()
-        val fakeClient = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            assertEquals("GET", request.method)
-            assertEquals("api.github.com", request.url.host)
-            assertEquals("no-cache", request.header("Cache-Control"))
-            assertEquals("no-cache", request.header("Pragma"))
-            assertEquals("Bearer token", request.header("Authorization"))
-            val path = request.url.encodedPath
-            paths.add(path)
-            val body = when (path) {
-                "/repos/owner/repo/contents/sync-data.json" ->
-                    """{"sha":"abc123","content":"","download_url":"https://raw.githubusercontent.com/ignored"}"""
-                "/repos/owner/repo/git/blobs/abc123" -> """{"encoding":"base64","content":"$encoded"}"""
-                else -> error("Unexpected request $path")
-            }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(body.toResponseBody("application/json".toMediaType())).build()
-        }.build()
-
-        val result = GithubSyncManager.fetchRemoteRawFile(fakeClient, "owner/repo", "token", "sync-data.json") {
-            error("File exists")
-        }
-        assertEquals(GithubSyncManager.RemoteFile("abc123", cloud), result)
-        assertEquals(listOf("/repos/owner/repo/contents/sync-data.json", "/repos/owner/repo/git/blobs/abc123"), paths)
-    }
-
     @Test fun onlyTodoDocumentCollapseFieldsUseRemoteValuesOnUpload() {
         val merged = json.parseToJsonElement("""{
             "inboxCollapsed":true,
@@ -378,7 +343,7 @@ class SyncContractGoldenTests {
             "todos":[{"id":"t","reminder":{"collapsed":true,"inboxCollapsed":true,"desktop":2}}],
             "habits":[{"id":"h","checkUpdatedAt":{"2026-12-05":20}}]
         }""")
-        assertEquals(expected, GithubSyncManager.preserveRemoteFields(merged, remote))
+        assertEquals(expected, preserveRemoteFields(merged, remote))
     }
 
     @Test fun movingToTodayClearsOverdueOneTimeReminderAndMovesFutureReminder() = withTimeZone("UTC") {
@@ -437,7 +402,7 @@ class SyncContractGoldenTests {
     private fun <T> checkCloudMerge(
         input: JsonObject, now: Long, serializer: KSerializer<T>, empty: T, merge: (T, T, Long) -> T,
     ) {
-        fun decode(side: String) = GithubSyncManager.decodeRemote(input.getValue(side).jsonObject, serializer, empty)
+        fun decode(side: String) = decodeRemote(input.getValue(side).jsonObject, serializer, empty)
         checkMerge(decode("left"), decode("right"), decode("expected"), now, merge)
     }
 

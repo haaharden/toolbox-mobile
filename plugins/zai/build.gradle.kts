@@ -4,9 +4,6 @@ plugins {
 
 android {
   namespace = "com.self.zai"
-  defaultConfig {
-    buildConfigField("String", "PLUGIN_VERSION", "\"1.0.2\"")
-  }
 }
 
 dependencies {

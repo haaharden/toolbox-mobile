@@ -41,6 +41,8 @@ data class ToolboxReleaseInfo(
 @Serializable
 private data class GhReleaseDto(
     @SerialName("tag_name") val tagName: String = "",
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
     val body: String? = null,
     @SerialName("html_url") val htmlUrl: String = "",
     val assets: List<GhAssetDto> = emptyList(),
@@ -95,16 +97,49 @@ object ToolboxUpdater {
             repoPattern.matches(it) && it.substringAfter('/') !in listOf(".", "..")
         }
 
+    // This repository also publishes APKs for another application ID.
+    private const val TAG_PREFIX = "mobile-v"
+    private val stableVersion = Regex("""(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}""")
+
+    private data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
+        override fun compareTo(other: Version) = compareValuesBy(this, other, Version::major, Version::minor, Version::patch)
+    }
+
+    private fun parseVersion(text: String): Version? {
+        if (!stableVersion.matches(text)) return null
+        val (major, minor, patch) = text.split('.').map { it.toIntOrNull() ?: return null }
+        return Version(major, minor, patch)
+    }
+
+    internal fun selectRelease(body: String, repo: String, currentVersionName: String): ToolboxReleaseInfo? {
+        val current = requireNotNull(parseVersion(currentVersionName))
+        val (version, release) = json.decodeFromString<List<GhReleaseDto>>(body)
+            .mapNotNull { release ->
+                if (release.draft || release.prerelease || !release.tagName.startsWith(TAG_PREFIX)) return@mapNotNull null
+                val version = parseVersion(release.tagName.removePrefix(TAG_PREFIX)) ?: return@mapNotNull null
+                version to release
+            }
+            .maxByOrNull { it.first } ?: return null
+        val apk = release.assets.singleOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+        return ToolboxReleaseInfo(
+            versionName = release.tagName.removePrefix(TAG_PREFIX),
+            releaseNotes = release.body.orEmpty().trim(),
+            apkDownloadUrl = apk?.downloadUrl?.takeIf { it.startsWith("https://") },
+            htmlUrl = release.htmlUrl.ifBlank { "https://github.com/$repo/releases/tag/${release.tagName}" },
+            isNewer = version > current,
+        )
+    }
+
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersionName: String = BuildConfig.VERSION_NAME,
-    ): Result<ToolboxReleaseInfo> = withContext(Dispatchers.IO) {
+    ): Result<ToolboxReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = normalizeUpdateRepo(repoSlug)
             require(clean != null) { "请输入 owner/repo，例如 ${ToolboxSettings.DEFAULT_UPDATE_REPO}" }
 
             val req = Request.Builder()
-                .url("https://api.github.com/repos/$clean/releases/latest")
+                .url("https://api.github.com/repos/$clean/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
                 .header("Cache-Control", "no-cache")
                 .header("User-Agent", "Toolbox/$currentVersionName")
@@ -113,20 +148,9 @@ object ToolboxUpdater {
 
             retryNetwork {
                 client.newCall(req).execute().use { resp ->
-                    if (resp.code == 404) error("尚未发布任何 Release（$clean）")
+                    if (resp.code == 404) error("找不到更新仓库（$clean）")
                     if (!resp.isSuccessful) error("检查更新失败：HTTP ${resp.code}")
-                    val body = resp.body?.string().orEmpty()
-                    val dto = json.decodeFromString<GhReleaseDto>(body)
-                    val cleanVer = dto.tagName.trim().removePrefix("v").removePrefix("V")
-                    check(cleanVer.isNotBlank()) { "Release 缺少版本号" }
-                    val apkAsset = dto.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-                    ToolboxReleaseInfo(
-                        versionName = cleanVer,
-                        releaseNotes = dto.body.orEmpty().trim(),
-                        apkDownloadUrl = apkAsset?.downloadUrl,
-                        htmlUrl = dto.htmlUrl.ifBlank { "https://github.com/$clean/releases" },
-                        isNewer = isRemoteVersionNewer(currentVersionName, cleanVer),
-                    )
+                    selectRelease(resp.body?.string().orEmpty(), clean, currentVersionName)
                 }
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -265,20 +289,4 @@ object ToolboxUpdater {
         return true
     }
 
-    fun isRemoteVersionNewer(localVer: String, remoteVer: String): Boolean {
-        val localParts = parseSemver(localVer)
-        val remoteParts = parseSemver(remoteVer)
-        val maxLen = maxOf(localParts.size, remoteParts.size)
-        for (i in 0 until maxLen) {
-            val l = localParts.getOrElse(i) { 0 }
-            val r = remoteParts.getOrElse(i) { 0 }
-            if (r != l) return r > l
-        }
-        return false
-    }
-
-    private fun parseSemver(raw: String): List<Int> {
-        val core = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
-        return core.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-    }
 }

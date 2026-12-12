@@ -7,7 +7,6 @@ import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.domain.PlannerEngine
-import com.self.phonetodo.domain.SyncMerger
 import com.self.phonetodo.domain.dailyReminders
 import com.self.phonetodo.domain.mealDailyReminders
 import com.self.phonetodo.domain.rearmMeals
@@ -15,17 +14,13 @@ import com.self.phonetodo.model.AppSettings
 import com.self.phonetodo.model.Habit
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
-import com.self.phonetodo.model.MealData
+import com.self.phonetodo.model.MealAnalysis
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Reminder
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
-import com.self.phonetodo.sync.GithubSyncManager
-import com.self.phonetodo.sync.MealSyncManager
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -40,21 +35,23 @@ import java.time.ZoneId
 class MealV247UnitTests {
 
     @Test
-    fun legacySettingsJsonDeserializesWithMealDefaultsIntact() {
-        val dir = Files.createTempDirectory("legacy_settings_meals").toFile()
+    fun existingSettingsKeepRemindersAndIgnoreRetiredFields() {
+        val dir = Files.createTempDirectory("settings_meals").toFile()
         try {
             File(dir, "settings.json").writeText(
-                """{"version":2,"githubSyncEnabled":true,"githubSyncRepo":"haaharden/todo-sync"}""",
+                """{"version":2,"showDone":true,"removedSetting":"ignored"}""",
                 Charsets.UTF_8,
             )
             val repo = SettingsRepository(dir)
             val s = repo.settings.value
-            assertEquals("haaharden/todo-sync", s.githubSyncRepo)
+            assertTrue(s.showDone)
             assertEquals("08:00", s.mealBreakfastTime)
             assertEquals("12:00", s.mealLunchTime)
             assertEquals("18:30", s.mealDinnerTime)
             assertTrue(s.mealRemindedOn.isEmpty())
-            assertEquals("haaharden/health-meals", s.mealSyncRepo)
+            repo.update { it.copy(mealLunchTime = "12:30") }
+            assertFalse(File(dir, "settings.json").readText().contains("removedSetting"))
+            assertTrue(SettingsRepository(dir).settings.value.showDone)
         } finally {
             dir.deleteRecursively()
         }
@@ -150,50 +147,20 @@ class MealV247UnitTests {
     }
 
     @Test
-    fun legacyAnalysisAndPhotoScaling() {
-        val zone = ZoneId.of("UTC")
-        val capturedAt = 1796900000000L
-        val dir = Files.createTempDirectory("meal_contract").toFile()
-        try {
-            val repo = MealRepository(dir)
-            val record = repo.addCapturedMeal(
-                mealType = MealType.BREAKFAST,
-                jpegBytes = byteArrayOf(1, 2, 3),
-                capturedAt = capturedAt,
-                note = "",
-                zone = zone,
-                idOverride = "m1",
-            )
+    fun analysisDefaultsAndPhotoScaling() {
+        val analysis = Json.decodeFromString(
+            MealAnalysis.serializer(),
+            """{"version":1,"mealId":"m1","foods":["白粥","蒸蛋"],"riskLevel":"low"}""",
+        )
+        assertFalse(analysis.confirmed)
+        assertNull(analysis.inputVersion)
+        assertEquals(listOf("白粥", "蒸蛋"), analysis.foods)
+        assertEquals("低风险", MealEngine.riskLevelLabel(analysis.riskLevel))
 
-            val analysis = MealEngine.parseAnalysisJson(
-                """
-                {
-                  "version": 1,
-                  "mealId": "m1",
-                  "dateKey": "2026-12-10",
-                  "mealType": "breakfast",
-                  "analyzedAt": 1796900060000,
-                  "summary": "清淡低硫早餐",
-                  "foods": ["白粥", "蒸蛋"],
-                  "riskLevel": "low",
-                  "siboNotes": "无高硫食材",
-                  "detailMarkdown": "详情"
-                }
-                """.trimIndent(),
-            )
-            assertNotNull(analysis)
-            assertEquals("low", analysis!!.riskLevel)
-            assertEquals(listOf("白粥", "蒸蛋"), analysis.foods)
-            assertEquals("低风险", MealEngine.riskLevelLabel(analysis.riskLevel))
-
-            // Image scaling math
-            assertEquals(1280 to 960, MealEngine.computeScaledDimensions(4000, 3000, 1280))
-            assertEquals(960 to 1280, MealEngine.computeScaledDimensions(3000, 4000, 1280))
-            assertEquals(800 to 600, MealEngine.computeScaledDimensions(800, 600, 1280))
-            assertEquals(2, MealEngine.computeInSampleSize(4000, 3000, 1280))
-        } finally {
-            dir.deleteRecursively()
-        }
+        assertEquals(1280 to 960, MealEngine.computeScaledDimensions(4000, 3000, 1280))
+        assertEquals(960 to 1280, MealEngine.computeScaledDimensions(3000, 4000, 1280))
+        assertEquals(800 to 600, MealEngine.computeScaledDimensions(800, 600, 1280))
+        assertEquals(2, MealEngine.computeInSampleSize(4000, 3000, 1280))
     }
 
     @Test

@@ -27,48 +27,32 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     addOnCanceledListener { if (cont.isActive) cont.resumeWithException(LoginRequired()) }
 }
 @Serializable internal data class Selection(
-    val account: String? = null, val connected: Boolean = false, val legacy: Boolean = false,
-    val enabled: Set<String> = emptySet(), val owned: Set<String> = emptySet(),
+    val account: String? = null, val connected: Boolean = false, val enabled: Set<String> = emptySet(),
     val switching: Boolean = false, val hint: String? = null,
-    val format: Int = 1, val hidden: Set<String> = emptySet(),
-    val verifiedOwnership: Boolean = false, val imports: Map<String, ImportMode> = emptyMap(),
 ) {
-    fun login(owner: String, sealedHint: String?): Selection {
-        val same = connected && account == owner
-        return copy(account = owner, connected = true, legacy = same && legacy,
-            enabled = if (same) enabled else emptySet(), hint = sealedHint,
-            switching = switching || (account != null && account != owner) || (legacy && account == null),
-            hidden = if (account == null || account == owner) hidden else emptySet(),
-            owned = if (format == 2 && account != owner) emptySet() else owned,
-            imports = if (account == owner) imports else emptyMap())
-    }
-    fun select(ids: Set<String>) = copy(enabled = ids, verifiedOwnership = true, legacy = false, switching = false,
-        imports = imports.filter { (id, mode) -> id in ids || (id in owned && mode != ImportMode.INCLUDE) })
-    fun completed(id: String) = copy(hidden = hidden - id, owned = owned + id, verifiedOwnership = true,
-        imports = if (imports[id] == ImportMode.INCLUDE) imports + (id to ImportMode.DONE) else imports)
-    val sharedCommitted get() = "todo" in owned || "habits" in owned
-    fun paused(id: String) = id in owned || id in enabled
-    fun recover(root: File): Selection {
-        val confirmed = if (verifiedOwnership) owned else if (legacy) setOf("reader") else emptySet()
-        val candidates = (owned + enabled - confirmed).filter { it.matches(Regex("[a-z]+")) }
-        if (candidates.isEmpty()) return this
-        val accounts = if (format == 2) listOfNotNull(account?.let { File(root, "$it/v2") }) else requireNotNull(root.listFiles()).filter { it.name.matches(Regex("[0-9a-f]{64}")) }
-        val saved = candidates.filter { id -> accounts.any { directory ->
-            val file = File(directory, "$id.json")
-            file.isFile && json(file.readBytes()).str("success").toLong() > 0L
-        } }
-        return copy(verifiedOwnership = true, owned = confirmed + saved)
+    fun login(owner: String, sealedHint: String?) = Selection(
+        account = owner, connected = true, hint = sealedHint,
+        enabled = if (connected && account == owner) enabled else emptySet(),
+        switching = switching || (account != null && account != owner),
+    )
+    fun select(ids: Set<String>) = copy(enabled = ids, switching = false)
+    fun disconnect() = copy(connected = false, enabled = emptySet(), hint = null)
+    fun validated(): Selection {
+        verify(!connected || account != null)
+        verify(account?.matches(Regex("[a-f0-9]{64}")) != false)
+        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "reader")) else emptySet())
     }
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
-    val migrating: Boolean = false, val optionalImport: Boolean = false, val mode: ImportMode = ImportMode.AUTO,
-    val success: Long = 0L, val history: List<Version> = emptyList(), val error: String? = null)
-internal data class CloudState(val connected: Boolean = false, val legacy: Boolean = false,
-    val accountTag: String? = null, val sharedPaused: Boolean = false, val sharedCommitted: Boolean = false,
+    val success: Long = 0L, val history: List<Version> = emptyList(), val error: String? = null,
+    val detailsPending: Boolean = false, val detailError: String? = null, val handoffWarning: String? = null)
+internal data class CloudState(val connected: Boolean = false, val accountTag: String? = null,
     val changes: Set<String> = emptySet(), val busy: String? = null, val error: String? = null, val needsLogin: Boolean = false,
-    val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList()) {
+    val exporting: String? = null, val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList()) {
     val failed get() = rows.filter { it.enabled && it.error != null }
+    val pendingExports get() = rows.filter { it.enabled && it.detailsPending && it.error == null }
     val needsRetry get() = error != null || failed.isNotEmpty()
+    fun authorizationExpired() = copy(needsLogin = true, error = syncFailureHint(LoginRequired()))
     fun edited(scopes: Set<String>) = copy(changes = changes + rows.filter { it.enabled && it.id in scopes }.map { it.id })
     // An interrupted connection must not consume edits for groups it never reached.
     fun starting(id: String, title: String) = copy(busy = "正在同步$title", changes = changes - id)
@@ -102,7 +86,8 @@ internal class CloudScheduler(
 internal fun syncFailureHint(error: Exception, group: String? = null): String = when (error) {
     is LoginRequired -> "授权失效或账号有变，请重新连接原账号"
     is DriveIssue -> error.hint
-    is MigrationIssue -> error.hint
+    is CloudIssue -> error.hint
+    is LocalEdit -> "同步期间本机有新改动，稍后自动重试"
     is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
     is java.net.UnknownHostException, is java.net.SocketException, is javax.net.ssl.SSLException ->
         "无法连接同步服务，请检查网络后重试"
@@ -117,12 +102,12 @@ internal fun syncFailureHint(error: Exception, group: String? = null): String = 
     }
 }
 
-private fun Exception.canRetry() = this is java.io.IOException || (this is DriveIssue && retryable)
+private fun Exception.canRetry() = this is LocalEdit || this is java.io.IOException || (this is DriveIssue && retryable)
 
 internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val root = File(app.noBackupFilesDir, "drive")
     private val prefs = File(root, "settings.json")
-    private val initial = runCatching { if (prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()) else Selection() }
+    private val initial = runCatching { if (prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()).validated() else Selection() }
     @Volatile private var selection = initial.getOrDefault(Selection())
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -130,6 +115,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val client by lazy { Identity.getAuthorizationClient(app) }
     @Volatile private var selected: Account? = null
     private val scheduler = CloudScheduler(worker) { sync() }
+    private val detailScheduler = CloudScheduler(worker) { exportDetails(null, currentCoroutineContext().job) }
     private var loginJob: Job? = null
     @Volatile private var generation = 0L
     @Volatile private var expired = false
@@ -140,13 +126,6 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         prefs.atomic(wire.encodeToString(next))
         selection = next
     }
-    private fun recoverOwnership() {
-        verify(selection.account?.matches(Regex("[a-f0-9]{64}")) != false)
-        val ids = setOf("todo", "habits", "meals", "reader")
-        val recovered = selection.copy(enabled = selection.enabled.intersect(ids), owned = selection.owned.intersect(ids),
-            imports = selection.imports.filterKeys { it in ids }).recover(root)
-        if (recovered != selection) save(recovered)
-    }
     private fun replica(scope: CloudScope): Replica {
         val account = requireNotNull(selection.account)
         verify(account.matches(Regex("[0-9a-f]{64}")) && scope.id.matches(Regex("[a-z]+")))
@@ -154,20 +133,13 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     }
     private fun refresh() {
         val rows = adapters().map { a ->
-            val status = runCatching { if (selection.account != null && active(a.id)) replica(a).status() else 0L to emptyList() }
-            val (time, history) = status.getOrDefault(0L to emptyList())
-            val source = runCatching { a.selectionChanged(owns(a.id)) }
-            CloudRow(a.id, a.title, active(a.id), migrating = active(a.id) && a.id !in selection.owned,
-                optionalImport = a.optionalImport, mode = selection.imports[a.id] ?: ImportMode.AUTO,
-                success = time, history = history, error = when {
-                    status.isFailure -> "同步记录损坏，已保留本机内容"
-                    source.isFailure -> "旧来源设置读取失败，请核对原配置后重试"
-                    else -> null
-                })
+            val result = runCatching { if (active(a.id)) replica(a).status() else ReplicaStatus() }
+            val status = result.getOrDefault(ReplicaStatus())
+            CloudRow(a.id, a.title, active(a.id), success = status.success, history = status.history,
+                detailsPending = status.detailsPending, error = if (result.isFailure) "同步记录损坏，已保留本机内容" else null)
         }
-        state.value = CloudState(selection.connected, selection.legacy, switching = selection.switching, rows = rows,
+        state.value = CloudState(selection.connected, switching = selection.switching, rows = rows,
             accountTag = selection.account?.takeIf { selection.connected }?.take(10),
-            sharedPaused = owns("todo") || owns("habits"), sharedCommitted = selection.sharedCommitted,
             needsLogin = expired && selection.connected,
             error = if (expired && selection.connected) syncFailureHint(LoginRequired()) else null)
     }
@@ -176,13 +148,6 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
             runCatching {
                 mutex.withLock {
                     initial.getOrThrow()
-                    if (selection.format != 2) {
-                        val previous = adapters().filter { it.legacyAuthorized() }.map { it.id }.toSet()
-                        val hidden = (selection.owned + selection.enabled + previous).intersect(setOf("todo","habits","meals","reader"))
-                        save(selection.copy(format = 2, hidden = hidden, legacy = hidden.isNotEmpty(), connected = false,
-                            enabled = emptySet(), owned = emptySet(), imports = emptyMap()))
-                    }
-                    recoverOwnership()
                     refresh()
                 }
                 sync()
@@ -192,8 +157,9 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
             override fun onAvailable(network: Network) { schedule(1500) }
         })
     }
-    override fun owns(scope: String) = initial.isFailure || selection.paused(scope)
-    override fun owner(id: String) = selection.account?.takeIf { active(id) && id in selection.owned }
+    override fun owner(id: String) = selection.account?.takeIf {
+        active(id) && state.value.rows.any { row -> row.id == id && row.enabled && row.success > 0 }
+    }
     override fun active(scope: String) = selection.connected && scope in selection.enabled
     override fun edited(vararg scopes: String) {
         if (scopes.none(::active)) return
@@ -205,16 +171,14 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         generation++
         http.dispatcher.cancelAll()
         scheduler.clear()
+        detailScheduler.clear()
     }
     fun pluginsChanged() {
         invalidate()
         worker.launch { mutex.withLock { refresh() }; sync() }
     }
     private suspend fun token(prompt: ((IntentSenderRequest) -> Unit)? = null, account: Account? = selected): String {
-        val request = AuthorizationRequest.builder().setRequestedScopes(buildList {
-            add(Scope("https://www.googleapis.com/auth/drive.file"))
-            if (selection.hidden.isNotEmpty()) add(Scope("https://www.googleapis.com/auth/drive.appdata"))
-        })
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file")))
         if (account != null) request.setAccount(account)
         var auth = client.authorize(request.build()).awaitResult()
         if (auth.hasResolution()) {
@@ -242,7 +206,6 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     val owner = drive(token(prompt, account), version).identify()
                     ensureActive()
                     if (generation != version) return@withLock
-                    recoverOwnership()
                     val hint = account?.let(AccountHint::seal)
                     if (generation != version) throw CancellationException()
                     save(selection.login(owner, hint))
@@ -256,29 +219,18 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         }
     }
     fun cancel() { loginJob?.cancel(); invalidate() }
-    fun choose(enabled: Set<String>?, disconnect: Boolean = false, source: Pair<String, ImportMode>? = null, requested: Set<String> = emptySet()) {
+    fun choose(enabled: Set<String>?) {
         invalidate()
         val version = generation
         worker.launch {
             try { mutex.withLock {
                 if (version != generation) return@launch
-                recoverOwnership()
-                val next = selection
-                if (disconnect) {
-                    save(next.select(emptySet()).copy(connected = false, switching = next.switching, hint = null))
+                if (enabled == null) {
+                    save(selection.disconnect())
                     selected = null
-                } else if (source != null) {
-                    require(active(source.first) && adapters().any { it.id == source.first && it.optionalImport })
-                    require(source.second == ImportMode.INCLUDE || source.second == ImportMode.LOCAL)
-                    save(next.copy(imports = next.imports + source))
-                } else if (enabled != null && next.connected) {
+                } else if (selection.connected) {
                     require(adapters().map { it.id }.containsAll(enabled))
-                    require(enabled.containsAll(requested))
-                    val choice = next.select(enabled)
-                    val toStart = (enabled - next.enabled - next.owned).associateWith { id ->
-                        if (id in requested) ImportMode.INCLUDE else ImportMode.LOCAL
-                    }
-                    save(choice.copy(imports = choice.imports + toStart))
+                    save(selection.select(enabled))
                 }
                 refresh()
             } } catch (_: Exception) {
@@ -292,12 +244,8 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         val hint = selection.hint
         val chosen = selected ?: hint?.let { runCatching { AccountHint.open(it) }.getOrElse { throw LoginRequired() } }
         val d = drive(token(account = chosen), version)
-        val account = d.identify(selection.account)
+        d.identify(requireNotNull(selection.account))
         if (generation != version) throw CancellationException()
-        if (selection.account == null) {
-            save(selection.copy(account = account))
-            state.update { it.copy(accountTag = account.take(10)) }
-        }
         return d
     }
     override suspend fun book(key: String): ByteArray = withContext(Dispatchers.IO) {
@@ -322,19 +270,19 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         if (expired || selection.enabled.isEmpty()) return@withContext
         mutex.withLock {
             if (version != generation || expired || !selection.connected) return@withLock
-            if (restore != null && (only !in selection.owned || selection.imports[only] == ImportMode.INCLUDE)) return@withLock
+            if (restore != null && (only == null || owner(only) == null)) return@withLock
             if (only == null) scheduler.clear(caller)
             state.update { it.copy(busy = "正在连接", error = null) }
             var retryable = false
             try {
                 val groups = adapters().filter { active(it.id) && (only == null || only == it.id) }
                 val blocked = mutableSetOf<String>()
-                if (selection.account != null) for (a in groups) {
-                    if (a.id in selection.owned) continue
+                for (a in groups) {
+                    if (owner(a.id) != null) continue
                     try { replica(a).protect() } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         val hint = when (e) {
-                            is MigrationIssue -> e.hint
+                            is CloudIssue -> e.hint
                             is CloudCorruption, is kotlinx.serialization.SerializationException -> "本机备份校验失败，请保留原文件并检查备份后重试"
                             is java.io.IOException -> "本机备份读写失败，请检查可用空间和文件权限后重试"
                             else -> "本机数据读取失败，请检查原文件后重试"
@@ -350,10 +298,9 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     if (a.id in blocked) continue
                     state.update { it.starting(a.id, a.title) }
                     val store = replica(a)
+                    var handoffWarning: String? = null
                     val error = try {
-                        store.run(drive, restore, selection.imports[a.id] ?: ImportMode.LOCAL, a.id in selection.hidden)
-                        val next = selection.completed(a.id)
-                        if (next != selection) save(next)
+                        handoffWarning = store.run(drive, restore)
                         null
                     } catch (e: Exception) {
                         if (e is LoginRequired || e is CancellationException) throw e
@@ -361,21 +308,81 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                         syncFailureHint(e, a.id)
                     }
                     if (generation != version) return@withLock
-                    val (success, history) = runCatching { store.status() }.getOrDefault(0L to emptyList())
-                    state.update { s -> s.copy(sharedCommitted = selection.sharedCommitted, rows = s.rows.map {
-                        if (it.id == a.id) it.copy(success = success, history = history, error = error,
-                            migrating = a.id !in selection.owned, mode = selection.imports[a.id] ?: ImportMode.AUTO) else it
+                    val status = runCatching { store.status() }.getOrDefault(ReplicaStatus())
+                    state.update { s -> s.copy(rows = s.rows.map {
+                        if (it.id == a.id) it.copy(success = status.success, history = status.history, error = error,
+                            detailsPending = status.detailsPending, detailError = null, handoffWarning = handoffWarning) else it
                     }) }
                 }
+                if (state.value.pendingExports.isNotEmpty()) detailScheduler.schedule(0)
             } catch (e: Exception) {
                 if (version == generation) {
                     retryable = e.canRetry()
                     expired = e is LoginRequired
-                    state.update { it.copy(error = syncFailureHint(e), needsLogin = expired) }
+                    state.update { if (expired) it.authorizationExpired() else it.copy(error = syncFailureHint(e)) }
                 }
             } finally {
                 state.update { it.copy(busy = null) }
                 if (retryable && !expired && version == generation && state.value.needsRetry) schedule(30000)
+            }
+        }
+    }
+    fun retryDetails(id: String) { worker.launch { exportDetails(id) } }
+
+    // The export queue has its own retry timer. It never consumes edits, advances a
+    // business cursor, or holds up a caller waiting for a completed reader sync.
+    private suspend fun exportDetails(only: String?, caller: Job? = null) {
+        val version = generation
+        mutex.withLock {
+            if (caller != null) detailScheduler.clear(caller)
+            if (generation != version || expired || !selection.connected || state.value.error != null) return@withLock
+            val ids = state.value.pendingExports.map { it.id }.filter { only == null || only == it }.toSet()
+            if (ids.isEmpty()) return@withLock
+            var retryable = false
+            fun warn(id: String, e: Exception) {
+                val message = when (e) {
+                    is DriveIssue, is java.io.IOException -> syncFailureHint(e, id)
+                    else -> "云端明细生成或校验失败，请核对文件后重试"
+                }
+                if (e.canRetry()) retryable = true
+                state.update { s -> s.copy(rows = s.rows.map { if (it.id == id) it.copy(detailError = message) else it }) }
+            }
+            try {
+                state.update { it.copy(exporting = "正在连接云盘以更新明细") }
+                val drive = session(version)
+                for (scope in adapters().filter { it.id in ids && active(it.id) }) {
+                    if (generation != version) return@withLock
+                    state.update { it.copy(exporting = "正在更新${scope.title}明细") }
+                    try {
+                        replica(scope).exportDetails(drive) { scope.id in state.value.changes }
+                        if (generation != version) return@withLock
+                        state.update { s -> s.copy(rows = s.rows.map {
+                            if (it.id == scope.id) it.copy(detailsPending = false, detailError = null) else it
+                        }) }
+                    } catch (e: Exception) {
+                        if (generation != version || e is CancellationException) return@withLock
+                        if (e is LoginRequired) throw e
+                        if (e is LocalEdit) {
+                            edited(scope.id)
+                            continue
+                        }
+                        if (e.stopsExportBatch()) {
+                            state.value.pendingExports.filter { it.id in ids }.forEach { warn(it.id, e) }
+                            break
+                        }
+                        warn(scope.id, e)
+                    }
+                }
+            } catch (e: Exception) {
+                if (generation == version && e !is CancellationException) {
+                    if (e is LoginRequired) {
+                        expired = true
+                        state.update { it.authorizationExpired() }
+                    } else ids.forEach { warn(it, e) }
+                }
+            } finally {
+                state.update { it.copy(exporting = null) }
+                if (retryable && !expired && generation == version) detailScheduler.schedule(30_000)
             }
         }
     }

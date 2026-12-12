@@ -4,7 +4,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ApkIdentityTest {
-    private val installed = ApkIdentity("com.self.zai", setOf("signer-a", "signer-b"), Int.MAX_VALUE.toLong())
+    private val installed = ApkIdentity(BuildConfig.APPLICATION_ID, setOf("signer-a", "signer-b"), Int.MAX_VALUE.toLong())
     private val update = installed.copy(versionCode = installed.versionCode + 1)
 
     @Test
@@ -13,9 +13,9 @@ class ApkIdentityTest {
     }
 
     @Test
-    fun `different package is rejected`() {
+    fun `old app with same signature and higher code is rejected`() {
         assertThrows(IllegalArgumentException::class.java) {
-            installed.requireValidUpdate(update.copy(packageName = "another.package"))
+            installed.requireValidUpdate(update.copy(packageName = "com.self.zai"))
         }
     }
 

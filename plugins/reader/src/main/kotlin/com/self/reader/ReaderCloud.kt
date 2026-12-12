@@ -4,8 +4,6 @@ import com.self.toolbox.pluginapi.*
 import kotlinx.serialization.json.*
 import java.util.UUID
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
-import android.util.Xml
 
 private fun JsonObject.value(key: String) = getValue(key).jsonPrimitive.content
 private fun ReaderStorage.shelf(): JsonObject {
@@ -23,6 +21,19 @@ internal fun ReaderStorage.openShelf(): Any = synchronized(this) {
     read("shelf")
 }
 internal fun JsonObject.project() = JsonObject(filterKeys { it == "books" || it == "revisions" })
+internal fun validateBackupShelf(raw: String) {
+    val doc = Json.parseToJsonElement(raw).jsonObject
+    val books = doc.getValue("books").jsonObject
+    val revisions = doc.getValue("revisions").jsonObject
+    val validated = Shelf(buildJsonObject { putJsonObject("books") {}; putJsonObject("revisions") {} })
+    for ((id, book) in books) {
+        val digest = revisions.getValue(id).jsonPrimitive.content
+        require(digest.matches(Regex("[0-9a-f]{64}")) && book.jsonObject.value("id") == id)
+        book.jsonObject.getValue("stamp").jsonPrimitive.long
+        validated.accept(book.jsonObject, digest)
+    }
+}
+
 private class Shelf(doc: JsonObject) {
     val books = doc.getValue("books").jsonObject.toMutableMap()
     val revisions = doc.getValue("revisions").jsonObject.toMutableMap()
@@ -66,51 +77,7 @@ internal fun ReaderStorage.saveShelf(encoded: String, change: JSONObject?): Bool
     if (remove != null) deletion.remove(remove, disk.removed(), save) else save()
     portable != disk.project() || incoming.removed() != disk.removed()
 }
-private class OldLibrary(val connection: JSONObject, val files: CloudFiles) {
-    private val network = ReaderNetwork()
-    val titles = mutableSetOf<String>()
-    fun read(path: String): ByteArray {
-        files.checkActive()
-        val req = JSONObject().put("connection", connection.getString("connection")).put("url", path)
-        if (path.isEmpty()) req.put("method", "PROPFIND").put("headers", JSONObject().put("Depth", "1"))
-        val response = network.remote(connection, req)
-        files.checkActive()
-        check(response.getInt("status") == if (path.isEmpty()) 207 else 200)
-        val bytes = decode(response.getString("body"))
-        check(path.isEmpty() || cloudHash(bytes) == path.drop(2))
-        return bytes
-    }
-    fun mergeInto(shelf: Shelf) {
-        val xml = read("").decodeToString(throwOnInvalidSequence = true)
-        require(!xml.contains("<!DOCTYPE", ignoreCase = true))
-        val parser = Xml.newPullParser()
-        parser.setInput(xml.reader())
-        parser.nextTag()
-        require(parser.name == "multistatus")
-        while (parser.next() != XmlPullParser.END_DOCUMENT) {
-            if (parser.eventType != XmlPullParser.START_TAG) continue
-            if (parser.name == "status") require(parser.nextText().trim().split(' ').getOrNull(1)?.startsWith('2') == true)
-            if (parser.eventType != XmlPullParser.START_TAG || parser.name != "href") continue
-            val name = android.net.Uri.decode(parser.nextText().substringAfterLast('/'))
-            if (name.matches(Regex("r-[0-9a-f]{64}"))) {
-                val book = Json.parseToJsonElement(read(name).decodeToString(throwOnInvalidSequence = true)).jsonObject
-                shelf.accept(book, name.drop(2))
-                titles.add(book.value("id"))
-            }
-        }
-    }
-}
 internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
-    private var pending: String? = null
-    override fun selectionChanged(paused: Boolean) = synchronized(storage) {
-        if (!paused) {
-            val c = storage.connection()
-            if (c.optString("provider") == "dav" && c.optString("paused") == "pending") {
-                c.remove("paused")
-                storage.saveConnection(c)
-            }
-        }
-    }
     override val id = "reader"
     override val title = "阅读"
     override val prefix = "ToolboxReader-v1-"
@@ -158,29 +125,11 @@ internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
             if (shelf.data() != disk.project()) storage.write("shelf",encode(JsonObject(disk + shelf.data() + ("cached" to JsonArray(cached.toList()))).toString().toByteArray()))
         }
     }
-    override fun legacyAuthorized() = storage.connection().optString("provider") == "drive"
     override fun snapshot() = storage.shelf().project()
     override fun describe(data: JsonObject) = "${data.getValue("books").jsonObject.size} 本书与阅读位置"
     override fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject {
         val shelf = Shelf(local)
         val names = files.names()
-        val dav = if (first && files.importMode == ImportMode.INCLUDE) {
-            val source = storage.connection()
-            if (source.optString("provider") != "dav" || source.optString("paused") == "done")
-                throw MigrationIssue("未找到可迁入的原 WebDAV 书库，请核对原配置或取消迁移后只同步本机与 Drive")
-            pending = source.getString("connection")
-            storage.saveConnection(source.put("paused", "pending"))
-            OldLibrary(source, files).also { dav ->
-                val original = Shelf(buildJsonObject { putJsonObject("books") {}; putJsonObject("revisions") {} })
-                dav.mergeInto(original)
-                if (dav.titles.isEmpty()) throw MigrationIssue("未找到可读的原 WebDAV 书库，请核对旧目录后重试")
-                for ((id,book) in original.books) {
-                    files.protect("b-$id",dav.read("b-$id"))
-                    shelf.accept(book.jsonObject,original.revisions.getValue(id).jsonPrimitive.content)
-                }
-                files.archive("webdav",original.data())
-            }
-        } else null
         val disk = storage.shelf()
         if (first || restore != null) files.archive("device",JsonObject(disk.filterKeys { it in setOf("removed","cached","seen") }))
         val seen = if (first) emptySet() else disk.getValue("seen").jsonArray.map { it.jsonPrimitive.content }.toSet()
@@ -204,11 +153,11 @@ internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
         for ((id, book) in shelf.books) {
             val body = "b-$id"
             if (body !in names) {
-                val bytes = (storage.read(body) as? String)?.let(::decode) ?: files.recover(body) ?: dav?.read(body)
-                    ?: throw MigrationIssue("书架缺少正文（${id.take(12)}），请在保有原书的设备上同步或重新导入原书")
+                val bytes = (storage.read(body) as? String)?.let(::decode) ?: files.recover(body)
+                    ?: throw CloudIssue("书架缺少正文（${id.take(12)}），请在保有原书的设备上同步或重新导入原书")
                 publish(id, body, bytes)
             }
-            else if (restore != null || first && (id in local.getValue("books").jsonObject || dav?.titles?.contains(id) == true)) files.protect(body, files.read(body))
+            else if (restore != null || first && id in local.getValue("books").jsonObject) files.protect(body, files.read(body))
             if ("r-" + shelf.revisions.getValue(id).jsonPrimitive.content !in names) {
                 val raw = book.toString().toByteArray()
                 val rev = cloudHash(raw)
@@ -225,14 +174,5 @@ internal class ReaderCloud(private val storage: ReaderStorage) : CloudScope {
         checkActive()
         storage.write("shelf", encode(updated.toString().toByteArray()))
         updated.project()
-    }
-    override fun committed() {
-        synchronized(storage) {
-            val expected = pending ?: return
-            val c = storage.connection()
-            check(c.getString("connection") == expected)
-            storage.saveConnection(c.put("paused", "done"))
-            pending = null
-        }
     }
 }

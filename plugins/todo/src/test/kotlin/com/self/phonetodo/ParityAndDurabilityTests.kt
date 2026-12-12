@@ -131,13 +131,22 @@ class ParityAndDurabilityTests {
     }
 
     @Test
-    fun migrationAndSignedPointsAcrossParentsChildrenAndHabits() {
+    fun importedRewardsDoNotReseedRemovedOrDisabledRules() {
+        val dir = temp.newFolder()
+        val existing = RewardEngine.defaultRewardData().let { data ->
+            data.copy(rules = data.rules.filterNot { it.id == "rule_penalty_fingers" }
+                .map { if (it.id == "rule_penalty_posture") it.copy(enabled = false) else it })
+        }
+        File(dir, "rewards.json").writeText(Json.encodeToString(existing))
+        assertEquals(existing, RewardRepository(dir).data.value)
+    }
+
+    @Test
+    fun defaultsAndSignedPointsAcrossParentsChildrenAndHabits() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
-        rewards.migrateCustomPoints(100)
         val expected = rewards.data.value
-        rewards.migrateCustomPoints(200)
-        assertEquals(expected, rewards.data.value)
+        assertEquals(expected, RewardRepository(dir).data.value)
         assertTrue(
             expected.enabledRules().all {
                 it.triggerKind in

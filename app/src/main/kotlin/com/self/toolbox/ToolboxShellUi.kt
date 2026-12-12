@@ -564,6 +564,9 @@ fun ToolboxSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
+                ToolboxSettingsGroup(title = "本机迁移") {
+                    LocalExport { LocalImport() }
+                }
                 ToolboxSettingsGroup(title = "云同步") {
                     CloudSettings((androidx.compose.ui.platform.LocalContext.current.applicationContext as ToolboxApplication).drive)
                 }
@@ -760,7 +763,7 @@ fun ToolboxSettingsScreen(
                                 color = colors.onSurface,
                             )
                             Text(
-                                text = "Toolbox v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 含全部内置插件",
+                                text = "${androidx.compose.ui.res.stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · 含全部内置插件",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant,
                             )

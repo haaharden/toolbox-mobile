@@ -40,21 +40,6 @@ data class MealAnalysis(
     val inputVersion: String? = null,
 )
 
-/**
- * Matches `meals/YYYY-MM-DD/<mealType>-<HHmm>-<id>.json` uploaded to `haaharden/health-meals`.
- */
-@Serializable
-data class MealMetaPayload(
-    val version: Int = 1,
-    val id: String,
-    val dateKey: String,
-    val mealType: String,
-    val capturedAt: Long,
-    val imagePath: String,
-    val note: String = "",
-    val source: String = "toolbox-mobile",
-)
-
 @Serializable
 data class DotJob(
     val owner: String, val generation: String, val task: String = "", val version: String = "",

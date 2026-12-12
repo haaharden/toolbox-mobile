@@ -67,13 +67,7 @@ private val settingsJson = Json {
     encodeDefaults = true
 }
 
-internal fun decodeToolboxSettings(raw: String): Pair<ToolboxSettings, Boolean> {
-    val settings = settingsJson.decodeFromString<ToolboxSettings>(raw)
-    val repo = settings.githubUpdateRepo.trim().removePrefix("https://github.com/").trim('/')
-    val legacyRepo = repo.equals("haaharden/toolbox", ignoreCase = true)
-    return if (legacyRepo) settings.copy(githubUpdateRepo = ToolboxSettings.DEFAULT_UPDATE_REPO) to true
-    else settings to false
-}
+internal fun decodeToolboxSettings(raw: String): ToolboxSettings = settingsJson.decodeFromString(raw)
 
 class ToolboxSettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -85,11 +79,7 @@ class ToolboxSettingsStore(context: Context) {
 
     private fun load(): ToolboxSettings {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null) ?: return ToolboxSettings()
-        return runCatching { decodeToolboxSettings(raw) }
-            .onSuccess { (settings, migrated) ->
-                if (migrated) persist(settings)
-            }
-            .getOrNull()?.first ?: ToolboxSettings()
+        return runCatching { decodeToolboxSettings(raw) }.getOrDefault(ToolboxSettings())
     }
 
     fun update(transform: (ToolboxSettings) -> ToolboxSettings) {

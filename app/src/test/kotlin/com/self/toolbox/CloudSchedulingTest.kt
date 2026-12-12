@@ -24,8 +24,8 @@ class CloudSchedulingTest {
         assertEquals(setOf("reader"), all.edited(setOf("reader")).changes)
     }
 
-    @Test fun failedMigrationSurfacesAffectedGroupEvenWithOtherPendingChanges() {
-        val blocked = todo.copy(success = 0, migrating = true, error = "云端同步目录的位置已变")
+    @Test fun failedSyncSurfacesAffectedGroupEvenWithOtherPendingChanges() {
+        val blocked = todo.copy(success = 0, error = "云端同步目录的位置已变")
         val result = state.copy(rows = listOf(reader, blocked, meals.copy(error = "已停用")))
         assertTrue(result.changes.isEmpty())
         assertTrue(result.needsRetry)
@@ -33,6 +33,29 @@ class CloudSchedulingTest {
         assertEquals(result.syncSummary(), result.edited(setOf("reader")).syncSummary())
         assertEquals("同步暂停", result.copy(error = "请重新登录").syncSummary())
         assertFalse(state.needsRetry)
+    }
+
+    @Test fun pendingDetailsDoNotReportBusinessDataFailureOrHideNewEdits() {
+        val pending = todo.copy(detailsPending = true, detailError = "明细未更新")
+        val result = state.copy(rows = listOf(reader, pending, meals.copy(detailsPending = true)))
+        assertFalse(result.needsRetry)
+        assertEquals(listOf(pending), result.pendingExports)
+        assertEquals("数据已同步，云盘明细待更新", result.syncSummary())
+        assertEquals("有更改待同步", result.edited(setOf("reader")).syncSummary())
+        val handoff = state.copy(rows = listOf(reader.copy(handoffWarning = "交接未完成")))
+        assertFalse(handoff.needsRetry)
+        assertEquals("数据已同步，交接未完成", handoff.syncSummary())
+    }
+
+    @Test fun anExpiredExportPausesRequestsWithoutLosingCommittedDataOrNewEdits() {
+        val pending = todo.copy(detailsPending = true)
+        val result = state.copy(rows = listOf(reader, pending)).edited(setOf("reader")).authorizationExpired()
+        assertTrue(result.needsLogin)
+        assertEquals("同步暂停", result.syncSummary())
+        assertTrue(result.error!!.contains("重新连接"))
+        assertEquals(listOf(pending), result.pendingExports)
+        assertTrue(result.failed.isEmpty())
+        assertEquals(setOf("reader"), result.changes)
     }
 
     @Test fun repeatedEditsAndSlowRetryCannotPostponeDueSync() = runTest {

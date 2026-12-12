@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_label">Zai 手机操控</string>
+    <string name="accessibility_service_label">Toolbox Next 手机操控</string>
     <string name="accessibility_service_description">用于读取当前屏幕控件并在你发起任务时执行点击、滑动和输入操作。</string>
-    <string name="assistant_service_label">Zai 个人助手</string>
-    <string name="assistant_tile_label">Z 助手</string>
-    <string name="notification_listener_label">Zai 通知摘要</string>
+    <string name="assistant_service_label">Toolbox Next 个人助手</string>
+    <string name="assistant_tile_label">Next 助手</string>
+    <string name="notification_listener_label">Toolbox Next 通知摘要</string>
     <string name="widget_description">查看今日待办、解锁次数与用机时长</string>
 </resources>

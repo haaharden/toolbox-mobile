@@ -71,6 +71,8 @@ interface ToolboxHostContext {
  * and lazily activated on first use — zero host code changes needed to add new plugins.
  */
 interface ToolboxPlugin {
+    /** Inspect a private, staged backup before the host installs any of its files. */
+    fun validateLocalBackup(root: java.io.File) {}
     fun cloudScopes(app: Application, storage: PluginStorageSandbox): List<CloudScope> = emptyList()
     val id: String
     val displayName: String

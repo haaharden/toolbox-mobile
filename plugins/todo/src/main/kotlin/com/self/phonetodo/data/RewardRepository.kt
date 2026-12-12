@@ -251,27 +251,6 @@ class RewardRepository internal constructor(private val dataDir: File) {
         return before.filter { it.id !in activeIds }.sumOf { it.pointsDelta }
     }
 
-    fun migrateCustomPoints(now: Long = System.currentTimeMillis()) {
-        mutate { current ->
-            val rules = RewardEngine.disableLegacyAutoRules(current, now).rules.toMutableList()
-            for ((id, name) in
-                listOf("rule_penalty_fingers" to "咬手指", "rule_penalty_posture" to "二郎腿")) {
-                if (rules.none { it.deletedAt == null && it.enabled && it.name == name }) {
-                    rules +=
-                        RewardRule(
-                            if (rules.any { it.id == id }) newId("rule") else id,
-                            name,
-                            -5,
-                            RewardTriggerKind.MANUAL_ACTION,
-                            iconKey = "alert",
-                            createdAt = 1,
-                        )
-                }
-            }
-            current.copy(rules = rules)
-        }
-    }
-
     // ─── Phone Discipline Auto-Settlement ────────────────────────────────────
 
     fun settlePhoneUsageForDay(

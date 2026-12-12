@@ -183,7 +183,7 @@ internal fun PhoneControlSection(
                 )
 
                 ZaiInsetDivider()
-                val grantCmd = "adb shell pm grant com.self.zai android.permission.WRITE_SECURE_SETTINGS"
+                val grantCmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
                 val canGrantViaShizuku = !perms.hasWriteSecure && state.shizukuStatus.isReady
                 CompactStatusRow(
                     dotColor = if (perms.hasWriteSecure) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,

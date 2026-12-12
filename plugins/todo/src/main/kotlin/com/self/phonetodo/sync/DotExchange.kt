@@ -97,7 +97,7 @@ internal class DotExchange(private val repo: MealRepository, private val api: Ha
             }
         } catch (e: Exception) {
             if (e is java.util.concurrent.CancellationException) throw e
-            throw MigrationIssue("饮食已存，Dot 交接未完成。请检查表格权限，稍后刷新或手动导入回执。")
+            throw CloudIssue("饮食已存，Dot 交接未完成。请检查表格权限，稍后刷新或手动导入回执。")
         }
     }
 }

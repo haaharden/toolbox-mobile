@@ -376,7 +376,10 @@ internal fun MealsScreenContent(
             text = {
                 OutlinedTextField(
                     value = noteText,
-                    onValueChange = { if (it.length <= 240) noteText = it },
+                    onValueChange = { if (it.length <= 240 || it.length < noteText.length) noteText = it },
+                    supportingText = {
+                        Text(if (noteText.length > 240) "原备注超过 240 字，可逐步删减。" else "${noteText.length} / 240")
+                    },
                     placeholder = { Text("例如：少油无蒜、加了一个水煮蛋…") },
                     minLines = 2,
                     maxLines = 4,
