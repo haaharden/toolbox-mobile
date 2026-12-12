@@ -71,7 +71,7 @@ private class ReaderBridge(private val storage: ReaderStorage, private val cloud
         when(method) {
             "read" -> return if (value == "shelf") storage.openShelf() else storage.read(value as String)
             "write" -> if (p.getString("key") == "shelf") {
-                storage.saveShelf(p.getString("data"), p.optJSONObject("change")); cloud.edited()
+                if (storage.saveShelf(p.getString("data"), p.optJSONObject("change"))) cloud.edited("reader")
             } else storage.write(p.getString("key"),p.getString("data"))
             "inbox" -> {
                 storage.inboxOwner = if (value == true) requireNotNull(cloud.owner("reader")) { "请先完成阅读同步" } else ""

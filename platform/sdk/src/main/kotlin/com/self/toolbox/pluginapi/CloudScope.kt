@@ -50,7 +50,7 @@ interface CloudAccess {
     fun owner(id: String): String? = null
     fun owns(scope: String): Boolean
     fun active(scope: String): Boolean
-    fun edited()
+    fun edited(vararg scopes: String)
     suspend fun sync()
     suspend fun syncReader()
     suspend fun book(key: String): ByteArray

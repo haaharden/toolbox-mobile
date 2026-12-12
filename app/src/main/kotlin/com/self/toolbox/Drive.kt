@@ -29,7 +29,7 @@ private fun httpIssue(code: Int, sheets: Boolean, error: ByteArray): DriveIssue 
         reason == "accessNotConfigured" -> DriveIssue("$service 接口未启用（$code），请联系应用维护者")
         code == 403 -> DriveIssue("$service 拒绝访问（403），请核对账号和应用授权")
         code == 404 -> DriveIssue("$service 找不到文件或无权读取（404），请核对原账号、文件和授权")
-        code == 412 -> DriveIssue("云端明细在同步期间发生变化，请重试")
+        code == 412 -> DriveIssue("云端明细在同步期间发生变化，稍后自动重试", true)
         else -> DriveIssue("$service 请求失败（$code），请重试")
     }
 }
@@ -134,7 +134,7 @@ internal class Drive(
             Thread.sleep(delay)
             matches = listFiles(query)
         }
-        if (matches.isEmpty()) throw DriveIssue("暂时找不到云端的「$name」，请核对文件位置和授权后重试")
+        if (matches.isEmpty()) throw DriveIssue("暂时找不到云端的「$name」，请核对文件位置和授权后重试", true)
         val file = matches.singleOrNull() ?: throw DriveIssue("云端有多个「$name」或重复的同步标识，请核对后重试")
         if ((expected != null && expected != file.str("id")) || file.property("tb") != key || file.str("mimeType") != mime)
             throw DriveIssue("云端的「$name」与原同步文件不匹配，请核对同名文件和账号")
@@ -157,13 +157,16 @@ internal class Drive(
         val digest = cloudHash(bytes)
         val file = resolve(index,parent,key,title,"text/plain",bytes)
         val id = file.str("id")
-        verify(file.str("sha256Checksum") == file.property("digest"))
+        if (file["sha256Checksum"] == null || file.str("sha256Checksum") != file.property("digest"))
+            throw DriveIssue("云端明细「$title」与上次写入不一致，已暂停覆盖")
         if (file.str("sha256Checksum") != digest) {
             var tag: String? = null
             val current = json(send("drive/v3/files/$id",mapOf("fields" to fields),capture = { tag = it }))
             checkPrivate(current,parent)
-            verify(current.str("sha256Checksum") == file.str("sha256Checksum"))
-            val etag = tag ?: throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，请稍后重试")
+            if (current.str("sha256Checksum") != file.str("sha256Checksum"))
+                throw DriveIssue("云端明细在同步期间发生变化，稍后自动重试", true)
+            verify(current.property("tb") == key && current.property("digest") == current.str("sha256Checksum"))
+            val etag = tag ?: throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，稍后自动重试", true)
             upload(buildJsonObject { putJsonObject("appProperties") { put("tb",key); put("digest",digest) } },bytes,"/$id",etag)
             verify(cloudHash(download(id)) == digest)
         }

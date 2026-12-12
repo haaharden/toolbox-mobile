@@ -31,6 +31,15 @@ import java.util.Date
 }
 
 private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(at))
+internal fun CloudState.syncSummary(): String = when {
+    error != null -> "同步暂停"
+    failed.isNotEmpty() -> failed.joinToString("、") { it.title } + "同步未完成"
+    changes.isNotEmpty() -> "有更改待同步"
+    rows.none { it.enabled } -> "已连接，尚未开启同步"
+    rows.any { it.enabled && it.success == 0L } -> "等待首次同步"
+    else -> "已连接，自动同步已开启"
+}
+
 @Composable internal fun CloudPanel(state: CloudState, login: (Boolean) -> Unit, cancel: () -> Unit,
     choose: (Set<String>, Set<String>) -> Unit, disconnect: () -> Unit, retry: (String?, String?) -> Unit,
     importSource: (String, ImportMode) -> Unit) {
@@ -44,7 +53,9 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
         else -> enabled
     }
     var selected by remember(state.review, state.connected, state.switching, state.accountTag) { mutableStateOf(defaults) }
-    var tasksOpen by remember(state.accountTag) { mutableStateOf(false) }
+    val tasks = state.rows.filter { it.id == "todo" || it.id == "habits" }
+    val taskFailure = tasks.any { it.enabled && it.error != null }
+    var tasksOpen by remember(state.accountTag, taskFailure) { mutableStateOf(taskFailure) }
     var history by remember { mutableStateOf(false) }
     var imports by remember(state.accountTag, review) { mutableStateOf(emptySet<String>()) }
     var preview by remember(state.accountTag) { mutableStateOf<Pair<CloudRow, Version>?>(null) }
@@ -56,11 +67,8 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
         Text(state.busy ?: when {
             !state.connected -> "同步待办、习惯与书架。饮食与照片仅在手机间同步。"
             review -> "选择同步内容，确认后开始合并"
-            state.legacy -> "旧隐藏资料等待核对，确认范围后迁入"
-            state.error != null -> "同步暂停"
-            state.pending -> "有更改待同步"
-            enabled.isEmpty() -> "已连接，尚未开启同步"
-            else -> "已连接，自动同步已开启"
+            state.legacy && !state.needsRetry -> "旧隐藏资料等待核对，确认范围后迁入"
+            else -> state.syncSummary()
         }, style = type.bodyMedium, color = colors.onSurfaceVariant)
         state.error?.let { Text(it, style = type.bodyMedium, color = colors.error) }
         if (state.busy == "正在登录") TextButton(onClick = cancel) { Text("取消登录") }
@@ -69,13 +77,12 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
             if (review) Text((if (state.switching) "账号已变更。本机可能有上个账号的数据。" else "") +
                 "同意后会备份本机内容，核对对应隐藏区及勾选的旧来源，再与账号 ${state.accountTag} 合并并自动上传所选数据。普通私人目录可被其他已授权应用读取，未加密。备份需留出与原件相当的空间，旧资料只读保留。",
                 style = type.bodyMedium, color = colors.onSurfaceVariant)
-            val tasks = state.rows.filter { it.id == "todo" || it.id == "habits" }
             val count = tasks.count { it.id in (if (review) selected else enabled) }
             if (tasks.isNotEmpty()) {
                 HorizontalDivider()
                 TextButton(onClick = { tasksOpen = !tasksOpen }) {
                     val status = when {
-                        tasks.any { it.error != null } -> "需要重试"
+                        taskFailure -> "需要重试"
                         count == 0 -> "未开启"
                         count < tasks.size -> "部分开启"
                         else -> "已开启"
@@ -96,8 +103,13 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
                             "reader" -> "书架和进度，打开时下载正文"
                             else -> row.title
                         }
-                        Text(if (review || !row.enabled) scope else if (row.migrating) "正在迁移，尚未切换" else if (row.success > 0) "上次成功 ${date(row.success)}" else "待首次同步",
-                            style = type.bodySmall, color = colors.onSurfaceVariant)
+                        Text(when {
+                            review || !row.enabled -> scope
+                            row.migrating && (row.error != null || state.error != null) -> "迁移暂停，已保留本机内容"
+                            row.migrating && state.busy != null -> "正在迁移，尚未切换"
+                            row.success > 0 -> "上次成功 ${date(row.success)}"
+                            else -> "待首次同步"
+                        }, style = type.bodySmall, color = colors.onSurfaceVariant)
                     }
                     Switch(enabled = state.busy == null, checked = if (review) row.id in selected else row.enabled, onCheckedChange = { on ->
                         if (review) selected = if (on) selected + row.id else selected - row.id
@@ -119,7 +131,7 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
                 }
                 if (row.enabled && !review && row.error != null) {
                     Text(row.error, style = type.bodySmall, color = colors.error)
-                    TextButton(enabled = state.busy == null, onClick = { retry(row.id, null) }) { Text("重试${row.title}") }
+                    if (!state.needsLogin) TextButton(enabled = state.busy == null, onClick = { retry(row.id, null) }) { Text("重试${row.title}") }
                 }
                 if (row.enabled && !review && row.optionalImport) {
                     if (row.mode == ImportMode.LOCAL) Text("旧饮食库未读，原库独有的照片与分析未合并。", style = type.bodySmall)
@@ -135,7 +147,7 @@ private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).
                 TextButton(onClick = { review = false }) { Text("暂不开启") }
             } else {
                 if (enabled.isEmpty() || state.legacy) Button(onClick = { selected = defaults; review = true }) { Text("选择同步内容") }
-                else Button(enabled = state.busy == null, onClick = { retry(null, null) }) { Text(if (state.pending) "重试" else "立即同步") }
+                else if (!state.needsLogin) Button(enabled = state.busy == null, onClick = { retry(null, null) }) { Text(if (state.needsRetry) "重试" else "立即同步") }
                 TextButton(onClick = { history = !history }) { Text(if (history) "收起历史" else "历史与恢复") }
                 if (history) {
                     Text("本机每项保留最近 20 份备份。迁移或补导入完成后可恢复。", style = type.bodySmall)

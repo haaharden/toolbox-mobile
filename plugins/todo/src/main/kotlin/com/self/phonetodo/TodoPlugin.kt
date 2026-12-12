@@ -199,7 +199,7 @@ private data class ActionBannerState(
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     private val cloud get() = (appRef as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
-    private val driveTodo get() = cloud?.owns("todo") == true || cloud?.owns("habits") == true
+    private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true
     override fun cloudScopes(app: Application, storage: com.self.toolbox.pluginapi.PluginStorageSandbox) = listOf(
         com.self.phonetodo.sync.TodoCloud(::stores, false), com.self.phonetodo.sync.TodoCloud(::stores, true),
         com.self.phonetodo.sync.MealCloud({
@@ -313,6 +313,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         private set
 
     private var reminderSyncJob: Job? = null
+    private var lastReminderPullAt: Long? = null
 
     private var hasOverlayPermState by mutableStateOf(false)
     private var requestedTabState by mutableStateOf<MainTab?>(null)
@@ -423,17 +424,17 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             if (!runtime.active) return@changed
             reminderScheduler.syncAll(fireMissed = false)
             refreshWidgetAsync()
-            if (triggerSync) cloud?.edited()
+            if (triggerSync) cloud?.edited("todo", "habits")
         }
         rewardRepository.onDataMutated = changed@{ _, triggerSync ->
             if (!runtime.active) return@changed
 
-            if (triggerSync) cloud?.edited()
+            if (triggerSync) cloud?.edited("todo")
         }
         thoughtRepository.onDataMutated = changed@{ _, triggerSync ->
             if (!runtime.active) return@changed
 
-            if (triggerSync) cloud?.edited()
+            if (triggerSync) cloud?.edited("todo")
         }
         var lastKnownReflectionTime = journalRepository.data.value.reflectionReminderTime
         journalRepository.onDataMutated = changed@{ updatedJournal, triggerSync ->
@@ -445,10 +446,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             }
             reminderScheduler.syncAll(fireMissed = false)
 
-            if (triggerSync) cloud?.edited()
+            if (triggerSync) cloud?.edited("habits")
         }
         mealRepository.onDataMutated = changed@{ record, triggerSync ->
-            if (record != null) cloud?.edited()
+            if (record != null) cloud?.edited("meals")
             if (!runtime.active) return@changed
             if (record != null) {
                 NotificationHelper.cancelMealReminderNotification(app, record.resolvedMealType())
@@ -676,8 +677,12 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     @Synchronized
     private fun syncIfStale(minIntervalMs: Long, onlyIfMissed: Boolean = false) {
         if (!activatedFlag || !enabledFlag) return
-        if (driveTodo) {
-            if (reminderSyncJob?.isActive != true) reminderSyncJob = pluginScope.launch {
+        val now = System.currentTimeMillis()
+        if (driveTodo && ReminderCalculator.needsPullBeforeMissedReminders(
+                todoRepository.data.value.todos, now, lastReminderPullAt, minIntervalMs, onlyIfMissed)) {
+            if (reminderSyncJob?.isActive == true) return
+            lastReminderPullAt = now
+            reminderSyncJob = pluginScope.launch {
                 try { cloud?.sync() } finally { if (runtime.active) reminderScheduler.syncAll(fireMissed = true) }
             }
             return
@@ -1932,7 +1937,7 @@ private fun TodoPluginRoot(
         if (showMealSettingsSheet) {
             MealSettingsSheet(
                 dotSettings = {
-                    com.self.phonetodo.ui.meals.DotSettings(plugin.mealRepository,drive?.owner("meals")) { drive?.edited() }
+                    com.self.phonetodo.ui.meals.DotSettings(plugin.mealRepository,drive?.owner("meals")) { drive?.edited("meals") }
                 },
                 settings = settings,
                 openCloud = host::openToolboxSettings,

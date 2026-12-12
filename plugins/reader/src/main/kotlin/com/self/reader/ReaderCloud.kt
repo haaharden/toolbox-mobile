@@ -22,7 +22,7 @@ internal fun ReaderStorage.openShelf(): Any = synchronized(this) {
     deletion.recover(shelf().removed())
     read("shelf")
 }
-private fun JsonObject.project() = JsonObject(filterKeys { it == "books" || it == "revisions" })
+internal fun JsonObject.project() = JsonObject(filterKeys { it == "books" || it == "revisions" })
 private class Shelf(doc: JsonObject) {
     val books = doc.getValue("books").jsonObject.toMutableMap()
     val revisions = doc.getValue("revisions").jsonObject.toMutableMap()
@@ -50,7 +50,7 @@ private class Shelf(doc: JsonObject) {
     }
     fun data() = buildJsonObject { put("books", JsonObject(books)); put("revisions", JsonObject(revisions)) }
 }
-internal fun ReaderStorage.saveShelf(encoded: String, change: JSONObject?) = synchronized(this) {
+internal fun ReaderStorage.saveShelf(encoded: String, change: JSONObject?): Boolean = synchronized(this) {
     val incoming = Json.parseToJsonElement(decode(encoded).decodeToString()).jsonObject
     val disk = shelf()
     val current = Shelf(disk)
@@ -61,8 +61,10 @@ internal fun ReaderStorage.saveShelf(encoded: String, change: JSONObject?) = syn
     if (remove != null) check(remove in incoming.removed() && remove !in updated.books && remove in current.books &&
         current.revisions.getValue(remove).jsonPrimitive.content == change.getString("revision")) { "书架已更新，请同步后重试" }
     current.books.forEach { (key, book) -> if (key != remove) updated.accept(book.jsonObject, current.revisions.getValue(key).jsonPrimitive.content) }
-    val save = { write("shelf", encode(JsonObject(incoming + updated.data()).toString().toByteArray())) }
+    val portable = updated.data()
+    val save = { write("shelf", encode(JsonObject(incoming + portable).toString().toByteArray())) }
     if (remove != null) deletion.remove(remove, disk.removed(), save) else save()
+    portable != disk.project() || incoming.removed() != disk.removed()
 }
 private class OldLibrary(val connection: JSONObject, val files: CloudFiles) {
     private val network = ReaderNetwork()

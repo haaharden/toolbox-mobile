@@ -65,8 +65,39 @@ internal data class CloudRow(val id: String, val title: String, val enabled: Boo
     val success: Long = 0L, val history: List<Version> = emptyList(), val error: String? = null)
 internal data class CloudState(val connected: Boolean = false, val legacy: Boolean = false,
     val accountTag: String? = null, val sharedPaused: Boolean = false, val sharedCommitted: Boolean = false,
-    val pending: Boolean = false, val busy: String? = null, val error: String? = null,
-    val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList())
+    val changes: Set<String> = emptySet(), val busy: String? = null, val error: String? = null, val needsLogin: Boolean = false,
+    val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList()) {
+    val failed get() = rows.filter { it.enabled && it.error != null }
+    val needsRetry get() = error != null || failed.isNotEmpty()
+    fun edited(scopes: Set<String>) = copy(changes = changes + rows.filter { it.enabled && it.id in scopes }.map { it.id })
+    // An interrupted connection must not consume edits for groups it never reached.
+    fun starting(id: String, title: String) = copy(busy = "正在同步$title", changes = changes - id)
+}
+
+/** Keep one queued pass, including while it waits for the current sync to finish. */
+internal class CloudScheduler(
+    private val worker: CoroutineScope,
+    private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val sync: suspend () -> Unit,
+) {
+    private var queued: Job? = null
+    private var due = 0L
+
+    @Synchronized fun schedule(ms: Long) {
+        val at = now() + ms
+        if (queued?.isActive == true && due <= at) return
+        queued?.cancel()
+        due = at
+        val task = worker.launch(start = CoroutineStart.LAZY) { delay(ms); sync() }
+        queued = task
+        task.start()
+    }
+
+    @Synchronized fun clear(caller: Job? = null) {
+        if (queued !== caller) queued?.cancel()
+        queued = null
+    }
+}
 
 internal fun syncFailureHint(error: Exception, group: String? = null): String = when (error) {
     is LoginRequired -> "授权失效或账号有变，请重新连接原账号"
@@ -98,7 +129,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val http = Drive.client()
     private val client by lazy { Identity.getAuthorizationClient(app) }
     @Volatile private var selected: Account? = null
-    private var debounce: Job? = null
+    private val scheduler = CloudScheduler(worker) { sync() }
     private var loginJob: Job? = null
     @Volatile private var generation = 0L
     @Volatile private var expired = false
@@ -136,7 +167,9 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         }
         state.value = CloudState(selection.connected, selection.legacy, switching = selection.switching, rows = rows,
             accountTag = selection.account?.takeIf { selection.connected }?.take(10),
-            sharedPaused = owns("todo") || owns("habits"), sharedCommitted = selection.sharedCommitted)
+            sharedPaused = owns("todo") || owns("habits"), sharedCommitted = selection.sharedCommitted,
+            needsLogin = expired && selection.connected,
+            error = if (expired && selection.connected) syncFailureHint(LoginRequired()) else null)
     }
     fun start() {
         worker.launch {
@@ -162,19 +195,16 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     override fun owns(scope: String) = initial.isFailure || selection.paused(scope)
     override fun owner(id: String) = selection.account?.takeIf { active(id) && id in selection.owned }
     override fun active(scope: String) = selection.connected && scope in selection.enabled
-    override fun edited() {
-        if (!selection.connected || selection.enabled.isEmpty()) return
-        state.update { it.copy(pending = true) }
+    override fun edited(vararg scopes: String) {
+        if (scopes.none(::active)) return
+        state.update { it.edited(scopes.toSet()) }
         schedule(2500)
     }
-    @Synchronized fun schedule(ms: Long = 0) {
-        debounce?.cancel()
-        debounce = worker.launch { delay(ms); worker.launch { sync() } }
-    }
+    fun schedule(ms: Long = 0) = scheduler.schedule(ms)
     private fun invalidate() {
         generation++
         http.dispatcher.cancelAll()
-        debounce?.cancel()
+        scheduler.clear()
     }
     fun pluginsChanged() {
         invalidate()
@@ -275,7 +305,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         val scope = adapters().first { it.id == "reader" }
         session(generation).collection(scope.namespace, DriveIndex()).read(key)
     }
-    override suspend fun sync() = run(null, null)
+    override suspend fun sync() = run(null, null, currentCoroutineContext().job)
     override suspend fun syncReader() {
         val version = generation
         check(active("reader") && !expired) { "请在全局云同步中重新连接阅读" }
@@ -287,13 +317,14 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         }
     }
     fun retry(id: String? = null, restore: String? = null) { worker.launch { run(id, restore) } }
-    private suspend fun run(only: String?, restore: String?): Unit = withContext(Dispatchers.IO) {
+    private suspend fun run(only: String?, restore: String?, caller: Job? = null): Unit = withContext(Dispatchers.IO) {
         val version = generation
         if (expired || selection.enabled.isEmpty()) return@withContext
         mutex.withLock {
             if (version != generation || expired || !selection.connected) return@withLock
             if (restore != null && (only !in selection.owned || selection.imports[only] == ImportMode.INCLUDE)) return@withLock
-            state.update { it.copy(busy = "正在连接", pending = false, error = null) }
+            if (only == null) scheduler.clear(caller)
+            state.update { it.copy(busy = "正在连接", error = null) }
             var retryable = false
             try {
                 val groups = adapters().filter { active(it.id) && (only == null || only == it.id) }
@@ -317,7 +348,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                 val drive = session(version)
                 for (a in groups) {
                     if (a.id in blocked) continue
-                    state.update { it.copy(busy = "正在同步${a.title}") }
+                    state.update { it.starting(a.id, a.title) }
                     val store = replica(a)
                     val error = try {
                         store.run(drive, restore, selection.imports[a.id] ?: ImportMode.LOCAL, a.id in selection.hidden)
@@ -331,7 +362,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     }
                     if (generation != version) return@withLock
                     val (success, history) = runCatching { store.status() }.getOrDefault(0L to emptyList())
-                    state.update { s -> s.copy(pending = s.pending || error != null, sharedCommitted = selection.sharedCommitted, rows = s.rows.map {
+                    state.update { s -> s.copy(sharedCommitted = selection.sharedCommitted, rows = s.rows.map {
                         if (it.id == a.id) it.copy(success = success, history = history, error = error,
                             migrating = a.id !in selection.owned, mode = selection.imports[a.id] ?: ImportMode.AUTO) else it
                     }) }
@@ -340,11 +371,11 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                 if (version == generation) {
                     retryable = e.canRetry()
                     expired = e is LoginRequired
-                    state.update { it.copy(pending = true, error = syncFailureHint(e)) }
+                    state.update { it.copy(error = syncFailureHint(e), needsLogin = expired) }
                 }
             } finally {
-                state.update { s -> s.copy(busy = null, pending = s.pending || s.rows.any { it.enabled && it.error != null }) }
-                if (retryable && !expired && version == generation && state.value.pending) schedule(30000)
+                state.update { it.copy(busy = null) }
+                if (retryable && !expired && version == generation && state.value.needsRetry) schedule(30000)
             }
         }
     }
