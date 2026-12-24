@@ -1,0 +1,21 @@
+{
+  "base": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "occurredAt": "2024-02-29T10:10",
+    "labels": ["备注"],
+    "severity": "轻",
+    "note": "",
+    "createdAt": 1,
+    "updatedAt": 10,
+    "deletedAt": null
+  },
+  "cases": [
+    { "name": "occurrence before labels and creation", "a": { "labels": ["z"], "createdAt": 9 }, "b": { "occurredAt": "2024-02-29T10:11", "labels": ["a"] }, "winner": "b" },
+    { "name": "severity before note", "a": { "severity": "重", "note": "a" }, "b": { "note": "z" }, "winner": "a" },
+    { "name": "escaped text", "a": { "note": "\n" }, "b": { "note": "A" }, "winner": "a" },
+    { "name": "UTF-16 ordering", "a": { "note": "🥣" }, "b": { "note": "\ue000" }, "winner": "b" },
+    { "name": "tied deletions", "a": { "deletedAt": 10, "createdAt": 4 }, "b": { "deletedAt": 10, "createdAt": 2, "note": "z" }, "winner": "b" },
+    { "name": "deletion before content", "a": { "deletedAt": 10 }, "b": { "occurredAt": "2024-03-01T10:11" }, "winner": "a" },
+    { "name": "latest edit before deletion", "a": { "deletedAt": 10 }, "b": { "updatedAt": 11 }, "winner": "b" }
+  ]
+}

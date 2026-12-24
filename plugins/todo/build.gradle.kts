@@ -4,12 +4,18 @@ plugins {
 
 android {
   namespace = "com.self.phonetodo"
+  defaultConfig {
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+  sourceSets.getByName("androidTest").assets.srcDir("contract/golden/cases")
 }
 
 dependencies {
   implementation("com.google.code.gson:gson:2.11.0")
   // Exercise the SQL in JVM tests only. Android uses the built-in SQLite driver.
   testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
+  androidTestImplementation("androidx.test:runner:1.7.0")
+  androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
 
 tasks.withType<Test>().configureEach {

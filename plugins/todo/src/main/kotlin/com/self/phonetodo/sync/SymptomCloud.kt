@@ -1,6 +1,5 @@
 package com.self.phonetodo.sync
 
-import com.self.phonetodo.core.canonicalJson
 import com.self.phonetodo.core.mergeAllHeads
 import com.self.phonetodo.data.SymptomRepository
 import com.self.phonetodo.model.Symptom
@@ -31,7 +30,8 @@ class SymptomCloud(store: () -> SymptomRepository) : CloudScope {
             lists = docs.map { it.records },
             keyOf = { it.id },
             comparator = compareBy<Symptom>({ it.updatedAt }, { it.deletedAt != null }),
-            canonicalOf = { canonicalJson(symptomCodec.encodeToJsonElement(Symptom.serializer(), it)) },
+            // v1 ties compare compact JSON in Symptom declaration order, not alphabetical key order.
+            canonicalOf = { symptomCodec.encodeToString(Symptom.serializer(), it) },
         )
         return encode(SymptomData(1, rows))
     }
