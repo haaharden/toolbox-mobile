@@ -134,6 +134,10 @@ internal fun RecoveryScreen(activity: ComponentActivity, session: RecoverySessio
                             style = MaterialTheme.typography.bodySmall)
                         preview?.takeIf { verified == point.id && it.id == point.id }?.let {
                             Text("恢复后文件变化：新增 ${it.added}，替换 ${it.changed}，移出 ${it.removed}。按文件计，不是记录条数。")
+                            it.sqlite?.let { probe ->
+                                Text(if (probe.records == null) "症状记录的 SQLite 试验未完成，不影响原文件恢复。"
+                                else "症状记录：${probe.records} 条（含删除标记）通过 SQLite 读写比对。仅在内存试验，未迁移。")
+                            }
                         }
                         Row {
                             TextButton(enabled = !busy, onClick = { run(LocalAction.VERIFY, point.id) }) {

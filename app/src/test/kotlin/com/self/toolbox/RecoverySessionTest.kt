@@ -11,8 +11,13 @@ class RecoverySessionTest {
     private val files by lazy { tmp.newFolder("files") }
     private val store by lazy { tmp.newFolder("store") }
     private val doc get() = File(files, "phone-todo-data/data.json")
-    private fun boot() = RecoverySession(files, store, "1.0") {
+    private var probes = 0
+    private fun boot() = RecoverySession(files, store, "1.0") { it, report ->
         check(File(it, "phone-todo-data/data.json").readText().startsWith("{"))
+        if (report != null) {
+            probes++
+            report(null)
+        }
     }
 
     @Test fun barrierSurvivesRestartAndResumeDoesNotAffectLiveSession() {
@@ -30,8 +35,10 @@ class RecoverySessionTest {
         assertThrows(Exception::class.java) { cold.execute(LocalAction.RESTORE, p.id) }
         cold.execute(LocalAction.VERIFY, p.id)
         assertEquals(1, cold.preview!!.changed)
+        assertEquals(SqliteProbe(null), cold.preview!!.sqlite)
         assertEquals(2, cold.execute(LocalAction.RESTORE, p.id).size)
         assertEquals("{}", doc.readText())
+        assertEquals(1, probes) // Preview only, not create or restore.
         val again = boot()
         assertTrue(again.maintenance)
         again.execute(LocalAction.LEAVE)

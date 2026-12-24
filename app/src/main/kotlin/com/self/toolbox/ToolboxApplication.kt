@@ -13,8 +13,8 @@ import java.util.concurrent.ConcurrentHashMap
 /** Registers the built-in plugins without starting their heavy runtimes. */
 class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.pluginapi.CloudOwner {
     internal val recovery by lazy {
-        RecoverySession(filesDir, noBackupFilesDir, BuildConfig.VERSION_NAME) { dir ->
-            plugins.single { it.id == "todo" }.validateLocalBackup(dir)
+        RecoverySession(filesDir, noBackupFilesDir, BuildConfig.VERSION_NAME) { dir, report ->
+            plugins.single { it.id == "todo" }.validateLocalBackup(dir, report)
         }
     }
     internal val drive by lazy { GoogleCloud(this) }

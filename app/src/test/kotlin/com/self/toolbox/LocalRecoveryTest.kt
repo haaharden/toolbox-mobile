@@ -23,7 +23,7 @@ class LocalRecoveryTest {
     private val journal get() = File(files, ".local-recovery-switch")
     private var onValidate: (File) -> Unit = {}
     private val engine by lazy {
-        LocalRecovery(files, backup, "1.2.3") { parent ->
+        LocalRecovery(files, backup, "1.2.3") { parent, _ ->
             check(parent != files)
             check(File(parent, "phone-todo-data/data.json").readText().startsWith("{"))
             onValidate(parent)

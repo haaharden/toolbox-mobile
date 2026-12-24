@@ -72,7 +72,7 @@ interface ToolboxHostContext {
  */
 interface ToolboxPlugin {
     /** Inspect a private, staged backup before the host installs any of its files. */
-    fun validateLocalBackup(root: java.io.File) {}
+    fun validateLocalBackup(root: java.io.File, reportSqlite: ((Int?) -> Unit)? = null) {}
     fun cloudScopes(app: Application, storage: PluginStorageSandbox): List<CloudScope> = emptyList()
     val id: String
     val displayName: String

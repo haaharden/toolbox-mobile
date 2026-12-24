@@ -101,7 +101,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
-    override fun validateLocalBackup(root: File) = validateTodoBackup(root)
+    override fun validateLocalBackup(root: File, reportSqlite: ((Int?) -> Unit)?) = validateTodoBackup(root, reportSqlite)
 
     private val cloud get() = (appRef as? CloudOwner)?.cloud
     private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true

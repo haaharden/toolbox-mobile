@@ -9,7 +9,7 @@ internal enum class LocalAction { LIST, CREATE, VERIFY, RESTORE, REMOVE, LEAVE }
 
 /** Process lifetime barrier: changing a marker never opens a live repository in this process. */
 internal class RecoverySession(
-    private val files: File, private val privateDir: File, version: String, validate: (File) -> Unit,
+    private val files: File, private val privateDir: File, version: String, validate: (File, ((Int?) -> Unit)?) -> Unit,
 ) {
     private val marker = File(privateDir, "local-recovery-mode")
     private val pause = File(privateDir, "sync-paused-after-recovery")

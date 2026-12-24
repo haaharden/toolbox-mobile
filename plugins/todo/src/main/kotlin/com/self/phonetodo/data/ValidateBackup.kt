@@ -40,7 +40,7 @@ private fun isWriterTemp(relative: String): Boolean {
 private data class BackupDeleteQueue(val rows: List<PendingDietDelete>)
 
 /** Never open repositories here: even loading can replay a commit, quarantine or seed files. */
-internal fun validateTodoBackup(root: File) {
+internal fun validateTodoBackup(root: File, reportSqlite: ((Int?) -> Unit)? = null) {
     val dir = File(root, "phone-todo-data")
     require(dir.isDirectory) { "缺少待办备份目录" }
     // A paired write commits at the journal rename, not the later individual renames.
@@ -131,7 +131,7 @@ internal fun validateTodoBackup(root: File) {
         "journals.json", JournalData.serializer(), JOURNAL_DATA_VERSION,
         "entries", "reflectionTopics", "dailyCheckins",
     )
-    read("symptoms/symptoms.json", SymptomData.serializer(), 1, "records", codec = Json)
+    val symptoms = read("symptoms/symptoms.json", SymptomData.serializer(), 1, "records", codec = Json)
     read(
         "diet/diet-guide.json", DietGuideData.serializer(), DIET_GUIDE_VERSION,
         "recipes", "items", "notices", "checks", "manuals",
@@ -170,4 +170,13 @@ internal fun validateTodoBackup(root: File) {
         checkImage(File(dir, "meals/images/$name"), hash)
     }
     require(hasBusinessData) { "备份中没有待办业务数据" }
+    // Never run experimental queries during installation or an actual restore.
+    if (reportSqlite != null && symptoms != null) {
+        val count = try {
+            if (symptoms.records.size <= 5000 && File(dir, "symptoms/symptoms.json").length() <= 1_000_000L) {
+                checkSymptomSqlite(symptoms)
+            } else null
+        } catch (_: Exception) { null }
+        reportSqlite(count)
+    }
 }

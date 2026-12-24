@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "occurredAt": "2024-02-29T02:34",
+      "labels": [
+        "食后",
+        "食后",
+        "A' \" : , \n"
+      ],
+      "severity": "轻",
+      "note": "👩‍🍳\n汤 🥣\u0000 NUL 之后 '); DELETE FROM symptoms;--",
+      "createdAt": 11,
+      "updatedAt": 9007199254740991,
+      "deletedAt": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "occurredAt": "2024-02-29T02:34",
+      "labels": [
+        "测试"
+      ],
+      "severity": "重",
+      "note": "",
+      "createdAt": 9,
+      "updatedAt": 12,
+      "deletedAt": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "occurredAt": "2024-02-29T02:34",
+      "labels": [
+        "删除"
+      ],
+      "severity": "",
+      "note": "不应显示",
+      "createdAt": 1,
+      "updatedAt": 7,
+      "deletedAt": 7
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "occurredAt": "2024-02-29T02:34",
+      "labels": [
+        "同分钟"
+      ],
+      "severity": "中",
+      "note": "记录",
+      "createdAt": 11,
+      "updatedAt": 11,
+      "deletedAt": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "occurredAt": "2024-02-28T23:59",
+      "labels": [
+        "跨日"
+      ],
+      "severity": "",
+      "note": "",
+      "createdAt": 16,
+      "updatedAt": 16,
+      "deletedAt": null
+    }
+  ]
+}

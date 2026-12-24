@@ -22,9 +22,11 @@ internal data class RestorePoint(
     val kind: String,
 )
 
+internal data class SqliteProbe(val records: Int?)
+
 internal data class RecoveryPreview(
     val id: String, val origin: String?, val target: String,
-    val added: Int, val changed: Int, val removed: Int,
+    val added: Int, val changed: Int, val removed: Int, val sqlite: SqliteProbe? = null,
 )
 
 /** Blocking, single-writer maintenance operations. Run recovery before opening any plugins. */
@@ -32,7 +34,7 @@ internal class LocalRecovery(
     private val filesDir: File,
     private val noBackupFilesDir: File,
     private val version: String,
-    private val validate: (File) -> Unit,
+    private val validate: (File, ((Int?) -> Unit)?) -> Unit,
 ) {
     @Serializable private data class Tree(val bytes: Long, val files: Int, val digest: String)
     @Serializable private data class Manifest(val point: RestorePoint, val tree: Tree)
@@ -88,24 +90,25 @@ internal class LocalRecovery(
 
     fun verify(id: String): RestorePoint = verified(id).point
 
-    private fun verified(id: String): Manifest {
+    private fun verified(id: String, report: ((Int?) -> Unit)? = null): Manifest {
         val saved = manifest(id)
         val root = pointDir(id)
         check(root.children().map { it.name }.toSet() == setOf(data, "manifest"))
         check(scan(File(root, data)) == saved.tree) { "Snapshot contents changed" }
-        validatePayload(root, saved.tree)
+        validatePayload(root, saved.tree, report)
         check(manifest(id) == saved)
         return saved
     }
 
-    private fun validatePayload(root: File, tree: Tree) {
+    private fun validatePayload(root: File, tree: Tree, report: ((Int?) -> Unit)? = null) {
         check(tree.files > 0 && tree.bytes > 0) { "Empty snapshot" }
-        validate(root)
+        validate(root, report)
         check(scan(File(root, data)) == tree) { "Payload changed during validation" }
     }
 
     fun preview(id: String): RecoveryPreview {
-        val expected = verified(id).tree
+        var sqlite: SqliteProbe? = null
+        val expected = verified(id) { sqlite = SqliteProbe(it) }.tree
         val current = mutableMapOf<String, String>()
         val origin = if (live.attributes() != null) scan(live, current).digest else null
         val target = mutableMapOf<String, String>()
@@ -116,7 +119,7 @@ internal class LocalRecovery(
             val prior = current.remove(path)
             if (prior == null) added++ else if (prior != hash) changed++
         }
-        return RecoveryPreview(id, origin, expected.digest, added, changed, current.size)
+        return RecoveryPreview(id, origin, expected.digest, added, changed, current.size, sqlite)
     }
 
     fun restore(id: String, preview: RecoveryPreview? = null) {

@@ -3,6 +3,8 @@
 /plugins/todo/contract/phone-usage-tiers.json text eol=lf
 /plugins/todo/contract/exercise-scoring.json text eol=lf
 /plugins/todo/contract/reward-catalog.json text eol=lf
+/plugins/todo/contract/symptoms-sqlite.json text eol=lf
+/plugins/todo/src/main/kotlin/com/self/phonetodo/data/SymptomSql.generated.kt text eol=lf
 /plugins/todo/src/main/kotlin/com/self/phonetodo/domain/RewardCatalog.generated.kt text eol=lf
 /plugins/todo/contract/README.md text eol=lf
 /plugins/todo/contract/golden/points-rules-v2.json text eol=lf

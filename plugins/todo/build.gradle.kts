@@ -8,6 +8,8 @@ android {
 
 dependencies {
   implementation("com.google.code.gson:gson:2.11.0")
+  // Exercise the SQL in JVM tests only. Android uses the built-in SQLite driver.
+  testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
 }
 
 tasks.withType<Test>().configureEach {
