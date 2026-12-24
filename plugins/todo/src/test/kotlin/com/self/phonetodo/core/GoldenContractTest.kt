@@ -28,9 +28,7 @@ class GoldenContractTest {
     }
 
     private fun loadGolden(): JsonObject {
-        val stream = javaClass.classLoader!!.getResourceAsStream("golden-vectors.json")
-            ?: error("Missing golden-vectors.json test resource")
-        val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val raw = File("contract/golden/cases/golden-vectors.json").readText(Charsets.UTF_8)
         // Verify parity with workspace shared-schema/golden-vectors.json when present
         val shared = listOf(
             File("../../shared-schema/golden-vectors.json"),
