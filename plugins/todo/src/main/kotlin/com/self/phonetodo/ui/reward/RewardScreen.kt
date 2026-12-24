@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Fastfood
 import androidx.compose.material.icons.rounded.FitnessCenter
@@ -52,7 +50,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -93,7 +90,6 @@ import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
 import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
-import java.util.UUID
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -560,74 +556,6 @@ fun RewardScreen(
     if (showQuickEntryDialog) {
         ManualRewardDialog(onAddCustomEntry, onDismiss = { showQuickEntryDialog = false })
     }
-}
-
-@Composable
-private fun CustomRewardDialog(
-    onRedeem: (String, Int, Boolean, Int, String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    var title by rememberSaveable { mutableStateOf("") }
-    var costText by rememberSaveable { mutableStateOf("") }
-    var durationText by rememberSaveable { mutableStateOf("30") }
-    var globalUnlock by rememberSaveable { mutableStateOf(false) }
-    val cost = costText.toIntOrNull()?.takeIf { it > 0 }
-    val duration = if (globalUnlock) durationText.toIntOrNull()?.takeIf { it in 1..(24 * 60) }
-    else durationText.toIntOrNull()?.takeIf { it in 0..(24 * 60) } ?: 0
-    WarmStudioAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("兑换一次性奖励", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("奖励内容") },
-                    singleLine = true,
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = costText,
-                    onValueChange = { costText = it.filter(Char::isDigit).take(5) },
-                    label = { Text("消耗积分") },
-                    suffix = { Text("分") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = durationText,
-                    onValueChange = { durationText = it.filter(Char::isDigit).take(4) },
-                    label = { Text("解除时长") },
-                    suffix = { Text("分钟") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("全局解除双端防沉迷", modifier = Modifier.weight(1f), color = colors.onSurface)
-                    Switch(checked = globalUnlock, onCheckedChange = { globalUnlock = it })
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = title.trim().isNotEmpty() && cost != null && duration != null,
-                onClick = {
-                    onRedeem(title.trim(), cost ?: return@TextButton, globalUnlock, duration ?: return@TextButton, UUID.randomUUID().toString())
-                    onDismiss()
-                },
-            ) { Text("兑换") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

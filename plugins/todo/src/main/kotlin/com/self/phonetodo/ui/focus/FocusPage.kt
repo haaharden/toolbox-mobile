@@ -1,6 +1,6 @@
 package com.self.phonetodo.ui.focus
 
-import com.self.phonetodo.focus.*
+import com.self.phonetodo.coordinators.FocusPort
 
 import android.content.Intent
 import android.net.Uri
@@ -82,7 +82,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     return "娱乐较前 ${past.count} 天$change"
 }
 
-@Composable internal fun FocusSummary(repo: FocusRepository, day: String, exerciseMinutes: Int = 0) {
+@Composable internal fun FocusSummary(repo: FocusPort, day: String, exerciseMinutes: Int = 0) {
     val book by repo.state.collectAsState()
     var expanded by remember(day) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -169,7 +169,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun FocusPage(repo: FocusRepository, back: () -> Unit) {
+@Composable internal fun FocusPage(repo: FocusPort, back: () -> Unit) {
     val book by repo.state.collectAsState()
     val perm by repo.permissions.collectAsState()
     var rules by remember { mutableStateOf(false) }
@@ -206,7 +206,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             val stillPeace = now < book.data.settings.peaceUntil
             if (wasPeace && !stillPeace) {
                 repo.tick()
-                repo.reminders?.renew()
+                repo.renewReminders()
             }
             wasPeace = stillPeace
         }
@@ -421,23 +421,26 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         }
         return
     }
+    val totals = remember(sessions) { sessions.millisBySession() }
+    val latest = remember(book.data.sessions) { book.data.latest() }
+    val currentId = latest?.currentIdAt(now)
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(items, key = { it.id }) { r ->
             val start = r.startedAt.local(zone).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-            val total = if (r.resting) minOf(now, r.endedAt ?: r.endsAt) - r.startedAt
-            else sessions.values.flatten().filter { it.id == r.id }.millis()
+            val total = r.historyMillis(now, totals)
+            val current = currentId == r.id
             val statusLabel = when {
-                book.current(now)?.id == r.id -> "进行中"
+                current -> "进行中"
                 r.countingUp && r.endedAt != null -> "已结束"
                 r.endedAt != null && r.endedAt < r.endsAt -> "提前结束"
                 total < r.endsAt - r.startedAt -> "重叠已去重"
                 else -> "已完成"
             }
             val accent = when {
-                book.current(now)?.id == r.id -> studio.terracotta
+                current -> studio.terracotta
                 r.resting -> studio.success
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -536,7 +539,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun GlobalGuardPanel(
-    repo: FocusRepository,
+    repo: FocusPort,
     book: FocusBook,
     perm: Permissions,
     now: Long,
@@ -815,7 +818,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun Ranking(repo: FocusRepository, book: FocusBook, span: Span) {
+@Composable private fun Ranking(repo: FocusPort, book: FocusBook, span: Span) {
     var order by remember { mutableIntStateOf(0) }
     var all by remember { mutableStateOf(false) }
     val rows = remember(book.measured, span) {

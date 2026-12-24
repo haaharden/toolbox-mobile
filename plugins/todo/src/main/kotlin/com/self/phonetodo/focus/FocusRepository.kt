@@ -3,6 +3,7 @@ package com.self.phonetodo.focus
 import android.app.AppOpsManager
 import android.app.Application
 import android.provider.Settings
+import com.self.phonetodo.coordinators.FocusPort
 import com.self.phonetodo.data.*
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.model.RewardItem
@@ -15,34 +16,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-
-@Serializable internal data class Finish(val id: String, val points: Int, val at: Long)
-
-@Serializable internal data class FocusBook(
-    val data: FocusData = FocusData(), val prefs: Preferences = Preferences(),
-    val measured: Map<String, Measured> = emptyMap(), val paid: Map<String, Int> = emptyMap(),
-    val passes: Map<String, Pass> = emptyMap(), val executing: String? = null,
-    val released: Set<String> = emptySet(),
-    val observedSince: Long = 0, val lastCheck: Long = 0, val lastReminder: Long = 0,
-    val unlockPassUntil: Long = 0, val lastUnlockPromptAt: Long = 0,
-    val finish: Finish? = null, val migrated: Boolean = false,
-) {
-    fun current(now: Long) = data.latest()?.takeIf { it.active(now) }
-    fun phoneDays(): List<PhoneDay> = (data.days.associateBy { it.day } +
-        measured.mapValues { it.value.phone() }).values.sortedBy { it.day }
-    fun localData() = data.copy(days = phoneDays())
-    fun projection() = data.copy(days = if (!prefs.share) emptyList()
-        else if (prefs.shareApps) data.days else data.days.map { it.copy(apps = emptyList()) })
-    fun clearedForScreenOff(): FocusBook =
-        if (unlockPassUntil == 0L && lastUnlockPromptAt == 0L) this
-        else copy(unlockPassUntil = 0L, lastUnlockPromptAt = 0L)
-}
-
-internal data class Permissions(val usage: Boolean, val overlay: Boolean, val connected: Boolean) {
-    val ready get() = usage && overlay && connected
-}
 
 internal fun FocusBook.resolveGuard(now: Long, perm: Permissions, hasTargets: Boolean): FocusBook {
     val r = data.latest()
@@ -74,21 +48,36 @@ internal fun FocusBook.resolveGuard(now: Long, perm: Permissions, hasTargets: Bo
 
 /** All local actions, alarms and Drive commits use the same mutation lock. No network inside it. */
 internal class FocusRepository(
-    val app: Application, private val rewards: RewardRepository,
+    override val app: Application, private val rewards: RewardRepository,
     private val usage: UsageRepository, private val settings: SettingsRepository,
-) {
+) : FocusPort {
     private val store = DurableJsonFile(File(app.noBackupFilesDir, "focus.json"),
         Json { encodeDefaults = true; ignoreUnknownKeys = true }, FocusBook.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clock = FocusAlarm(app)
     @Volatile var reminders: ReminderCoordinator? = null
-    val state = MutableStateFlow(store.load() ?: FocusBook())
-    val permissions = MutableStateFlow(readPermissions())
-    val rewardData get() = rewards.data
-    val localOverview get() = usage.overview
-    val legacy get() = settings.settings.value.focusTracker
+    override val state = MutableStateFlow(store.load() ?: FocusBook())
+    override val permissions = MutableStateFlow(readPermissions())
+    override val rewardData get() = rewards.data
+    override val localOverview get() = usage.overview
+    override val legacy get() = settings.settings.value.focusTracker
     val cloud get() = (app as? CloudOwner)?.cloud
-    internal fun appLabel(pkg: String): String? = app.label(pkg)
+    override fun appLabel(pkg: String): String? = app.label(pkg)
+    override fun protectedHandlers() = app.protectedHandlers()
+    override fun eligible(pkg: String, protected: Set<String>) = app.eligible(pkg, protected)
+    override fun renewReminders() { reminders?.renew() }
+
+    override fun syncLabel(now: Long): String {
+        val drive = cloud
+        if (drive == null || !drive.active("focus")) return "仅本机"
+        val last = drive.lastSync("focus")
+        return when {
+            drive.pending("focus") -> "同步中"
+            last == 0L || now - last !in 0..90_000 -> "未确认"
+            else -> "已同步"
+        }
+    }
+
     private var heartbeat: Job? = null
     private var peaceTimer: Job? = null
     private val ops = app.getSystemService(AppOpsManager::class.java)
@@ -151,7 +140,7 @@ internal class FocusRepository(
         if (publish && old.projection() != next.projection()) cloud?.edited("focus")
     }
 
-    fun start(minutes: Int?, restrict: Boolean, rest: Boolean = false) = mutate { b, now ->
+    override fun start(minutes: Int?, restrict: Boolean, rest: Boolean) = mutate { b, now ->
         if (b.current(now) != null || (b.data.latest()?.startedAt ?: 0L) >= now) b else {
             val round = Round.start(now, minutes, restrict, rest)
             b.copy(data = b.data.expire(now).update(round), finish = null,
@@ -163,9 +152,9 @@ internal class FocusRepository(
     fun setActivityVisible(visible: Boolean) = clock.setActivityVisible(visible)
 
     /** Registers an in-app card as the operation surface for focus completion events. */
-    fun registerFocusSurface(canAct: Boolean): () -> Unit = clock.registerFocusSurface(canAct)
+    override fun registerFocusSurface(canAct: Boolean): () -> Unit = clock.registerFocusSurface(canAct)
 
-    fun end(id: String) = mutate { b, now ->
+    override fun end(id: String) = mutate { b, now ->
         val r = b.current(now)?.takeIf { it.id == id }
         if (r == null) b else b.copy(data = b.data.update(r.finish(now)))
     }
@@ -201,7 +190,7 @@ internal class FocusRepository(
         return recorded
     }
 
-    fun extend(id: String, opId: String, minutes: Int) = mutate { b, now ->
+    override fun extend(id: String, opId: String, minutes: Int) = mutate { b, now ->
         val r = b.current(now)?.takeIf { it.id == id && it.opId == opId }
         if (r == null) b else b.copy(data = b.data.update(r.extend(minutes, now)))
     }
@@ -246,7 +235,7 @@ internal class FocusRepository(
         return unlocksCount to funMs
     }
 
-    fun setGlobalGuard(enabled: Boolean) {
+    override fun setGlobalGuard(enabled: Boolean) {
         mutate { b, now ->
             val nextSettings = b.data.settings.withGuardEnabled(enabled, now)
             val nextPrefs = b.prefs.copy(
@@ -267,10 +256,10 @@ internal class FocusRepository(
         refresh(true)
     }
 
-    @Synchronized fun redeemPeacePlay(
-        minutes: Int = DEFAULT_PEACE_MINUTES,
-        nowMs: Long = System.currentTimeMillis(),
-        enterImmediately: Boolean = true,
+    @Synchronized override fun redeemPeacePlay(
+        minutes: Int,
+        nowMs: Long,
+        enterImmediately: Boolean,
     ): Result<Long> {
         if (minutes !in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES) {
             return Result.failure(IllegalArgumentException("兑换时长需为 $ENTERTAINMENT_MIN_MINUTES 至 $ENTERTAINMENT_MAX_MINUTES 的整数分钟"))
@@ -369,7 +358,7 @@ internal class FocusRepository(
         }
     }
 
-    fun enterEntertainmentMode() {
+    override fun enterEntertainmentMode() {
         mutate { b, now ->
             val next = b.data.settings.withEntertainmentEntered(now)
             if (next == b.data.settings) b
@@ -378,7 +367,7 @@ internal class FocusRepository(
         reminders?.clearGuard()
     }
 
-    fun exitEntertainmentMode() {
+    override fun exitEntertainmentMode() {
         mutate { b, now ->
             val next = b.data.settings.withEntertainmentExited(now)
             if (next == b.data.settings) b
@@ -398,11 +387,11 @@ internal class FocusRepository(
         b.copy(unlockPassUntil = at + UNLOCK_PASS_MS)
     }
 
-    fun dismiss() = mutate { b, _ -> b.copy(finish = null) }
-    fun goals(edit: (Goals) -> Goals) = mutate { b, now ->
+    override fun dismiss() = mutate { b, _ -> b.copy(finish = null) }
+    override fun goals(edit: (Goals) -> Goals) = mutate { b, now ->
         b.copy(data = b.data.copy(settings = edit(b.data.settings).copy(updatedAt = maxOf(now, b.data.settings.updatedAt + 1))))
     }
-    fun preferences(edit: (Preferences) -> Preferences) {
+    override fun preferences(edit: (Preferences) -> Preferences) {
         mutate { b, now ->
             val p = edit(b.prefs)
             val reset = p.collect != b.prefs.collect || p.periods != b.prefs.periods ||
@@ -449,11 +438,11 @@ internal class FocusRepository(
     private fun report(m: Measured, p: Preferences) = m.phone(
         if (p.shareApps) m.apps.keys.mapNotNull { pkg -> app.label(pkg)?.let { pkg to it } }.toMap() else null)
 
-    fun refresh(collect: Boolean = false) = scope.launch {
+    override fun refresh(collect: Boolean) = scope.launch {
         tick()
         if (collect) sample()
     }
-    fun tick() = mutate { book, _ -> book }
+    override fun tick() = mutate { book, _ -> book }
 
     @Synchronized private fun mutate(transform: (FocusBook, Long) -> FocusBook) {
         if (stopped) return

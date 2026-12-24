@@ -1,15 +1,12 @@
 package com.self.phonetodo.ui.journal
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,9 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FitnessCenter
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -49,9 +44,7 @@ import com.self.phonetodo.domain.WeeklyExerciseProgress
 import com.self.phonetodo.model.BreathSeverityLevel
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
-import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.components.TodoHaptics
-import com.self.phonetodo.ui.components.applePress
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 
@@ -698,110 +691,6 @@ internal fun WeeklyExerciseProgressBox(
                 )
             }
         }
-    }
-}
-
-/**
- * Compact, calm Home card for the Today tab showing this week's aerobic & strength progress
- * without crowding primary Todo actions or adding any daily exercise nagging.
- * Never displays private health/symptom details.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun HomeWeeklyExerciseStrip(
-    progress: WeeklyExerciseProgress,
-    todayReflectionPending: Boolean,
-    onOpenTodayReflection: () -> Unit,
-) {
-    val view = LocalView.current
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .applePress(scaleDown = 0.99f) {
-                TodoHaptics.tick(view)
-                onOpenTodayReflection()
-            },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FitnessCenter,
-                    contentDescription = null,
-                    tint = if (progress.goalMet) studio.success else colors.primary,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = "本周运动",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (todayReflectionPending) "今日反思待填" else "今日反思已完成",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (todayReflectionPending) studio.terracotta else studio.success,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "进入今日反思",
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (progress.tracksAerobic) {
-                    CompactProgressTag(
-                        text = formatHomeAerobicChip(progress),
-                        met = progress.aerobicTargetMet,
-                    )
-                }
-                if (progress.tracksStrength) {
-                    CompactProgressTag(
-                        text = formatHomeStrengthChip(progress),
-                        met = progress.strengthTargetMet,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactProgressTag(text: String, met: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (met) studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f) else studio.surfaceSubtle,
-        contentColor = if (met) studio.success else colors.onSurfaceVariant,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (met) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
     }
 }
 

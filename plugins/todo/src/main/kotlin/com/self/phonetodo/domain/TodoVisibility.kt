@@ -5,10 +5,14 @@ import com.self.phonetodo.model.TodoData
 
 private fun <T> branchIds(rows: List<T>, id: (T) -> String, parent: (T) -> String?, match: (T) -> Boolean): Set<String> {
     val children = rows.groupBy(parent, id)
-    val ids = rows.filter(match).mapTo(mutableSetOf(), id)
+    return descendantIds(rows.filter(match).map(id)) { children[it].orEmpty() }
+}
+
+internal inline fun descendantIds(roots: Collection<String>, children: (String) -> List<String>): Set<String> {
+    val ids = roots.toMutableSet()
     val queue = ArrayDeque(ids)
     while (queue.isNotEmpty()) {
-        for (child in children[queue.removeFirst()].orEmpty()) if (ids.add(child)) queue.addLast(child)
+        for (child in children(queue.removeFirst())) if (ids.add(child)) queue.addLast(child)
     }
     return ids
 }

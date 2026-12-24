@@ -158,14 +158,3 @@ class FocusReceiver : BroadcastReceiver() {
         }
     }
 }
-
-internal fun duration(ms: Long): String {
-    val minutes = ms.coerceAtLeast(0) / MINUTE
-    return when {
-        minutes >= 60 -> "${minutes / 60}时${minutes % 60}分"
-        minutes > 0 -> "${minutes}分钟"
-        else -> "${ms.coerceAtLeast(0) / 1000}秒"
-    }
-}
-internal fun FocusBook.today(now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()) =
-    data.intervals(now, zone)[now.local(zone).toLocalDate()].orEmpty().millis()

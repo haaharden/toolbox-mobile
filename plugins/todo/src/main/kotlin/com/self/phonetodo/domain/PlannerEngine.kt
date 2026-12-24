@@ -805,6 +805,10 @@ object PlannerEngine {
         }
     }
 
+    internal fun linkedTodosByPlan(activeTodos: List<Todo>) = activeTodos.asSequence()
+        .filter { it.parentId == null && it.planId != null }
+        .groupBy { it.planId }
+
     fun computePlanProgress(plan: Plan, linkedTodos: List<Todo>): PlanProgress {
         val topLinked = linkedTodos.filter { it.deletedAt == null && it.parentId == null }
         val totalT = topLinked.size

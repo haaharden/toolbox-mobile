@@ -25,6 +25,8 @@ import com.self.phonetodo.domain.contentTs
 import com.self.phonetodo.domain.planColumn
 import com.self.phonetodo.domain.planPeriod
 import com.self.phonetodo.domain.preparePlanMove
+import com.self.phonetodo.domain.descendantIds
+import com.self.phonetodo.domain.togglePlan
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.SyncMerger
 import com.self.phonetodo.domain.personalTodoIds
@@ -1132,87 +1134,19 @@ class TodoRepository internal constructor(private val dataDir: File, private val
     }
 
     fun togglePlanDone(planId: String, now: Long = System.currentTimeMillis()): PlanToggleResult? {
-        var result: PlanToggleResult? = null
-        val mutated = synchronized(lock) {
+        val (nextData, result) = synchronized(lock) {
             val current = _data.value
-            val target = current.activePlans().firstOrNull { it.id == planId } ?: return null
-            val nextDone = !target.isCompleted()
-            val nextStatus = if (nextDone) PlanStatus.COMPLETED else PlanStatus.ACTIVE
-            val personal = personalPlanIds(current.plans)
-            val group = if (planId in personal) "personal" else "company"
-            val parents = planColumn(current.plans, target.stage?.planPeriod() ?: "now", group)
-                .associate { it.id to it.parentId }
-
-            // Use the selected item's tree for cascades. Legacy drafts still count as siblings,
-            // but a hidden branch cannot trigger a completion or supply an ancestor's title.
-            fun Plan.visibleParent(): String? = if (id in parents) parents[id]
-                else parentId?.takeIf { (id in personal) == (it in personal) }
-
-            var updatedPlans = current.plans.map { p ->
-                if (p.id != planId) return@map p
-                p.copy(
-                    done = nextDone,
-                    doneAt = if (nextDone) now else null,
-                    status = nextStatus,
-                    updatedAt = monotonicTs(now, p.effectiveTs()),
-                )
+            val change = togglePlan(current.plans, planId, now) ?: return null
+            val next = current.copy(version = DATA_VERSION, plans = change.plans)
+            val day = PlannerEngine.todayDayKey(now)
+            val events = change.plans.mapIndexedNotNull { i, after ->
+                val before = current.plans[i]
+                if (after.isCompleted() == before.isCompleted()) null else PointEvent.plan(before, day, after.isCompleted())
             }
-
-            var autoCompletedParentTitle: String? = null
-            if (nextDone) {
-                // Cascade completion down to all active descendants
-                val toComplete = mutableSetOf(target.id)
-                var grew = true
-                while (grew) {
-                    grew = false
-                    for (p in updatedPlans) {
-                        if (p.deletedAt == null && p.visibleParent() in toComplete && p.id !in toComplete) {
-                            toComplete.add(p.id)
-                            grew = true
-                        }
-                    }
-                }
-                updatedPlans = updatedPlans.map { p ->
-                    if (p.id in toComplete && p.id != planId && !p.isCompleted()) {
-                        p.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, p.effectiveTs()))
-                    } else p
-                }
-                // Cascade completion up to ancestors when all siblings are done
-                var pid = target.visibleParent()
-                while (pid != null) {
-                    val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
-                    val siblings = updatedPlans.filter { it.deletedAt == null && it.visibleParent() == pid }
-                    if (siblings.isNotEmpty() && siblings.all { it.isCompleted() } && !parent.isCompleted()) {
-                        if (autoCompletedParentTitle == null) autoCompletedParentTitle = parent.title
-                        updatedPlans = updatedPlans.map { item ->
-                            if (item.id == pid) item.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, item.effectiveTs())) else item
-                        }
-                        pid = parent.visibleParent()
-                    } else break
-                }
-            } else {
-                // Reopen completed ancestors
-                var pid = target.visibleParent()
-                while (pid != null) {
-                    val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
-                    if (parent.isCompleted()) {
-                        updatedPlans = updatedPlans.map { item ->
-                            if (item.id == pid) item.copy(done = false, doneAt = null, status = PlanStatus.ACTIVE, updatedAt = monotonicTs(now, item.effectiveTs())) else item
-                        }
-                        pid = parent.visibleParent()
-                    } else break
-                }
-            }
-
-            val nextData = current.copy(version = DATA_VERSION, plans = updatedPlans)
-            val events = updatedPlans.zip(current.plans).mapNotNull { (after, before) ->
-                if (after.isCompleted() == before.isCompleted()) null else PointEvent.plan(before, PlannerEngine.todayDayKey(now), after.isCompleted())
-            }
-            commitPoints(nextData, events, now)
-            result = PlanToggleResult(previous = target, autoCompletedParentTitle = autoCompletedParentTitle)
-            nextData
+            commitPoints(next, events, now)
+            next to PlanToggleResult(previous = change.previous, autoCompletedParentTitle = change.parentTitle)
         }
-        onDataMutated?.invoke(mutated, true)
+        onDataMutated?.invoke(nextData, true)
         return result
     }
 
@@ -1516,18 +1450,12 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             if (planId in protectedIds) return@updateData current
             val personal = personalPlanIds(current.plans)
             previous = target
-            val toDelete = mutableSetOf(planId)
-            var grew = !preserveChildren
-            while (grew) {
-                grew = false
-                for (p in current.plans) {
-                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete && p.id !in protectedIds &&
-                        (p.id in personal) == (planId in personal)
-                    ) {
-                        toDelete.add(p.id)
-                        grew = true
-                    }
-                }
+            val toDelete = if (preserveChildren) setOf(planId) else {
+                // Deletion follows original links, not the current column's projected parents.
+                val children = current.plans.asSequence().filter {
+                    it.deletedAt == null && it.id !in protectedIds && (it.id in personal) == (planId in personal)
+                }.groupBy(Plan::parentId, Plan::id)
+                descendantIds(setOf(planId)) { children[it].orEmpty() }
             }
             current.copy(
                 plans = current.plans.map { p ->

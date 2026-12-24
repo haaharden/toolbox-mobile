@@ -1,6 +1,6 @@
 package com.self.phonetodo.ui.focus
 
-import com.self.phonetodo.focus.*
+import com.self.phonetodo.coordinators.FocusPort
 
 import android.app.NotificationManager
 import android.content.Intent
@@ -254,20 +254,9 @@ internal fun FocusBook.status(now: Long): String {
     }
 }
 
-internal fun FocusRepository.syncLabel(now: Long): String {
-    val drive = cloud
-    if (drive == null || !drive.active("focus")) return "仅本机"
-    val last = drive.lastSync("focus")
-    return when {
-        drive.pending("focus") -> "同步中"
-        last == 0L || now - last !in 0..90_000 -> "未确认"
-        else -> "已同步"
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FocusCard(
-    repo: FocusRepository,
+    repo: FocusPort,
     legacy: FocusTracker?,
     private: Boolean = false,
     open: (() -> Unit)? = null,

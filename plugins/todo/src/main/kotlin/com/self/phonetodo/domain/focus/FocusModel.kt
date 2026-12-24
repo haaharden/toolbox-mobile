@@ -480,6 +480,17 @@ internal fun FocusData.intervals(now: Long, zone: ZoneId): Map<LocalDate, List<S
     return days
 }
 
+internal fun Map<LocalDate, List<Segment>>.millisBySession(): Map<String, Long> = buildMap {
+    for (segments in this@millisBySession.values) {
+        for (s in segments) put(s.id, (get(s.id) ?: 0L) + (s.until - s.from))
+    }
+}
+
+internal fun Round.currentIdAt(now: Long): String? = if (active(now)) id else null
+
+internal fun Round.historyMillis(now: Long, totals: Map<String, Long>): Long =
+    if (resting) minOf(now, endedAt ?: endsAt) - startedAt else totals[id] ?: 0L
+
 internal fun List<Segment>.millis() = sumOf { it.until - it.from }
 internal fun PhoneDay.closed(now: Long): Boolean {
     val midnight = LocalDate.parse(day).plusDays(1).start(ZoneId.of(zone))

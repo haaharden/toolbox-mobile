@@ -45,7 +45,8 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val rewardData = rewardRepo.data.value
             val activePlans = data.activePlans().filter { it.status == PlanStatus.ACTIVE }
             val planTitleById = data.activePlans().associate { it.id to it.title }
-            val todayTodos = data.activeTodos()
+            val activeTodos = data.activeTodos()
+            val todayTodos = activeTodos
                 .filter { it.parentId == null && PlannerEngine.matchesDayView(it, todayKey, nowMs) }
                 .filter { includeDone || !it.done }
             val habitsSummary = PlannerEngine.habitDaySummary(data.activeHabits(), todayKey)
@@ -72,9 +73,9 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 todosArr.put(obj)
             }
             val plansArr = JSONArray()
+            val linkedByPlan = PlannerEngine.linkedTodosByPlan(activeTodos)
             activePlans.forEach { p ->
-                val linked = data.activeTodos().filter { it.parentId == null && it.planId == p.id }
-                val prog = PlannerEngine.computePlanProgress(p, linked)
+                val prog = PlannerEngine.computePlanProgress(p, linkedByPlan[p.id].orEmpty())
                 plansArr.put(
                     JSONObject()
                         .put("id", p.id)

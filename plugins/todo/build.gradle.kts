@@ -19,6 +19,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+  // ArchitectureGuardTest reads imports directly, including changes erased by compilation.
+  inputs.dir(layout.projectDirectory.dir("src/main/kotlin")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.file(layout.projectDirectory.file("contract/phone-usage-tiers.json")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.file(layout.projectDirectory.file("contract/exercise-scoring.json")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.file(layout.projectDirectory.file("contract/reward-catalog.json")).withPathSensitivity(PathSensitivity.RELATIVE)

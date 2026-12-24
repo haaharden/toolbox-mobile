@@ -1,6 +1,6 @@
 package com.self.phonetodo.ui.focus
 
-import com.self.phonetodo.focus.*
+import com.self.phonetodo.coordinators.FocusPort
 
 import android.content.Intent
 import android.net.Uri
@@ -31,7 +31,7 @@ import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable internal fun Rules(repo: FocusRepository, b: FocusBook, perm: Permissions, now: Long) {
+@Composable internal fun Rules(repo: FocusPort, b: FocusBook, perm: Permissions, now: Long) {
     val app = repo.app
     val p = b.prefs
     val studio = MaterialTheme.studioColors
@@ -126,7 +126,7 @@ import kotlinx.coroutines.withContext
                     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     p.rules.entries.forEachIndexed { idx, (pkg, rule) ->
                         if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        val status = appRuleStatusLabel(rule, p.guardAllApps, app.eligible(pkg))
+                        val status = appRuleStatusLabel(rule, p.guardAllApps, repo.eligible(pkg))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -200,7 +200,7 @@ import kotlinx.coroutines.withContext
     }
     target?.let { pkg ->
         AppRuleDialog(
-            repo.appLabel(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), app.eligible(pkg),
+            repo.appLabel(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), repo.eligible(pkg),
             close = { target = null },
         ) { value ->
             repo.preferences { it.copy(rules = if (value == null) it.rules - pkg else it.rules + (pkg to value)) }
@@ -238,18 +238,18 @@ import kotlinx.coroutines.withContext
     TextButton(close, Modifier.padding(horizontal = 8.dp)) { Text("返回规则") }
 }
 
-@Composable private fun AppPicker(repo: FocusRepository, prefs: Preferences, select: (String) -> Unit) {
+@Composable private fun AppPicker(repo: FocusPort, prefs: Preferences, select: (String) -> Unit) {
     val app = repo.app
     var query by remember { mutableStateOf("") }
     val apps by produceState<List<Triple<String, String, Boolean>>?>(null) {
         value = withContext(Dispatchers.IO) {
-            val protected = app.protectedHandlers()
+            val protected = repo.protectedHandlers()
             @Suppress("DEPRECATION")
             app.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.activityInfo.packageName to it.loadLabel(app.packageManager).toString() }
                 .distinctBy { it.first }
                 .sortedBy { it.second }
-                .map { (pkg, name) -> Triple(pkg, name, app.eligible(pkg, protected)) }
+                .map { (pkg, name) -> Triple(pkg, name, repo.eligible(pkg, protected)) }
         }
     }
     OutlinedTextField(
@@ -382,7 +382,7 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
     )
 }
 
-@Composable private fun GoalPanel(repo: FocusRepository, book: FocusBook) {
+@Composable private fun GoalPanel(repo: FocusPort, book: FocusBook) {
     val goals = book.data.settings
     val days = book.phoneDays()
         .filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }
