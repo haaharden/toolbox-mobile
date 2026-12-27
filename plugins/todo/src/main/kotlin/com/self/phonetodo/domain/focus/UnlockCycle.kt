@@ -1,7 +1,7 @@
 package com.self.phonetodo.domain.focus
 
-internal enum class Occasion { UNLOCK, RETURN, RENEW, FOREGROUND }
-internal enum class Surface { NONE, APP, PHONE, MEAL, BANNER }
+internal enum class Occasion { UNLOCK, RETURN, FOREGROUND }
+internal enum class Surface { NONE, APP, MEAL, BANNER }
 internal data class Presentation(val surface: Surface, val meal: Boolean = false)
 
 /** An unlock is consumed once, independently of notification delivery and of any app pass. */
@@ -79,14 +79,13 @@ internal class UnlockCycle(initiallyLocked: Boolean) {
 }
 
 internal fun choosePresentation(
-    reason: Occasion, guarded: Boolean, phoneDue: Boolean, appDue: Boolean,
+    reason: Occasion, guarded: Boolean, appDue: Boolean,
     mealDue: Boolean, ready: Boolean, overlay: Boolean, safe: Boolean, banner: Boolean,
 ): Presentation {
     if (!safe || !overlay) return Presentation(Surface.NONE)
     val meal = mealDue && reason == Occasion.UNLOCK
     return when {
         ready && appDue -> Presentation(Surface.APP, meal)
-        ready && phoneDue && reason != Occasion.FOREGROUND -> Presentation(Surface.PHONE, meal)
         meal -> Presentation(Surface.MEAL, true)
         reason == Occasion.UNLOCK && !guarded && banner -> Presentation(Surface.BANNER)
         else -> Presentation(Surface.NONE)

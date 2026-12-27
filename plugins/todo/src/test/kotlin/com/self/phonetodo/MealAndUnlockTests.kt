@@ -107,13 +107,13 @@ class MealAndUnlockTests {
         assertTrue(pendingMeal(times, MealData(), DietGuideData(), at(20), true, zone)!!.notes.isEmpty())
     }
 
-    @Test fun simultaneousScreenSignalsAndRenewalsClaimOnlyOneUnlock() {
+    @Test fun simultaneousScreenSignalsClaimOnlyOneUnlock() {
         val cycle = UnlockCycle(true)
         assertFalse(cycle.unlock(1, false, true))
         assertFalse(cycle.unlock(2, true, false))
         assertTrue(cycle.unlock(3, true, true))
         assertFalse(cycle.unlock(4, true, true))
-        assertFalse(cycle.claim(Occasion.RENEW))
+        assertFalse(cycle.claim(Occasion.RETURN))
         assertFalse(cycle.claim(Occasion.FOREGROUND))
         assertTrue(cycle.claim(Occasion.UNLOCK))
         assertFalse(cycle.claim(Occasion.UNLOCK))
@@ -134,7 +134,7 @@ class MealAndUnlockTests {
             assertFalse(cycle.claim(Occasion.UNLOCK))
             assertNull(cycle.leave())
             cycle.arrive()
-            assertFalse(cycle.claim(Occasion.RENEW))
+            assertFalse(cycle.claim(Occasion.RETURN))
             assertEquals(Occasion.RETURN, cycle.leave())
             assertNull(cycle.leave())
         }
@@ -153,7 +153,7 @@ class MealAndUnlockTests {
         cycle.unlock(1, true, true)
         cycle.interrupt()
         assertFalse(cycle.claim(Occasion.UNLOCK))
-        assertFalse(cycle.claim(Occasion.RENEW))
+        assertFalse(cycle.claim(Occasion.RETURN))
         cycle.explicitUse()
         assertFalse(cycle.claim(Occasion.UNLOCK))
         assertTrue(cycle.claim(Occasion.FOREGROUND))
@@ -168,22 +168,21 @@ class MealAndUnlockTests {
         assertTrue(unsafeWindow("sample", "NavigationActivity"))
     }
 
-    @Test fun oneSurfacePriorityAndNoFallbackFromProtection() {
-        fun pick(guard: Boolean, phone: Boolean, app: Boolean, meal: Boolean, ready: Boolean = true,
+    @Test fun appProtectionAndMealCanCoexistWithoutAStandalonePhonePrompt() {
+        fun pick(guard: Boolean, app: Boolean, meal: Boolean, ready: Boolean = true,
                  overlay: Boolean = true, safe: Boolean = true, reason: Occasion = Occasion.UNLOCK) =
-            choosePresentation(reason, guard, phone, app, meal, ready, overlay, safe, true)
-        assertEquals(Presentation(Surface.APP, true), pick(true, true, true, true))
-        assertEquals(Presentation(Surface.PHONE, true), pick(true, true, false, true))
-        assertEquals(Surface.PHONE, pick(true, true, false, false).surface)
-        assertEquals(Surface.NONE, pick(true, false, false, false).surface)
-        assertEquals(Surface.NONE, pick(true, true, false, false, ready = false).surface)
-        assertEquals(Surface.BANNER, pick(false, false, false, false).surface)
-        assertEquals(Surface.MEAL, pick(false, false, false, true, ready = false).surface)
-        assertEquals(Surface.NONE, pick(false, false, false, true, overlay = false).surface)
-        assertEquals(Surface.NONE, pick(true, true, true, true, safe = false).surface)
-        assertEquals(Presentation(Surface.APP), pick(true, true, true, true, reason = Occasion.RETURN))
-        assertEquals(Presentation(Surface.PHONE), pick(true, true, false, true, reason = Occasion.RETURN))
-        assertEquals(Surface.NONE, pick(true, true, false, true, reason = Occasion.FOREGROUND).surface)
+            choosePresentation(reason, guard, app, meal, ready, overlay, safe, true)
+        assertEquals(Presentation(Surface.APP, true), pick(true, true, true))
+        assertEquals(Presentation(Surface.MEAL, true), pick(true, false, true))
+        assertEquals(Surface.NONE, pick(true, false, false).surface)
+        assertEquals(Surface.NONE, pick(true, false, false, ready = false).surface)
+        assertEquals(Surface.BANNER, pick(false, false, false).surface)
+        assertEquals(Surface.MEAL, pick(false, false, true, ready = false).surface)
+        assertEquals(Surface.NONE, pick(false, false, true, overlay = false).surface)
+        assertEquals(Surface.NONE, pick(true, true, true, safe = false).surface)
+        assertEquals(Presentation(Surface.APP), pick(true, true, true, reason = Occasion.RETURN))
+        assertEquals(Surface.NONE, pick(true, false, true, reason = Occasion.RETURN).surface)
+        assertEquals(Surface.NONE, pick(true, false, true, reason = Occasion.FOREGROUND).surface)
     }
 
     @Test fun savesRetainFailedAndReplacedRevisionsAcrossDays() {

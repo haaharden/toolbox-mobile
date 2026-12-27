@@ -215,6 +215,7 @@ class PhoneTodoUnitTests {
             assertEquals("Remote note", saved.note)
 
             val day = "2026-12-05"
+            repo.setAutoPointsEnabled(true, 1L)
             repo.settlePhoneUsageForDay(day, unlocks = 100, screenMillis = 100_000L, nowMs = 200L)
             val primary = File(folder, "rewards.json")
             val backup = File(folder, "rewards.json.bak")
@@ -236,6 +237,7 @@ class PhoneTodoUnitTests {
         val folder = Files.createTempDirectory("todo-reward-uncheck").toFile()
         try {
             val repo = RewardRepository(folder)
+            repo.setAutoPointsEnabled(true, 1L)
             val todo = Todo("todo", "Task", rewardPoints = 5)
             val earlier = repo.awardForTodoCompleted(todo, "2026-12-04", 100L).entries.single()
             val latest = repo.awardForTodoCompleted(todo, "2026-12-05", 200L).entries.single()
@@ -1194,6 +1196,7 @@ class PhoneTodoUnitTests {
         val tempDir = Files.createTempDirectory("phonetodo_rewards").toFile()
         try {
             val repo = RewardRepository(tempDir)
+            repo.setAutoPointsEnabled(true, 1L)
             val today = "2026-12-01"
             val yesterday = "2026-11-30"
 

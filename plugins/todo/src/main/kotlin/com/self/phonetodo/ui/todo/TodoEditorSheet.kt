@@ -103,6 +103,7 @@ import com.self.phonetodo.ui.components.WarmStudioDatePickerDialog
 import com.self.phonetodo.ui.components.WheelDateTimePicker
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
 import com.self.phonetodo.ui.components.parsePointsInput
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
@@ -132,7 +133,6 @@ fun TodoEditorSheet(
     defaultTimeZone: String,
     defaultPlanScope: PlanScope = PlanScope.DAY,
     defaultPlanTarget: String? = PlannerEngine.todayDayKey(),
-    defaultReminderOn: Boolean = true,
     parentTodoTitle: String? = null,
     onBackToParent: (() -> Unit)? = null,
     subtasks: List<Todo> = emptyList(),
@@ -205,9 +205,7 @@ fun TodoEditorSheet(
                 ?: todayKey
         }
     }
-    val initialReminderEnabled = remember(editingKey) {
-        if (initialTodo != null) initialTodo.reminder != null else defaultReminderOn
-    }
+    val initialReminderEnabled = initialTodo?.reminder != null
     val initialDate = remember(editingKey) {
         initialTodo?.reminder?.let { rem ->
             ReminderCalculator.displayEpochMsOrNull(rem)?.let { epoch ->
@@ -254,7 +252,7 @@ fun TodoEditorSheet(
     var linkedPlanId by remember(editingKey) { mutableStateOf(initialPlanId) }
     var planScope by remember(editingKey) { mutableStateOf(initialPlanScope) }
     var planTarget by remember(editingKey) { mutableStateOf(initialPlanTarget) }
-    var reminderTouched by remember(editingKey) { mutableStateOf(initialTodo != null) }
+    var detailsExpanded by remember(editingKey) { mutableStateOf(initialTodo != null) }
     var planDayTouched by remember(editingKey) { mutableStateOf(initialTodo != null || (defaultPlanTarget != null && defaultPlanTarget != todayKey)) }
     var showExecDatePicker by remember(editingKey) { mutableStateOf(false) }
     var showPlanPicker by remember(editingKey) { mutableStateOf(false) }
@@ -307,22 +305,6 @@ fun TodoEditorSheet(
     fun buildFinalReminder(current: Reminder?, nowMs: Long = System.currentTimeMillis()): Reminder? {
         if (initialTodo != null && planScope == initialPlanScope && !reminderDraft().differsFrom(initialReminderDraft)) return current
         if (planScope == PlanScope.BACKLOG) return null
-        if (initialTodo == null && reminderEnabled && !reminderTouched) {
-            val fresh = ReminderCalculator.defaultNewReminderDateTime(effectiveTimeZone, nowMs)
-            val dateToUse = if (planDayTouched && planScope == PlanScope.DAY && !planTarget.isNullOrBlank()) {
-                PlannerEngine.parseDayKey(planTarget!!)
-            } else {
-                fresh.toLocalDate()
-            }
-            return ReminderCalculator.buildReminder(
-                date = dateToUse,
-                hour = fresh.hour,
-                minute = fresh.minute,
-                tz = effectiveTimeZone,
-                repeat = repeat,
-                nowMs = nowMs,
-            )
-        }
         return reminderDraft().resolve(
             initial = initialReminderDraft.takeIf { initialTodo != null },
             current = current,
@@ -380,7 +362,6 @@ fun TodoEditorSheet(
 
     fun applyQuickPreset(rem: Reminder) {
         hideKeyboard()
-        reminderTouched = true
         planDayTouched = true
         reminderEnabled = true
         pickedDate = ReminderCalculator.parseDate(rem.date)
@@ -605,7 +586,7 @@ fun TodoEditorSheet(
                         .navigationBarsPadding()
                         .padding(top = 4.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                ) form@{
                     // Content input expands without an internal line cap so outer form scrolling owns long todos
                     OutlinedTextField(
                         state = textFieldState,
@@ -623,6 +604,30 @@ fun TodoEditorSheet(
                         ),
                     )
 
+                    if (!detailsExpanded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val day = initialPlanTarget?.let { PlannerEngine.formatDayHeader(it, todayKey).title } ?: "不限日期"
+                            Text(
+                                text = "$day · 不提醒",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                hideKeyboard()
+                                TodoHaptics.tick(rootView)
+                                detailsExpanded = true
+                            }) {
+                                Text("展开详情")
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        return@form
+                    }
+
                     ReminderModeChooser(
                         mode = ReminderMode.of(reminderEnabled, strongAlert),
                         preview = buildFinalReminder(editingTodo?.reminder),
@@ -631,7 +636,6 @@ fun TodoEditorSheet(
                             hideKeyboard()
                             TodoHaptics.tick(rootView)
                             if (!reminderEnabled && mode != ReminderMode.OFF) {
-                                reminderTouched = true
                                 if (planScope == PlanScope.BACKLOG) {
                                     planScope = PlanScope.DAY
                                     planTarget = PlannerEngine.formatDayKey(pickedDate)
@@ -688,7 +692,6 @@ fun TodoEditorSheet(
                                 selectedHour = pickedHour,
                                 selectedMinute = pickedMinute,
                                 onDateChanged = { newDate ->
-                                    reminderTouched = true
                                     planDayTouched = true
                                     pickedDate = newDate
                                     if (planScope == PlanScope.BACKLOG || planScope == PlanScope.DAY) {
@@ -696,14 +699,8 @@ fun TodoEditorSheet(
                                         planTarget = PlannerEngine.formatDayKey(newDate)
                                     }
                                 },
-                                onHourChanged = {
-                                    reminderTouched = true
-                                    pickedHour = it
-                                },
-                                onMinuteChanged = {
-                                    reminderTouched = true
-                                    pickedMinute = it
-                                },
+                                onHourChanged = { pickedHour = it },
+                                onMinuteChanged = { pickedMinute = it },
                                 onInteract = ::hideKeyboard,
                             )
 
@@ -762,7 +759,6 @@ fun TodoEditorSheet(
                                     anchorWeekday = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek),
                                     onRepeatChanged = { next ->
                                         hideKeyboard()
-                                        reminderTouched = true
                                         repeat = next
                                     },
                                 )
@@ -770,7 +766,9 @@ fun TodoEditorSheet(
                         }
                     }
 
-                    com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
+                    if (LocalAutoPointsEnabled.current) {
+                        com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
+                    }
 
                     // Execution Date Card (Decoupled from personal Plans: either unscheduled or a specific day)
                     val tomorrowKey = remember(todayKey) { PlannerEngine.shiftDayKey(todayKey, 1) }
@@ -800,7 +798,6 @@ fun TodoEditorSheet(
                                     onClick = {
                                         hideKeyboard()
                                         planDayTouched = true
-                                        reminderTouched = true
                                         planScope = PlanScope.BACKLOG
                                         planTarget = null
                                         reminderEnabled = false

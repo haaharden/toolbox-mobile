@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -69,14 +70,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.compactTime
-import com.self.phonetodo.model.AppSettings
 import com.self.phonetodo.model.Habit
-import com.self.phonetodo.model.RewardData
-import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.domain.FiveMinuteStartupSession
 import com.self.phonetodo.domain.FiveMinuteStartupStatus
+import com.self.phonetodo.domain.focus.FocusBook
 import com.self.phonetodo.ui.components.AnimatedTodoCheckbox
 import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.SubtaskCheckbox
@@ -85,17 +84,24 @@ import com.self.phonetodo.ui.components.TodoMotion
 import com.self.phonetodo.ui.components.applePress
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
 import com.self.phonetodo.ui.components.TodoPageLayout
-import com.self.phonetodo.ui.reward.ManualRewardDialog
-import com.self.phonetodo.ui.reward.QuickScoreSection
 import com.self.phonetodo.ui.theme.contrastForegroundOn
 import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六")
 private val WEEKDAY_MON_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+internal fun FocusBook.showTodayFocusCard(now: Long, privacyPeek: Boolean): Boolean {
+    val round = data.latest() ?: return false
+    // The card settles expired timers and owns the completion actions while the app is open.
+    if (round.endedAt == null) return true
+    val completion = finish ?: return false
+    return !privacyPeek && completion.id == round.id && now - completion.at < 300_000L
+}
 
 internal fun groupAllPendingTodoSections(
     pendingTodos: List<Todo>,
@@ -141,8 +147,7 @@ private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
 @Composable
 internal fun TodoScreen(
     data: TodoData,
-    rewardData: RewardData,
-    settings: AppSettings,
+    onOpenPlans: () -> Unit,
     today: String,
     range: Int,
     onRangeChange: (Int) -> Unit,
@@ -158,23 +163,21 @@ internal fun TodoScreen(
     manageHabits: () -> Unit,
     checkHabit: (String, String) -> Unit,
     updateHabitReminder: (Habit, String?) -> Unit,
+    showFocusCard: Boolean,
     focusContent: @Composable () -> Unit,
-    onAddCustomEntry: (String, Int, String) -> Unit,
-    onTriggerManualRule: (RewardRule) -> Unit,
-    onOpenRewards: () -> Unit,
-    selectDay: (String) -> Unit,
-    onAddTodo: () -> Unit = {},
-    onAddTodoForDay: (String) -> Unit = { selectDay(it); onAddTodo() },
+    onAddTodoForDay: (String) -> Unit,
     startupSession: FiveMinuteStartupSession? = null,
+    onStartFiveMinute: (String) -> Unit,
     onTickFiveMinute: () -> Unit = {},
     onChooseFiveMinuteFormal: (Boolean) -> Unit = {},
-    onFailFiveMinute: () -> Unit = {},
+    onStopFiveMinute: () -> Unit = {},
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
-    var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var doneExpanded by rememberSaveable { mutableStateOf(false) }
+    val activeStartup = startupSession?.takeIf { it.needsStartupCard() }
+    var startupNow by remember(activeStartup?.startedAt) { mutableLongStateOf(System.currentTimeMillis()) }
 
     var weekOffset by rememberSaveable { mutableStateOf(0) }
 
@@ -184,10 +187,12 @@ internal fun TodoScreen(
     val weekListState = rememberLazyListState()
     val allListState = rememberLazyListState()
 
-    LaunchedEffect(startupSession?.todoId, startupSession?.startedAt, startupSession?.status) {
-        while (startupSession?.status == FiveMinuteStartupStatus.RUNNING) {
+    val latestTick by rememberUpdatedState(onTickFiveMinute)
+    LaunchedEffect(activeStartup?.todoId, activeStartup?.startedAt, activeStartup?.status) {
+        while (activeStartup?.status == FiveMinuteStartupStatus.RUNNING) {
+            startupNow = System.currentTimeMillis()
+            latestTick()
             kotlinx.coroutines.delay(1000L)
-            onTickFiveMinute()
         }
     }
 
@@ -217,8 +222,8 @@ internal fun TodoScreen(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, today) {
-        selectDay(PlannerEngine.shiftDayKey(today, 0L))
+    LaunchedEffect(activeStartup?.startedAt) {
+        if (activeStartup != null) todayListState.scrollToItem(0)
     }
 
     val activeTodos = remember(data) { data.activeTodos() }
@@ -347,25 +352,28 @@ internal fun TodoScreen(
                                 color = colors.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
+                            TextButton(onClick = {
+                                TodoHaptics.tick(view)
+                                onOpenPlans()
+                            }) { Text("规划") }
                             CompactUtilityButtons()
                         }
                     }
 
-                    item(key = "focus_card") {
-                        focusContent()
+                    if (showFocusCard) {
+                        item(key = "focus_card") { focusContent() }
                     }
 
-                    startupSession?.let { session ->
+                    activeStartup?.let { session ->
                         item(key = "five_minute_startup:${session.todoId}:${session.startedAt}") {
-                            val title = remember(session.todoId, data.todos) {
-                                data.todos.firstOrNull { it.id == session.todoId }?.text.orEmpty()
-                            }
+                            val title = byId[session.todoId]?.text.orEmpty()
                             FiveMinuteStartupCard(
                                 session = session,
-                                todoTitle = title,
+                                now = startupNow,
+                                todoTitle = if (privacyPeek) maskTodoPreview(title) else title,
                                 onEnterFormalFocus = { onChooseFiveMinuteFormal(true) },
                                 onFinishOnly = { onChooseFiveMinuteFormal(false) },
-                                onFail = onFailFiveMinute,
+                                onStop = onStopFiveMinute,
                             )
                         }
                     }
@@ -400,6 +408,7 @@ internal fun TodoScreen(
                                 todayDate = todayDate,
                                 range = 0,
                                 privacyPeek = privacyPeek,
+                                onStartFiveMinute = onStartFiveMinute.takeUnless { privacyPeek || showFocusCard || activeStartup != null },
                                 onEdit = edit,
                                 onToggle = toggle,
                                 onReschedule = reschedule,
@@ -442,16 +451,6 @@ internal fun TodoScreen(
                             onManageHabits = manageHabits,
                             onToggleHabit = checkHabit,
                             onUpdateHabitReminder = updateHabitReminder,
-                        )
-                    }
-                    item(key = "quick_score") {
-                        QuickScoreSection(
-                            data = rewardData,
-                            today = today,
-                            onManual = { showManualEntry = true },
-                            manualOpen = showManualEntry,
-                            onTrigger = onTriggerManualRule,
-                            onOpenRewards = onOpenRewards,
                         )
                     }
                 } else if (page == 1) {
@@ -728,9 +727,6 @@ internal fun TodoScreen(
             }
         }
     }
-    if (showManualEntry) {
-        ManualRewardDialog(onAddCustomEntry, onDismiss = { showManualEntry = false })
-    }
 }
 
 @Composable
@@ -877,6 +873,7 @@ private fun TodoGroupPaperCard(
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
     onDelete: ((Todo) -> Unit)?,
+    onStartFiveMinute: ((String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val inScopeIds = remember(tasks) { tasks.map { it.id }.toSet() }
@@ -930,6 +927,7 @@ private fun TodoGroupPaperCard(
                         onToggle = { onToggle(task.id) },
                         onReschedule = { onReschedule(task) },
                         onDelete = onDelete?.let { cb -> { cb(task) } },
+                        onStartFiveMinute = onStartFiveMinute,
                     )
                     children.forEach { child ->
                         key(child.id) {
@@ -952,6 +950,7 @@ private fun TodoGroupPaperCard(
                                 onToggle = { onToggle(child.id) },
                                 onReschedule = { onReschedule(child) },
                                 onDelete = onDelete?.let { cb -> { cb(child) } },
+                                onStartFiveMinute = onStartFiveMinute,
                             )
                         }
                     }
@@ -991,7 +990,9 @@ private fun TodoPaperRow(
     onToggle: () -> Unit,
     onReschedule: () -> Unit,
     onDelete: (() -> Unit)?,
+    onStartFiveMinute: ((String) -> Unit)? = null,
 ) {
+    val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     val titleStyle = if (isSubtaskRow) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
@@ -1074,9 +1075,10 @@ private fun TodoPaperRow(
             }
 
             val visiblePlanTitle = if (privacyPeek) null else planTitle
+            val showTaskPoints = LocalAutoPointsEnabled.current && task.rewardPoints != 0
             val hasMeta = overdueText != null ||
                 reminderInfo != null ||
-                task.rewardPoints != 0 ||
+                showTaskPoints ||
                 !visiblePlanTitle.isNullOrBlank()
 
             if (hasMeta) {
@@ -1095,7 +1097,7 @@ private fun TodoPaperRow(
                     if (reminderInfo != null) {
                         ReminderBadge(task, reminderInfo, onClick = onReschedule)
                     }
-                    if (task.rewardPoints != 0) {
+                    if (showTaskPoints) {
                         val pos = task.rewardPoints > 0
                         val accent = if (pos) studio.success else studio.danger
                         MetaPill(
@@ -1121,6 +1123,19 @@ private fun TodoPaperRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (onStartFiveMinute != null) {
+                    IconButton(
+                        onClick = { TodoHaptics.confirm(view); onStartFiveMinute(task.id) },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "开始 5 分钟专注",
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 if (reminderInfo == null) {
                     IconButton(
                         onClick = onReschedule,
@@ -1319,19 +1334,37 @@ private fun DailyHabitsCard(
     val studio = MaterialTheme.studioColors
     val (boxTop, textTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodyLarge.lineHeight, 40.dp, minTextTopPadding = 8.dp)
     val textBottom = maxOf(textTop, 10.dp)
+    var expanded by rememberSaveable(todayKey) { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = TodoMotion.SpringSnappy,
+        label = "habitChevron",
+    )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 2.dp),
+                .clip(RoundedCornerShape(16.dp))
+                .background(studio.surfaceSubtle)
+                .clickable {
+                    TodoHaptics.tick(view)
+                    expanded = !expanded
+                }
+                .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = if (expanded) "收起每日习惯" else "展开每日习惯",
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
+            )
             Text(
                 text = "每日习惯",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onBackground,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurfaceVariant,
             )
             if (totalCount > 0) {
                 Surface(
@@ -1352,21 +1385,17 @@ private fun DailyHabitsCard(
                 }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = {
-                    TodoHaptics.tap(view)
-                    onManageHabits()
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) {
+            if (expanded) {
                 Text(
                     text = "管理",
                     style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurfaceVariant,
+                    color = colors.primary,
+                    modifier = Modifier.clickable { onManageHabits() }.padding(horizontal = 8.dp),
                 )
             }
         }
 
+        if (!expanded) return@Column
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.surface,
@@ -1435,7 +1464,8 @@ private fun DailyHabitsCard(
                                         color = if (checked) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
                                         done = checked,
                                     )
-                                    val hasBadges = streak > 0 || habit.rewardPoints != 0 || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
+                                    val showHabitPoints = LocalAutoPointsEnabled.current && habit.rewardPoints != 0
+                                    val hasBadges = streak > 0 || showHabitPoints || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
                                     if (hasBadges) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1456,7 +1486,7 @@ private fun DailyHabitsCard(
                                                     leadingIcon = Icons.Rounded.LocalFireDepartment,
                                                 )
                                             }
-                                            if (habit.rewardPoints != 0) {
+                                            if (showHabitPoints) {
                                                 val pos = habit.rewardPoints > 0
                                                 val ptColor = if (pos) studio.success else studio.danger
                                                 MetaPill(

@@ -1,16 +1,20 @@
 package com.self.toolbox
 
 import com.self.toolbox.pluginapi.CloudFiles
+import com.self.toolbox.pluginapi.DotCloudReceipt
 import com.self.toolbox.pluginapi.cloudHash
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.nio.charset.CharacterCodingException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 internal class LoginRequired : Exception()
 internal class CloudCorruption : Exception()
@@ -63,7 +67,10 @@ internal class Drive(
             ?.takeIf { it.length <= 320 }?.trim()?.takeIf { it.matches(emailPattern) }
         return owner
     }
-    private fun send(path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null): ByteArray {
+    private fun send(
+        path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null,
+        readBody: (ResponseBody) -> ByteArray = { it.bytes() },
+    ): ByteArray {
         val url = "https://www.googleapis.com/$path".toHttpUrl().newBuilder().apply {
             params.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
@@ -77,7 +84,7 @@ internal class Drive(
             guard()
             http.newCall(request).execute().use { response ->
                 guard()
-                if (response.isSuccessful) return requireNotNull(response.body).bytes().also { guard() }
+                if (response.isSuccessful) return readBody(requireNotNull(response.body)).also { guard() }
                 if (response.code == 401) throw LoginRequired()
                 if (body != null || n == 2 || (response.code != 429 && response.code < 500))
                     throw httpIssue(response.code, response.peekBody(8192).bytes())
@@ -131,11 +138,19 @@ internal class Drive(
         return json(send("upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"),
             multipart(meta, bytes, "application/octet-stream"))).str("id").also { verify(it.matches(validId)) }
     }
+    @Synchronized
     private fun resolve(index: DriveIndex, parent: String, key: String, name: String, mime: String, bytes: ByteArray? = null): JsonObject {
         verify(identity != null && parent.matches(validId) && key.matches(Regex("[a-zA-Z0-9._-]+")) && !name.contains("'"))
         val query = "trashed = false and (appProperties has { key='tb' and value='$key' } or ('$parent' in parents and name = '$name'))"
         var matches = listFiles(query)
         var expected = index.pins[key]
+        // Stagger the first creation with Windows. Drive allows duplicate names,
+        // so still reject multiple matches after creation and never delete copies.
+        if (expected == null && matches.isEmpty() && (name == "Dot" || key.startsWith("dot."))) {
+            guard()
+            Thread.sleep(Random.nextLong(200, 501))
+            matches = listFiles(query)
+        }
         if (expected == null && matches.isEmpty()) {
             val meta = buildJsonObject {
                 put("name",name); put("mimeType",mime); putJsonArray("parents") { add(parent) }
@@ -170,6 +185,22 @@ internal class Drive(
         }
         return parent
     }
+    fun dotInbox(index: DriveIndex): String {
+        val parent = directory(index, "Dot")
+        val id = resolve(index, parent, "dot.inbox.v1", "Toolbox Dot 收件箱", "application/vnd.google-apps.document").str("id")
+        val bytes = send("drive/v3/files/$id/export", mapOf("mimeType" to "text/plain")) { body ->
+            // Export can be chunked or gzip-encoded. Bound the decompressed stream, including a possible BOM.
+            val limit = 1024L * 1024
+            if (body.contentLength() > limit || body.source().request(limit + 1))
+                throw DriveIssue("Dot 收件箱超过 1 MiB，请整理后重试")
+            body.bytes()
+        }
+        return try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            throw DriveIssue("Dot 收件箱不是有效的 UTF-8 文本，请检查文档后重试")
+        }
+    }
     // Drive v3 metadata may have no ETag header. Obtain the tag and check the
     // same file snapshot in v2, then use v2 for the conditional update too.
     private fun detailEtag(id: String, parent: String, key: String, checksum: String): String {
@@ -189,6 +220,33 @@ internal class Drive(
             throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，稍后自动重试", true)
         return tag
     }
+    private fun checkReceiptProgress(id: String, checksum: String, content: String) {
+        val previous = download(id)
+        if (cloudHash(previous) != checksum)
+            throw DriveIssue("Dot 回执在同步期间发生变化，稍后自动重试", true)
+        fun invalid(): Nothing = throw DriveIssue("Dot 回执格式异常，已暂停覆盖")
+        fun parse(text: String): Map<String, DotCloudReceipt> {
+            if (text.isEmpty()) return emptyMap()
+            val rows = mutableMapOf<String, DotCloudReceipt>()
+            for (line in text.removeSuffix("\n").splitToSequence('\n')) {
+                val row = try {
+                    wire.decodeFromString<DotCloudReceipt>(line)
+                } catch (_: IllegalArgumentException) { invalid() }
+                if (!row.valid() || row.line() != line || rows.put(row.requestId, row) != null) invalid()
+            }
+            return rows
+        }
+        val current = try {
+            parse(previous.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: CharacterCodingException) { invalid() }
+        val next = parse(content)
+        for ((requestId, old) in current) {
+            // Another device published a newer snapshot before our ETag read.
+            // A full sync must merge its immutable records before retrying this export.
+            val replacement = next[requestId] ?: throw LocalEdit()
+            if (receiptOrder.compare(replacement, old) > 0) throw LocalEdit()
+        }
+    }
     fun detail(index: DriveIndex, path: List<String>, key: String, title: String, content: String) {
         val parent = directory(index,*path.toTypedArray())
         val bytes = content.toByteArray()
@@ -199,6 +257,8 @@ internal class Drive(
         if (checksum == null || !checksum.matches(Regex("[a-f0-9]{64}")) || checksum != file.property("digest"))
             throw DriveIssue("云端明细「$title」与上次写入不一致，已暂停覆盖")
         if (checksum != digest) {
+            if (key.startsWith("dot.receipts.") && checksum != cloudHash(byteArrayOf()))
+                checkReceiptProgress(id, checksum, content)
             val tag = detailEtag(id, parent, key, checksum)
             val meta = buildJsonObject {
                 put("mimeType", "text/plain")

@@ -2,6 +2,7 @@ package com.self.phonetodo
 
 import com.self.phonetodo.domain.ExerciseRewardEngine
 import com.self.phonetodo.model.FitnessGoalSettings
+import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardLedgerEntry
 import java.io.File
@@ -43,7 +44,7 @@ class ExerciseScoringCasesTest {
 
         for (case in cases) {
             assertTrue(case.id, case.steps.isNotEmpty())
-            var data = RewardData(fitnessGoal = case.goal, ledger = case.ledger)
+            var data = RewardData(fitnessGoal = case.goal, ledger = case.ledger, pointsRules = PointsRules(autoSince = 1L))
             case.steps.forEachIndexed { index, step ->
                 val label = "${case.id} step ${index + 1}"
                 val result = ExerciseRewardEngine.settleDailyExercise(

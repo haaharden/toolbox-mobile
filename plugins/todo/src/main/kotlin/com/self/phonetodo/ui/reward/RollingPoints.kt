@@ -29,6 +29,7 @@ import kotlin.math.abs
 
 // The shell suppresses animation for ledger snapshots originating outside its UI.
 internal val LocalScoreMotion = compositionLocalOf { true }
+internal val LocalAutoPointsEnabled = compositionLocalOf { false }
 
 private data class Roll(val from: Int, val to: Int, val exitStart: Float = 0f) {
     val direction = to.compareTo(from).toFloat()

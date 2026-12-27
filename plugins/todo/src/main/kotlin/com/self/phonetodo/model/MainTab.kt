@@ -7,4 +7,12 @@ enum class MainTab {
     REFLECTIONS,
     THOUGHTS,
     REWARDS,
+    ARTICLES,
+    MORE;
+
+    val dockTab: MainTab
+        get() = when (this) {
+            TODOS, THOUGHTS -> this
+            MORE, PLANS, MEALS, REFLECTIONS, REWARDS, ARTICLES -> MORE
+        }
 }

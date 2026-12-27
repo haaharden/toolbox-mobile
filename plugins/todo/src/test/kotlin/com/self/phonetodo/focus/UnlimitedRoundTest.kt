@@ -42,9 +42,9 @@ class UnlimitedRoundTest {
         assertNull(replay.resolveGuard(r.startedAt + 1, ready, true).executing)
         assertNull(initial.resolveGuard(end, ready, true).executing)
         assertEquals("released", initial.resolveGuard(end, ready, true).data.ack!!.status)
-        assertEquals("daily", prefs.gate(app, end.local(rewardZone), r, r.id, null, 0)!!.mode)
+        assertNull(prefs.gate(app, end.local(rewardZone), r, r.id, null))
         val scheduled = prefs.copy(periods = listOf(Protection("独立", 720, 810, enabled = true)))
-        assertEquals("schedule", scheduled.gate(app, end.local(rewardZone), r, r.id, null, 0)!!.mode)
+        assertEquals("schedule", scheduled.gate(app, end.local(rewardZone), r, r.id, null)!!.mode)
     }
 
     @Test fun mobileEndAfterGuardAcrossMidnight() {

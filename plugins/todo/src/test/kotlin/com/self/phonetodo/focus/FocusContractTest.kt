@@ -31,6 +31,39 @@ class FocusContractTest {
         assertEquals(40 * MINUTE, bankOnly.entertainmentBankMs)
     }
 
+    @Test fun legacyTimerIsRetiredOnceAndCannotSpendAgainAfterCloudReplay() {
+        val start = LocalDate.parse("2026-12-21").start(rewardZone)
+        val live = Goals(guardEnabled = true, entertainmentPricePoints = 6)
+            .withPeaceExtended(start, 20)
+        val retiredAt = start + 35 * MINUTE
+        val retired = live.retireEntertainment(retiredAt)
+        assertEquals(0L, retired.peaceUntil)
+        assertNull(retired.entertainmentStartedAt)
+        assertEquals(15 * MINUTE, retired.entertainmentBankMs)
+        assertEquals(30 * MINUTE, retired.entertainmentUsedMs)
+        assertEquals(retiredAt, retired.peaceEndedAt)
+        assertTrue(retired.guardEnabled)
+        assertEquals(6, retired.entertainmentPricePoints)
+        assertTrue(retired.updatedAt > live.updatedAt)
+        val replay = mergeFocus(listOf(FocusData(settings = live), FocusData(settings = retired)))
+        assertEquals(retired, replay.settings.retireEntertainment(start + 48 * 60 * MINUTE))
+        val expired = live.retireEntertainment(start + 90 * MINUTE)
+        assertEquals(0L, expired.peaceUntil)
+        assertEquals(0L, expired.entertainmentBankMs)
+        assertEquals(Goals(), Goals().retireEntertainment(start))
+    }
+
+    @Test fun pausedAndUndatedLegacyTimersDoNotDuplicateOrLoseBankedTime() {
+        val start = LocalDate.parse("2026-12-21").start(rewardZone)
+        val paused = Goals(peacePausedRemainingMs = 35 * MINUTE, entertainmentBankMs = 15 * MINUTE)
+        val retired = paused.retireEntertainment(start)
+        assertNull(retired.peacePausedRemainingMs)
+        assertEquals(20 * MINUTE, retired.entertainmentBankMs)
+        assertEquals(retired, retired.retireEntertainment(start + MINUTE))
+        val undated = Goals(peaceUntil = start + MINUTE, entertainmentBankMs = 15 * MINUTE)
+        assertEquals(15 * MINUTE, undated.retireEntertainment(start).entertainmentBankMs)
+    }
+
     @Test fun androidProjection() {
         assertEquals(example, data.wire())
         val mobile = data.update(r.finish(now).copy(opId = "mobile-stop")).copy(
@@ -78,6 +111,21 @@ class FocusContractTest {
         assertTrue(test.copy(days = days.drop(1)).awards(now, emptyMap()).isEmpty())
         assertTrue(test.copy(days = days.map { it.copy(complete = false) }).awards(now, emptyMap()).isEmpty())
         assertTrue(test.copy(days = days.map { it.copy(unlocks = null, funSec = null) }).awards(now, emptyMap()).isEmpty())
+    }
+
+    @Test fun reEnablingAutoPointsDoesNotPayEarlierDaysOrEarlierSlotsToday() {
+        val date = LocalDate.parse("2026-12-21")
+        val start = date.start(rewardZone)
+        val earlier = Round.start(start - 60 * MINUTE, 50, false)
+        val today = Round.start(start, 60, false)
+        val ended = FocusData(sessions = listOf(earlier.finish(earlier.endsAt), today.finish(today.endsAt)))
+        val at = start + 70 * MINUTE
+        assertTrue(ended.awards(at, emptyMap(), autoSince = 0L).isEmpty())
+        assertTrue(ended.awards(at, emptyMap(), autoSince = at + 1).isEmpty())
+        val enabledAt = start + 35 * MINUTE
+        val payable = ended.awards(at, emptyMap(), enabledAt)
+        assertEquals(mapOf("focus-v1:$date:m2" to 3), payable)
+        assertTrue(ended.awards(at, payable, enabledAt).isEmpty())
     }
 
     @Test fun completedOnlyAndExactReceipt() {

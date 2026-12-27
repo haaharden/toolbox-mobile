@@ -249,6 +249,7 @@ class TodoV246RegressionTests {
         try {
             val journals = JournalRepository(dir)
             val rewards = RewardRepository(dir)
+            rewards.setAutoPointsEnabled(true, 1L)
             val zone = ZoneId.systemDefault()
             val today = LocalDate.of(2026, 6, 10)
             val now = today.atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
@@ -293,6 +294,7 @@ class TodoV246RegressionTests {
         val dir = Files.createTempDirectory("reward_v246").toFile()
         try {
             val rewards = RewardRepository(dir)
+            rewards.setAutoPointsEnabled(true, 1L)
             val yesterday = "2026-06-09"
             val now = Instant.parse("2026-06-10T08:00:00Z").toEpochMilli()
 

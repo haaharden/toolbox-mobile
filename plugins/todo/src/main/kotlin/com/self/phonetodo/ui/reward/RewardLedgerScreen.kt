@@ -60,6 +60,7 @@ fun RewardLedgerScreen(
     todayKey: String,
     yesterdayKey: String,
     onAddCustomBonus: (title: String, points: Int, detail: String) -> Unit,
+    canRecalculateUsage: Boolean,
     onRecalculateYesterdayUsage: () -> Unit,
     onRevokeEntry: (String) -> Unit,
     onBack: () -> Unit,
@@ -87,7 +88,7 @@ fun RewardLedgerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRecalculateYesterdayUsage) {
+                    if (canRecalculateUsage) IconButton(onClick = onRecalculateYesterdayUsage) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重算昨日用机积分")
                     }
                     TextButton(onClick = { showCustomDialog = true }) {

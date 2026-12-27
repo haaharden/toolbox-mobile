@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.focus.*
-import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
@@ -33,6 +32,7 @@ import kotlinx.coroutines.withContext
 
 @Composable internal fun Rules(repo: FocusPort, b: FocusBook, perm: Permissions, now: Long) {
     val app = repo.app
+    val rewards by repo.rewardData.collectAsState()
     val p = b.prefs
     val studio = MaterialTheme.studioColors
     var picker by remember { mutableStateOf(false) }
@@ -53,67 +53,50 @@ import kotlinx.coroutines.withContext
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            val guardOn = b.data.settings.guardEnabled || p.guard
-            Panel("统计与防沉迷", tooltip = "只用包名与时间，不读聊天、网址或截图；拒绝授权仍可计时。") {
-                Toggle("本机应用统计", p.collect) { value ->
-                    if (!value && guardOn) repo.setGlobalGuard(false)
-                    repo.preferences { it.copy(collect = value, guard = value && it.guard) }
+            Panel("应用保护", tooltip = "开启应用保护需要以下三项权限。只核对应用、窗口类型和时间，不读取聊天或截图。") {
+                Note("平时自由使用。只有主动限制应用的专注轮和你开启的时段会暂停应用。通话和支付页始终放行。")
+                if (p.pausedUntil > now || b.current(now)?.restrict == true || p.periods.any { it.enabled }) {
+                    Actions {
+                        val paused = p.pausedUntil > now
+                        val stateLabel = when {
+                            paused -> "暂停中 · ${duration(p.pausedUntil - now)}"
+                            !perm.ready -> "需要授权"
+                            b.current(now)?.restrict == true -> b.status(now)
+                            p.rules.none { it.value.entertainment } -> "请先选择应用"
+                            p.protected(now.local(java.time.ZoneId.systemDefault())) -> "定时保护中"
+                            else -> "等待保护时段"
+                        }
+                        StatusPill(stateLabel, accent = if (perm.ready && !paused) studio.success else studio.warning)
+                        OutlinedButton(onClick = {
+                            repo.preferences {
+                                it.copy(pausedUntil = if (paused) 0L else System.currentTimeMillis() + 30 * MINUTE)
+                            }
+                        }) { Text(if (paused) "恢复保护" else "暂停 30 分钟") }
+                    }
                 }
                 PermissionRow("使用情况访问", if (perm.usage) "已允许" else "未授权", perm.usage) {
                     system(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                Toggle("全局防沉迷", guardOn) { value -> repo.setGlobalGuard(value) }
-                Toggle(
-                    "覆盖所有非白名单应用",
-                    p.guardAllApps,
-                    subtitle = "通话与支付页自动放行",
-                ) { value -> repo.preferences { it.copy(guardAllApps = value) } }
                 PermissionRow("专注提醒服务", if (perm.connected) "已连接" else "未连接", perm.connected) {
                     system(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 }
                 PermissionRow("显示在上层", if (perm.overlay) "已允许" else "未授权", perm.overlay) {
                     system(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
                 }
-                if (guardOn) {
-                    val stateLabel = when {
-                        b.data.settings.peaceActive(now) -> "娱乐中 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
-                        b.data.settings.entertainmentQuota(now).remainingMs <= 0L -> "今日额度已用完"
-                        p.pausedUntil > now -> "暂停 ${duration(p.pausedUntil - now)}"
-                        !perm.ready -> "缺权限"
-                        !p.guardAllApps && p.rules.none { it.value.entertainment } -> "未选娱乐应用"
-                        else -> b.status(now)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StatusPill(
-                            stateLabel,
-                            accent = if (perm.ready && !b.data.settings.peaceActive(now) && p.pausedUntil <= now) studio.success else studio.warning,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        OutlinedButton(
-                            onClick = { repo.preferences { it.copy(pausedUntil = if (p.pausedUntil > now) 0 else now + 30 * MINUTE) } },
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(if (p.pausedUntil > now) "恢复" else "暂停 30 分")
-                        }
-                    }
-                }
             }
         }
         item {
-            Panel("我的应用") {
+            Panel("保护范围") {
+                Toggle("专注时限制所有非必要应用", p.guardAllApps) { value ->
+                    repo.preferences { it.copy(guardAllApps = value) }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Note(
-                        if (p.guardAllApps) "设为「必要」可免提醒" else "仅提醒高沉迷/易分心应用",
+                        if (p.guardAllApps) "设为「必要」可放行" else "专注时只限制所选的高沉迷和易分心应用",
                         Modifier.weight(1f),
                     )
                     FilledTonalButton(
@@ -150,6 +133,7 @@ import kotlinx.coroutines.withContext
         }
         item {
             Panel("定时保护") {
+                Note("仅限制高沉迷和易分心应用，休息时自动放行。点时段可编辑时间和星期。")
                 p.periods.forEachIndexed { i, rule ->
                     if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
@@ -177,25 +161,14 @@ import kotlinx.coroutines.withContext
             }
         }
         item {
-            Panel("频繁解锁提醒") {
-                Toggle("静默提醒", p.remind) { value -> repo.preferences { it.copy(remind = value) } }
-                if (p.remind) {
-                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    Counter("10 分钟内解锁", p.threshold, 2..30) { n -> repo.preferences { it.copy(threshold = n) } }
-                    Counter("1 分钟内解锁", p.rapid, 2..10) { n -> repo.preferences { it.copy(rapid = n) } }
-                    Counter("短时未打开应用", p.brief, 2..10) { n -> repo.preferences { it.copy(brief = n) } }
-                    Counter("冷却（分钟）", p.cooldownMin, 5..180, 5) { n -> repo.preferences { it.copy(cooldownMin = n) } }
-                }
-            }
-        }
-        item { GoalPanel(repo, b) }
-        item {
-            Panel("私人云同步", tooltip = "以下开关仅影响后续上传，已上传历史保留。") {
+            Panel("使用统计", tooltip = "仅影响后续采集和上传，已保存的历史记录会保留。") {
+                Toggle("本机应用统计", p.collect) { value -> repo.preferences { it.copy(collect = value) } }
                 Toggle("每日手机汇总", p.share) { value -> repo.preferences { it.copy(share = value, shareApps = value && it.shareApps) } }
                 if (p.share) Toggle("包含应用名与排行", p.shareApps) { value -> repo.preferences { it.copy(shareApps = value) } }
                 StatusPill(repo.syncLabel(now))
             }
         }
+        if (rewards.autoPointsEnabled) item { GoalPanel(repo, b) }
         item { Spacer(Modifier.height(12.dp)) }
     }
     target?.let { pkg ->
@@ -235,7 +208,7 @@ import kotlinx.coroutines.withContext
 
 @Composable private fun BackHandlerForPicker(close: () -> Unit) {
     androidx.activity.compose.BackHandler { close() }
-    TextButton(close, Modifier.padding(horizontal = 8.dp)) { Text("返回规则") }
+    TextButton(close, Modifier.padding(horizontal = 8.dp)) { Text("返回专注设置") }
 }
 
 @Composable private fun AppPicker(repo: FocusPort, prefs: Preferences, select: (String) -> Unit) {
@@ -275,32 +248,8 @@ import kotlinx.coroutines.withContext
     }
 }
 
-@Composable private fun Counter(
-    label: String,
-    value: Int,
-    range: IntRange,
-    step: Int = 1,
-    tooltip: String? = null,
-    set: (Int) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
-            if (!tooltip.isNullOrBlank()) InfoHintButton(tooltip)
-        }
-        TextButton({ set(value - step) }, enabled = value - step in range) { Text("−") }
-        Text(value.toString(), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
-        TextButton({ set(value + step) }, enabled = value + step in range) { Text("＋") }
-    }
-}
-
 @Composable private fun AppRuleDialog(name: String, initial: AppRule, eligible: Boolean, close: () -> Unit, done: (AppRule?) -> Unit) {
     var rule by remember { mutableStateOf(if (eligible) initial else initial.copy(group = Group.NECESSARY)) }
-    var limit by remember { mutableStateOf(rule.limitMin?.toString().orEmpty()) }
     val chipColors = warmStudioFilterChipColors()
     WarmStudioAlertDialog(
         onDismissRequest = close,
@@ -322,19 +271,14 @@ import kotlinx.coroutines.withContext
                     }
                 }
                 if (rule.entertainment) {
-                    Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }
-                    Toggle("专注期加强提醒", rule.focus) { rule = rule.copy(focus = it) }
-                    Note("每次等待 $GUARD_WAIT_SECONDS 秒，继续看放行 $GUARD_PASS_MINUTES 分钟")
-                    NumberField("每日上限（留空不限）", limit, suffix = "分") { limit = it }
+                    Toggle("专注时限制", rule.focus) { rule = rule.copy(focus = it) }
+                    Note("开启定时保护后，这个应用也会在所选时段内暂停。")
                 }
                 TextButton({ done(null) }) { Text("移除规则") }
             }
         },
         confirmButton = {
-            TextButton(
-                { done(rule.copy(limitMin = limit.toIntOrNull())) },
-                enabled = !rule.entertainment || limit.isEmpty() || limit.toIntOrNull() in 1..1440,
-            ) { Text("保存") }
+            TextButton({ done(rule) }) { Text("保存") }
         },
         dismissButton = { TextButton(close) { Text("取消") } },
     )

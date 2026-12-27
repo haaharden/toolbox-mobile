@@ -53,7 +53,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,25 +94,15 @@ import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 @Composable
 fun RewardScreen(
     rewardData: RewardData,
+    legacyEntertainmentBankMs: Long = 0L,
     todayKey: String,
     bottomPadding: Dp = 108.dp,
     onRevoke: (String) -> Unit,
     onAddCustomEntry: (title: String, points: Int, detail: String) -> Unit,
     onTriggerManualRule: (RewardRule) -> Unit,
-    onRedeemReward: (RewardItem, redemptionId: String) -> Unit = { _, _ -> },
-    onRedeemCustomReward: (title: String, cost: Int, globalUnlock: Boolean, durationMinutes: Int, idempotencyKey: String) -> Unit = { _, _, _, _, _ -> },
-    onOpenRewardEditor: (RewardItem?) -> Unit = {},
     onOpenRules: () -> Unit,
     onOpenAddManualRule: () -> Unit,
     onOpenLedger: () -> Unit,
-    dailyRemainingMs: Long = 30 * 60_000L,
-    bankMs: Long = 0L,
-    remainingMs: Long = dailyRemainingMs + bankMs,
-    entertainmentActive: Boolean = false,
-    entertainmentUnitMinutes: Int = 10,
-    entertainmentPricePoints: Int = 10,
-    onToggleEntertainment: () -> Unit = {},
-    onRedeemEntertainment: (minutes: Int) -> Unit = {},
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -128,16 +117,6 @@ fun RewardScreen(
     val recentLedger = remember(rewardData) { rewardData.activeLedger().take(15) }
 
     var showQuickEntryDialog by remember { mutableStateOf(false) }
-    var redeemMinutesText by rememberSaveable { mutableStateOf("10") }
-    val safeUnit = entertainmentUnitMinutes.coerceIn(1, 1440)
-    val safePrice = entertainmentPricePoints.coerceIn(1, 10000)
-    val parsedRedeemMinutes = redeemMinutesText.toIntOrNull()?.takeIf { it in 10..1440 }
-    val redeemCost = parsedRedeemMinutes?.let { ((it.toLong() * safePrice + safeUnit - 1L) / safeUnit).toInt() } ?: 0
-    fun fmtMs(ms: Long): String {
-        val sec = ((ms.coerceAtLeast(0L) + 999L) / 1000L)
-        return "%02d:%02d".format(sec / 60L, sec % 60L)
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -195,6 +174,20 @@ fun RewardScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
+                    }
+
+                    if (legacyEntertainmentBankMs > 0L) {
+                        val seconds = (legacyEntertainmentBankMs - 1) / 1_000 + 1
+                        val duration = when {
+                            seconds < 60 -> "$seconds 秒"
+                            seconds % 60 == 0L -> "${seconds / 60} 分钟"
+                            else -> "${seconds / 60} 分钟 ${seconds % 60} 秒"
+                        }
+                        Text(
+                            text = "历史娱乐余额 $duration",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
                     }
 
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
@@ -298,160 +291,7 @@ fun RewardScreen(
             }
         }
 
-        // 3. Entertainment Time Redemption Card (minimum 10 min, editable rate in rules)
-        item(key = "entertainment_redeem") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "娱乐时间兑换",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.onBackground,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            TodoHaptics.tap(view)
-                            onOpenRules()
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "${safeUnit}分=${safePrice}积分",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = studio.warning,
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    contentColor = colors.onSurface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = studio.surfaceSubtle,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "今日免费 ${fmtMs(dailyRemainingMs)}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.Medium,
-                                        color = colors.onSurface,
-                                    )
-                                    Text(
-                                        text = "永久余额 ${fmtMs(bankMs)}（不过期）",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        color = studio.success,
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        TodoHaptics.confirm(view)
-                                        onToggleEntertainment()
-                                    },
-                                    enabled = entertainmentActive || remainingMs > 0L,
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        when {
-                                            entertainmentActive -> "退出 ${fmtMs(remainingMs)}"
-                                            remainingMs > 0L -> "进入娱乐"
-                                            else -> "额度用完"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf(10, 20, 30, 60).forEach { minutes ->
-                                val chipCost = ((minutes.toLong() * safePrice + safeUnit - 1L) / safeUnit).toInt()
-                                val selected = parsedRedeemMinutes == minutes
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { redeemMinutesText = minutes.toString() },
-                                    label = { Text("${minutes}分 · ${chipCost}分") },
-                                    colors = warmStudioFilterChipColors(),
-                                    border = warmStudioFilterChipBorder(selected),
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = redeemMinutesText,
-                                onValueChange = { redeemMinutesText = it.filter(Char::isDigit).take(4) },
-                                label = { Text("自定义时长（≥10）") },
-                                suffix = { Text("分钟") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = warmStudioTextFieldColors(),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(
-                                onClick = {
-                                    val minutes = parsedRedeemMinutes ?: return@Button
-                                    TodoHaptics.confirm(view)
-                                    onRedeemEntertainment(minutes)
-                                },
-                                enabled = parsedRedeemMinutes != null && balance >= redeemCost,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Text(
-                                    when {
-                                        parsedRedeemMinutes == null -> "最低10分"
-                                        balance < redeemCost -> "差${redeemCost - balance}分"
-                                        else -> "兑换 -${redeemCost}"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "优先消耗今日免费额度，兑换时间不随每天过期；价格可在右上角「规则」中修改。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Recent Ledger Card (instant one-tap revoke, no confirm dialog)
+        // 3. Recent ledger
         item(key = "recent_ledger") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -768,8 +608,6 @@ fun RewardItemEditorSheet(
     var costText by remember(editing?.id) { mutableStateOf((editing?.cost ?: 50).toString()) }
     var note by remember(editing?.id) { mutableStateOf(editing?.note.orEmpty()) }
     var iconKey by remember(editing?.id) { mutableStateOf(editing?.iconKey ?: "gift") }
-    var globalUnlock by remember(editing?.id) { mutableStateOf(editing?.globalUnlock ?: false) }
-    var durationText by remember(editing?.id) { mutableStateOf((editing?.durationMinutes ?: 0).toString()) }
     var content by remember(editing?.id) { mutableStateOf(editing?.content.orEmpty()) }
     var draftResolved by remember(editing?.id) { mutableStateOf(false) }
 
@@ -794,8 +632,6 @@ fun RewardItemEditorSheet(
             cost = parsedCost,
             note = note.trim(),
             iconKey = iconKey,
-            globalUnlock = globalUnlock,
-            durationMinutes = (durationText.toIntOrNull() ?: 0).coerceAtLeast(0),
             content = content.trim(),
         )
     }
@@ -806,8 +642,6 @@ fun RewardItemEditorSheet(
             (costText.toIntOrNull() ?: 0) != current.cost ||
             note.trim() != current.note.trim() ||
             iconKey != current.iconKey ||
-            globalUnlock != current.globalUnlock ||
-            (durationText.toIntOrNull() ?: 0) != current.durationMinutes ||
             content.trim() != current.content.trim()
     }
 
@@ -951,30 +785,6 @@ fun RewardItemEditorSheet(
                     singleLine = true,
                     colors = warmStudioTextFieldColors(),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("兑换后全局解除防沉迷", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
-                        Text("任一端兑换后共享 peaceUntil，到期自动恢复", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                    Switch(checked = globalUnlock, onCheckedChange = { globalUnlock = it })
-                }
-
-                OutlinedTextField(
-                    value = durationText,
-                    onValueChange = { s -> durationText = s.filter { it.isDigit() }.take(5) },
-                    label = { Text("全局解除时长（分钟）") },
-                    singleLine = true,
-                    enabled = globalUnlock,
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
 

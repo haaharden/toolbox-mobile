@@ -19,17 +19,19 @@ class BrowserGuardTest {
         for (system in listOf(true, false)) {
             val eligible = eligibleGuardApp(chrome, "Chrome", system, protectedHandler = false, launchable = true)
             assertTrue(eligible)
-            assertEquals("默认防沉迷", appRuleStatusLabel(null, prefs.guardAllApps, eligible))
+            assertEquals("专注时限制", appRuleStatusLabel(null, prefs.guardAllApps, eligible))
         }
         assertTrue(prefs.shouldGuardApp(chrome))
         val selectedOnly = prefs.copy(guardAllApps = false)
         assertFalse(selectedOnly.shouldGuardApp(chrome))
         val selected = selectedOnly.copy(rules = mapOf(chrome to AppRule(Group.DISTRACTING)))
         assertTrue(selected.shouldGuardApp(chrome))
-        assertNotNull(selected.gate(chrome, start.local(rewardZone), null, null, null, 0))
+        val round = Round.start(start, 25, true)
+        assertNull(selected.gate(chrome, start.local(rewardZone), null, null, null))
+        assertNotNull(selected.gate(chrome, start.local(rewardZone), round, round.id, null))
         val necessary = prefs.copy(rules = mapOf(chrome to AppRule(Group.NECESSARY)))
         assertFalse(necessary.shouldGuardApp(chrome))
-        assertNull(necessary.gate(chrome, start.local(rewardZone), null, null, null, 0))
+        assertNull(necessary.gate(chrome, start.local(rewardZone), round, round.id, null))
     }
 
     @Test fun browserExceptionDoesNotGrantAccessToOtherSystemOrSafetySurfaces() {
@@ -47,51 +49,37 @@ class BrowserGuardTest {
         assertFalse(unsafeWindow(chrome, "org.chromium.chrome.browser.ChromeTabbedActivity"))
     }
 
-    @Test fun sameTabAndSwitchFromAnotherAppBothRecheckAtTheOriginalExpiry() {
-        for (origin in listOf(chrome, "example.video")) {
-            var now = start
-            var gate = prefs.gate(origin, now.local(rewardZone), null, null, null, 0)!!
-            repeat(3) { round ->
-                val granted = gate.grant(now)
-                val pass = granted.takeIf { round > 0 || origin == chrome }
-                val until = coordinateUnlockPass(0, granted.until)
-                assertEquals(now + 120_000L, until)
-                fun check(at: Long) = prefs.gate(
-                    chrome, at.local(rewardZone), null, null, pass, 0, unlockPassUntil = until,
-                )
-                assertEquals(until, guardPassDeadline(now, chrome, pass, until, null, guardedAppWaiting = true))
-                assertNull(check(until - 1))
-                gate = check(until)!!
-                assertEquals(pass != null, gate.renewal)
-                assertEquals(8, gate.waitSec)
-                now = until
-            }
-        }
+    @Test fun temporaryPassIsScopedToTheChosenAppAndRound() {
+        val round = Round.start(start, 25, true)
+        val gate = prefs.gate(chrome, start.local(rewardZone), round, round.id, null)!!
+        val pass = gate.grant(start)
+        assertEquals(start + 120_000L, pass.until)
+        assertNull(prefs.gate(chrome, (pass.until - 1).local(rewardZone), round, round.id, pass))
+        assertEquals(1, prefs.gate(chrome, pass.until.local(rewardZone), round, round.id, pass)?.renewals)
+        assertNotNull(prefs.gate("example.video", start.local(rewardZone), round, round.id, null))
+        val next = Round.start(start + MINUTE, 25, true)
+        assertNotNull(prefs.gate(chrome, next.startedAt.local(rewardZone), next, next.id, pass))
+        assertNull(prefs.gate(chrome, round.endsAt.local(rewardZone), round, round.id, pass))
     }
 
-    @Test fun switchingToAnExemptWindowNeverCarriesThePhoneRenewalAcross() {
-        val until = start + UNLOCK_PASS_MS
+    @Test fun switchingToAnExemptWindowDropsStaleForegroundEvidence() {
         val launcher = "example.launcher"
-        assertEquals(until, guardPassDeadline(start, launcher, null, until, launcher, false))
-        assertEquals(until, guardPassDeadline(start, chrome, null, until, launcher, true))
-        assertNull(guardPassDeadline(start, "example.necessary", null, until, launcher, false))
-        assertNull(guardPassDeadline(until, chrome, null, until, null, true))
         assertTrue(waitForWindowChange(chrome, launcher, 400))
         assertFalse(waitForWindowChange(chrome, chrome, 400))
         assertFalse(waitForWindowChange(chrome, "", 400))
-        assertFalse(waitForWindowChange(chrome, launcher, UNLOCK_PASS_MS))
+        assertFalse(waitForWindowChange(chrome, launcher, GUARD_PASS_MS))
     }
 
     @Test fun recentPassOnReconnectDoesNotPollForAnOldOrClearedPass() {
-        val until = start + UNLOCK_PASS_MS
+        val until = start + GUARD_PASS_MS
         val shared = FocusBook(unlockPassUntil = until)
-        val appOnly = FocusBook(passes = mapOf(chrome to Pass(until, "daily", 0)))
-        for (book in listOf(shared, appOnly)) {
-            assertTrue(book.hasRecentPass(start))
-            assertTrue(book.hasRecentPass(until + 5_000))
-            assertFalse(book.hasRecentPass(until + MINUTE + 1))
-        }
-        assertFalse(shared.clearedForScreenOff().hasRecentPass(start))
+        val daily = FocusBook(passes = mapOf(chrome to Pass(until, "daily", 0)))
+        val scheduled = FocusBook(passes = mapOf(chrome to Pass(until, "schedule", 0)))
+        assertFalse(shared.hasRecentPass(start))
+        assertFalse(daily.hasRecentPass(start))
+        assertTrue(scheduled.hasRecentPass(start))
+        assertTrue(scheduled.hasRecentPass(until + 5_000))
+        assertFalse(scheduled.hasRecentPass(until + MINUTE + 1))
     }
 
     @Test fun missingForegroundAtExpiryRetriesBeyondTheInitialProbes() = runTest {

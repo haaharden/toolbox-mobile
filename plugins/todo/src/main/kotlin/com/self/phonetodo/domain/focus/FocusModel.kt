@@ -309,6 +309,26 @@ private fun consumeEntertainment(
         )
     }
 
+    /**
+     * Retire a legacy timer exactly once on startup or after a remote merge. Keep the
+     * existing pricing and history fields readable by v1 peers. Older timers without
+     * a start timestamp cannot prove any spend against a stored permanent balance.
+     */
+    fun retireEntertainment(now: Long): Goals {
+        if (peaceUntil == 0L && entertainmentStartedAt == null &&
+            peacePausedRemainingMs == null && entertainmentBonusMs == null) return this
+        val quota = entertainmentQuota(now)
+        val bank = if ((entertainmentStartedAt ?: 0L) > 0L) quota.bankMs
+            else maxOf(entertainmentBankMs ?: 0L, quota.bankMs)
+        return copy(
+            peaceUntil = 0L, peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
+            peacePausedRemainingMs = null, entertainmentStartedAt = null,
+            entertainmentDay = quota.dayKey, entertainmentUsedMs = quota.dailyUsedMs,
+            entertainmentBankMs = bank, entertainmentBonusMs = null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+
     fun withEntertainmentEntered(now: Long, dayKey: String = now.local(rewardZone).toLocalDate().toString()): Goals {
         val q = entertainmentQuota(now, dayKey)
         if (q.active || q.remainingMs <= 0L) return withEntertainmentSettled(now, dayKey)
@@ -522,8 +542,9 @@ internal fun awardTitle(id: String) = when (id.substringAfterLast(':')) {
     else -> "累计专注 25 分钟"
 }
 
-internal fun FocusData.awards(now: Long, paid: Map<String, Int>): Map<String, Int> {
-    if (!settings.enabled || settings.cap == 0) return emptyMap()
+internal fun FocusData.awards(now: Long, paid: Map<String, Int>, autoSince: Long = 1L): Map<String, Int> {
+    if (!settings.enabled || settings.cap == 0 || autoSince !in 1L..now) return emptyMap()
+    val firstScoredDate = autoSince.local(rewardZone).toLocalDate()
     val today = now.local(rewardZone).toLocalDate()
     val active = latest()?.takeIf { it.active(now) }
     val completedThrough = active?.let { maxOf(it.startedAt, today.start(rewardZone)) } ?: now
@@ -534,6 +555,7 @@ internal fun FocusData.awards(now: Long, paid: Map<String, Int>): Map<String, In
         .mapValues { (_, entries) -> entries.sumOf { it.value } }
     val statsByDay = closed.sortedBy { it.day }.withIndex().associateBy { LocalDate.parse(it.value.day) }
     for (date in (totals.keys + statsByDay.keys).sorted()) {
+        if (date < firstScoredDate) continue
         val prefix = "focus-v1:$date:"
         var balance = settings.cap - (spent[date.toString()] ?: 0)
         fun grant(slot: String, points: Int) {
@@ -542,8 +564,16 @@ internal fun FocusData.awards(now: Long, paid: Map<String, Int>): Map<String, In
                 balance -= points
             }
         }
-        val minutes = totals[date].orEmpty().millis() / MINUTE
-        slots(minutes).forEach { (key, amount) -> grant(key, amount) }
+        val segments = totals[date].orEmpty()
+        // Keep the same daily slot IDs across devices. Enabling points must not
+        // backfill milestones already crossed earlier on the very same day.
+        val previous = if (date == firstScoredDate) {
+            val priorMillis = segments.sumOf { (minOf(autoSince, it.until) - it.from).coerceAtLeast(0L) }
+            slots(priorMillis / MINUTE).keys
+        } else emptySet()
+        slots(segments.millis() / MINUTE).forEach { (key, amount) ->
+            if (key !in previous) grant(key, amount)
+        }
         val stats = statsByDay[date]?.takeIf { it.index >= 7 }?.value ?: continue
         if (settings.unlockGoal != null && stats.unlocks != null && stats.unlocks <= settings.unlockGoal) grant("unlock", 5)
         if (settings.funGoalMin != null && stats.funSec != null && stats.funSec <= settings.funGoalMin * 60L) grant("fun", 5)

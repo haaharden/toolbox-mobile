@@ -105,11 +105,14 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     private val cloud get() = (appRef as? CloudOwner)?.cloud
     private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true
+    private fun dotEnabled(scope: String) =
+        enabledFlag && ::settingsRepository.isInitialized && settingsRepository.settings.value.dotInboxEnabled &&
+            cloud?.active(scope) == true
 
     override fun cloudScopes(app: Application, storage: PluginStorageSandbox) = listOf(
         FocusCloud { onActivate(app); focus },
-        TodoCloud(::stores, false),
-        TodoCloud(::stores, true),
+        TodoCloud(::stores, habits = false, dotEnabled = { dotEnabled("todo") }),
+        TodoCloud(::stores, habits = true, dotEnabled = { dotEnabled("habits") }),
         SymptomCloud {
             onActivate(app)
             symptomRepository
@@ -407,9 +410,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             if (triggerSync) cloud?.edited("todo", "habits")
         }
         rewardRepository.onDataMutated = changed@{ _, triggerSync ->
-            if (!triggerSync && ::focus.isInitialized) {
-                focus.reconcileRewardEntitlements(System.currentTimeMillis())
-            }
             if (!runtime.active) return@changed
             if (triggerSync) cloud?.edited("todo")
         }
@@ -694,7 +694,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     override fun onPhoneUnlocked(nowMs: Long) {
         if (!activatedFlag || !enabledFlag) return
         usageRepository.recordUnlock(nowMs)
-        focus.unlock(nowMs)
+        focus.unlock()
         refreshWidgetAsync()
     }
 

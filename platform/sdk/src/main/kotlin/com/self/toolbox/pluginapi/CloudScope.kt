@@ -1,5 +1,8 @@
 package com.self.toolbox.pluginapi
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.security.MessageDigest
 
@@ -16,6 +19,20 @@ interface CloudFiles {
 
 /** Only portable projections cross this boundary. Implementations run on Dispatchers.IO. */
 data class CloudDetail(val path: List<String>, val key: String, val title: String, val content: String)
+
+/** Part of a Drive revision, never part of the user-editable business projection. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class DotCloudReceipt(
+    val requestId: String,
+    val action: String,
+    val status: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val id: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val ideaId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val code: String? = null,
+)
+data class DotBatch(val data: JsonObject, val receipts: List<DotCloudReceipt>)
+
 interface CloudScope {
     fun details(data: JsonObject): List<CloudDetail> = emptyList()
     val id: String
@@ -24,6 +41,9 @@ interface CloudScope {
     fun describe(data: JsonObject): String
     fun showHistoryDetail(): Boolean = true
     fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject
+    fun dotEnabled(): Boolean = false
+    /** Purely transform the merged projection. Only return receipts for previously unseen requests. */
+    fun receiveDot(data: JsonObject, text: String, known: Set<String>): DotBatch = DotBatch(data, emptyList())
     fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject
     fun afterSync() {}
 }

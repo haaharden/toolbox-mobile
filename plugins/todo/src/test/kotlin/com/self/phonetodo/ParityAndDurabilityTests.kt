@@ -83,10 +83,12 @@ class ParityAndDurabilityTests {
     fun failedBackupBeforePairedCommitLeavesBothRepositoriesUntouched() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val tasks = TodoRepository(dir, rewards)
         val task = tasks.addTodo("Task", rewardPoints = 5)!!
         val blocked =
             File(dir, "rewards.json.bak").apply {
+                delete()
                 mkdir()
                 resolve("keep").writeText("occupied")
             }
@@ -161,6 +163,7 @@ class ParityAndDurabilityTests {
             assertEquals(RewardLedgerKind.ADJUST, entry.kind)
         }
         val tasks = TodoRepository(dir, rewards)
+        rewards.setAutoPointsEnabled(true, 1L)
         val zero = tasks.addTodo("Zero")!!
         tasks.toggleTodoDone(zero.id)
         assertTrue(rewards.data.value.ledger.none { it.sourceKey?.contains(zero.id) == true })
@@ -224,6 +227,7 @@ class ParityAndDurabilityTests {
     fun undoCoupledCompletionOnlyRevokesEntriesCreatedByThatToggle() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val tasks = TodoRepository(dir, rewards)
         val parent = tasks.addTodo("parent", rewardPoints = 4)!!
         val child = tasks.addTodo("child", parentId = parent.id, rewardPoints = -2)!!
@@ -241,6 +245,7 @@ class ParityAndDurabilityTests {
         val dir = temp.newFolder()
         val journals = JournalRepository(dir)
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val day = "2026-12-05"
         val topic = ReflectionTopic("topic", "Review", points = -3)
         journals.saveTopic(topic, 1)

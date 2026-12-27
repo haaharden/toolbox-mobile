@@ -23,6 +23,9 @@ object ExerciseRewardEngine {
         nowMs: Long,
         tiers: List<Pair<Int, Int>> = data.fitnessGoal.effectiveDailyTiers().map { it.minutes to it.points },
     ): ExerciseRewardSettlement {
+        if (!PointsRulesEngine.canAutoScore(data.pointsRules, dayKey, nowMs)) {
+            return ExerciseRewardSettlement(data, emptyList())
+        }
         val clean = totalMinutes.coerceAtLeast(0)
         val ordered = normalizeExerciseTiers(tiers.map { ExerciseTier(it.first, it.second) })
         if (ordered.isEmpty() || clean <= 0) return ExerciseRewardSettlement(data, emptyList())
@@ -68,6 +71,9 @@ object ExerciseRewardEngine {
         anaerobicMinutes: Int,
         nowMs: Long,
     ): ExerciseRewardSettlement {
+        if (!PointsRulesEngine.canAutoScore(data.pointsRules, dayKey, nowMs)) {
+            return ExerciseRewardSettlement(data, emptyList())
+        }
         val goal = data.fitnessGoal.normalized()
         val cleanTotal = totalMinutes.coerceAtLeast(0)
         val cleanAnaerobic = anaerobicMinutes.coerceAtLeast(0)

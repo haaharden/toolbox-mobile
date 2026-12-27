@@ -48,9 +48,6 @@ internal data class TopBarState(
     val canAddPlanLeaf: Boolean,
     val mealCounts: List<Int>,
     val mealsPagerProgress: Float,
-    val activeThoughtCount: Int,
-    val activeArticleCount: Int,
-    val thoughtPagerProgress: Float,
     val todayFormatted: String,
     val rewardBalance: Int,
     val addingTodo: Boolean = false,
@@ -66,7 +63,6 @@ internal fun TodoMainTopBar(
     onAddTheme: () -> Unit,
     onAddPlan: () -> Unit,
     onSelectMealsTab: (Int) -> Unit,
-    onSelectThoughtSubTab: (Int) -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -210,18 +206,16 @@ internal fun TodoMainTopBar(
                 }
             }
 
-            MainTab.THOUGHTS -> {
-                StudioSlidingSegmentedBar(
-                    progress = state.thoughtPagerProgress,
-                    tabs = listOf(
-                        "思考" to state.activeThoughtCount,
-                        "文章" to state.activeArticleCount,
-                    ),
-                    onSelectTab = { idx ->
-                        TodoHaptics.tick(view)
-                        onSelectThoughtSubTab(idx)
+            MainTab.THOUGHTS, MainTab.ARTICLES, MainTab.MORE -> {
+                Text(
+                    text = when (state.currentTab) {
+                        MainTab.THOUGHTS -> "思考"
+                        MainTab.ARTICLES -> "文章"
+                        else -> "更多"
                     },
-                    compact = true,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onBackground,
                     modifier = Modifier.weight(1f),
                 )
             }

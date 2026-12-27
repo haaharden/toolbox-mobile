@@ -61,7 +61,7 @@ private val knownOptionalFields: Map<String, Set<String>> = mapOf(
         "anaerobicMinMinutes",
         "anaerobicPoints",
     ),
-    "pointsRules" to setOf("updatedAt"),
+    "pointsRules" to setOf("updatedAt", "autoSince"),
     "settings" to setOf("peaceEndedAt", "peacePausedRemainingMs", "entertainmentDay", "entertainmentUsedMs", "entertainmentBankMs", "entertainmentBonusMs", "entertainmentStartedAt", "entertainmentUnitMinutes", "entertainmentPricePoints"),
     "" to setOf("mealReward", "fitnessGoal", "pointsRules", "settledFitnessWeeks"),
 )

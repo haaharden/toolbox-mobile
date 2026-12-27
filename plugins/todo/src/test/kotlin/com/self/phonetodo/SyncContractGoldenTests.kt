@@ -197,6 +197,7 @@ class SyncContractGoldenTests {
     @Test fun undoingDeduplicatedLocalAwardRevokesTheActiveRemoteAward() {
         for (batch in listOf(false, true)) {
             val rewards = RewardRepository(directory.newFolder())
+            rewards.setAutoPointsEnabled(true, 1L)
             val todo = Todo("todo", "Task", rewardPoints = 5)
             val at = 1000L
             val local = rewards.awardForTodoCompleted(todo, "2026-12-05", at).entries.single()
@@ -218,6 +219,7 @@ class SyncContractGoldenTests {
 
     @Test fun sameMillisecondRewardUndoPropagatesAndAllowsReaward() {
         val rewards = RewardRepository(directory.newFolder())
+        rewards.setAutoPointsEnabled(true, 1L)
         val todo = Todo("todo", "Task", rewardPoints = 5)
         val day = "2026-12-05"
         val at = 1000L
@@ -262,6 +264,7 @@ class SyncContractGoldenTests {
             val local = directory.newFolder()
             val todoRepo = TodoRepository(local)
             val rewards = RewardRepository(local)
+            rewards.setAutoPointsEnabled(true, 1L)
             val parent = Todo("parent", "Routine", createdAt = 10, reminder = reminder, rewardPoints = 5)
             val child = Todo("child", "Step", createdAt = 20, parentId = parent.id, rewardPoints = 2)
             todoRepo.updateData { it.copy(todos = listOf(parent, child)) }

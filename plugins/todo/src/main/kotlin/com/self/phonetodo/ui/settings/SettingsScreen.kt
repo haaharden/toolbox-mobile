@@ -59,6 +59,7 @@ import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.ui.journal.ReflectionReminderRow
 import com.self.phonetodo.ui.reward.FitnessGoalEditorDialog
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.reward.MealAutoRewardEditorContent
 import com.self.phonetodo.ui.theme.studioColors
 import kotlin.math.roundToInt
@@ -113,12 +114,15 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SettingsGroup(title = "饮食与运动积分") {
-                MealAutoRewardEditorContent(
-                    mealReward = state.mealReward,
-                    onSave = actions.onSaveMealReward,
-                )
-                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            val autoPointsEnabled = LocalAutoPointsEnabled.current
+            SettingsGroup(title = if (autoPointsEnabled) "饮食与运动积分" else "运动") {
+                if (autoPointsEnabled) {
+                    MealAutoRewardEditorContent(
+                        mealReward = state.mealReward,
+                        onSave = actions.onSaveMealReward,
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                }
                 val goal = state.fitnessGoal
                 val goalSummary = "${goal.weeklyAerobicMinutes} 分钟 / 周"
                 Row(

@@ -2,10 +2,6 @@ package com.self.phonetodo.ui.focus
 
 import com.self.phonetodo.coordinators.FocusPort
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -17,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
@@ -142,28 +137,25 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     Note("${compareUsage(records, Span(date, date), Span(date, date).before(7))} · 高峰 ${listOf(row).peak() ?: "无"}")
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-            ReviewText(book, date)
+            ReviewText(book.reviewsFor(date))
         }
     }
 }
 
-@Composable private fun ReviewText(book: FocusBook, date: LocalDate) {
+private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
     val sunday = date.minusDays((date.dayOfWeek.value % 7).toLong())
-    listOf("daily:$date" to "每日总结", "weekly:$sunday" to "每周复盘 · $sunday").forEachIndexed { idx, (id, title) ->
-        if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        val result = book.data.reviews.find { it.id == id }
+    return listOf("daily:$date" to "每日总结", "weekly:$sunday" to "每周复盘 · $sunday").mapNotNull { (id, title) ->
+        data.reviews.find { it.id == id }?.let { title to it }
+    }
+}
+
+@Composable private fun ReviewText(reviews: List<Pair<String, Review>>) {
+    reviews.forEach { (title, result) ->
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (result == null) StatusPill("未生成")
-            }
-            if (result == null) {
-                Note("需开启专注同步并在电脑端生成")
-            } else {
-                Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                result.suggestions.forEach { Note("• $it") }
-            }
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            result.suggestions.forEach { Note("• $it") }
         }
     }
 }
@@ -196,19 +188,11 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(repo, book.data.settings.peaceUntil) {
+    LaunchedEffect(repo) {
         repo.refresh(true)
-        var wasPeace = System.currentTimeMillis() < book.data.settings.peaceUntil
         while (true) {
-            val peaceActive = now < book.data.settings.peaceUntil
-            delay(if (peaceActive) 1_000L else 5_000L)
+            delay(5_000L)
             now = System.currentTimeMillis()
-            val stillPeace = now < book.data.settings.peaceUntil
-            if (wasPeace && !stillPeace) {
-                repo.tick()
-                repo.renewReminders()
-            }
-            wasPeace = stillPeace
         }
     }
     val colors = MaterialTheme.colorScheme
@@ -226,7 +210,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 IconButton(exit) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
                 Text(
                     text = when {
-                        rules -> "专注规则"
+                        rules -> "专注设置"
                         history -> "专注历史"
                         else -> "专注"
                     },
@@ -238,7 +222,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 )
                 if (!rules && !history) {
                     HeaderPillAction(Icons.Rounded.History, "历史") { history = true }
-                    HeaderPillAction(Icons.Rounded.Tune, "规则") { rules = true }
+                    HeaderPillAction(Icons.Rounded.Tune, "设置") { rules = true }
                 }
             }
 
@@ -252,9 +236,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item { FocusCard(repo, repo.legacy) }
-                    item { GlobalGuardPanel(repo, book, perm, now) }
 
-                    if (!book.prefs.collect || !perm.usage || now - book.lastCheck > 20 * MINUTE) {
+                    if (book.prefs.collect && (!perm.usage || now - book.lastCheck > 20 * MINUTE)) {
                         item {
                             val local by repo.localOverview.collectAsState()
                             Surface(
@@ -270,7 +253,6 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = when {
-                                                !book.prefs.collect -> "手机统计未开启"
                                                 !perm.usage -> "缺少使用情况访问权限"
                                                 else -> "统计数据暂未更新"
                                             },
@@ -278,13 +260,13 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                                             fontWeight = FontWeight.Medium,
                                             color = studio.warning,
                                         )
-                                        if (!perm.usage && book.prefs.collect && span == Span(today, today) &&
+                                        if (!perm.usage && span == Span(today, today) &&
                                             (local.todayUnlocks > 0 || local.todayScreenMillis > 0)
                                         ) {
                                             Note("监听到解锁 ${local.todayUnlocks} 次 · 亮屏 ${duration(local.todayScreenMillis)}")
                                         }
                                     }
-                                    if (!book.prefs.collect || !perm.usage) {
+                                    if (!perm.usage) {
                                         TextButton(onClick = { rules = true }) { Text("去设置") }
                                     }
                                 }
@@ -338,7 +320,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                         )
                     }
 
-                    item {
+                    if (selected.isNotEmpty() || rows.isNotEmpty()) item {
                         Panel("趋势分布") {
                             val byDate = rows.associateBy { it.day }
                             if (span.count > 1) {
@@ -363,8 +345,11 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                         }
                     }
 
-                    item { Ranking(repo, book, span) }
-                    item { Panel("AI 复盘") { ReviewText(book, span.last) } }
+                    if (span.dates.any { book.measured[it.toString()]?.apps?.isNotEmpty() == true }) {
+                        item { Ranking(repo, book, span) }
+                    }
+                    val reviews = book.reviewsFor(span.last)
+                    if (reviews.isNotEmpty()) item { Panel("复盘") { ReviewText(reviews) } }
                     item { Spacer(Modifier.height(12.dp)) }
                 }
             }
@@ -532,192 +517,6 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 StatusPill(compareUsage(allReports, span, span.before()), accent = MaterialTheme.colorScheme.onSurfaceVariant)
                 StatusPill("完整 ${rows.count { it.complete }} · 缺失 ${span.count - rows.size}")
                 if (rows.any { it.funSec == null }) StatusPill("— 未采集")
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun GlobalGuardPanel(
-    repo: FocusPort,
-    book: FocusBook,
-    perm: Permissions,
-    now: Long,
-) {
-    val app = repo.app
-    val rewardData by repo.rewardData.collectAsState()
-    val balance = rewardData.availableBalance()
-    val settings = book.data.settings
-    val guardOn = settings.guardEnabled || book.prefs.guard
-    val quota = settings.entertainmentQuota(now)
-    val peaceActive = quota.active
-    var redeemText by remember { mutableStateOf("10") }
-    val parsedMinutes = redeemText.toIntOrNull()?.takeIf { it in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES }
-    val redeemCost = parsedMinutes?.let { entertainmentRedeemCost(it, quota.unitMinutes, quota.pricePoints) } ?: 0
-    val studio = MaterialTheme.studioColors
-    val colors = MaterialTheme.colorScheme
-
-    fun openSystem(action: String, withPkg: Boolean = false) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (withPkg) intent.data = Uri.parse("package:${app.packageName}")
-        runCatching { app.startActivity(intent) }.onFailure {
-            Toast.makeText(app, "请从系统设置手动打开此权限", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val (pillLabel, pillAccent) = when {
-        peaceActive -> "娱乐中 ${peaceCountdown(quota.remainingMs)}" to studio.success
-        !guardOn -> "已关闭" to colors.onSurfaceVariant
-        quota.remainingMs <= 0L -> "今日额度已用完" to studio.warning
-        !perm.ready -> "缺权限" to studio.terracotta
-        book.prefs.pausedUntil > now -> "暂停 ${duration(book.prefs.pausedUntil - now)}" to studio.warning
-        book.prefs.guardAllApps -> "守护中" to studio.success
-        else -> "仅娱乐应用" to studio.success
-    }
-
-    Panel {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (guardOn && perm.ready) studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f) else studio.surfaceSubtle,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Shield,
-                        null,
-                        tint = if (guardOn && perm.ready) studio.success else colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("全局防沉迷", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                StatusPill(pillLabel, accent = pillAccent)
-            }
-            Switch(checked = guardOn, onCheckedChange = { repo.setGlobalGuard(it) })
-        }
-
-        if (guardOn && !peaceActive && !perm.ready) {
-            Actions {
-                if (!perm.usage) {
-                    OutlinedButton(
-                        onClick = { openSystem(Settings.ACTION_USAGE_ACCESS_SETTINGS) },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("使用情况统计") }
-                }
-                if (!perm.overlay) {
-                    OutlinedButton(
-                        onClick = { openSystem(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true) },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("悬浮窗") }
-                }
-                if (!perm.connected) {
-                    OutlinedButton(
-                        onClick = { openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text("提醒服务") }
-                }
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = studio.surfaceSubtle,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "今日免费 ${peaceCountdown(quota.dailyRemainingMs)} · 永久余额 ${peaceCountdown(quota.bankMs)}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "价格 ${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分 · 可用 $balance 积分",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (peaceActive) {
-                    OutlinedButton(
-                        onClick = {
-                            repo.exitEntertainmentMode()
-                            Toast.makeText(app, "已回到正常模式，剩余额度已保留", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("回到正常模式 · 保留 ${peaceCountdown(quota.remainingMs)}") }
-                } else if (quota.remainingMs > 0L) {
-                    Button(
-                        onClick = {
-                            repo.enterEntertainmentMode()
-                            Toast.makeText(app, "已进入娱乐模式", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("进入娱乐模式 · 剩 ${peaceCountdown(quota.remainingMs)}") }
-                }
-                Actions {
-                    PEACE_REDEMPTION_MINUTES.forEach { minutes ->
-                        val chipCost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
-                        val selected = parsedMinutes == minutes
-                        FilterChip(
-                            selected = selected,
-                            onClick = { redeemText = minutes.toString() },
-                            label = { Text("+$minutes 分 · $chipCost 积分") },
-                            colors = warmStudioFilterChipColors(),
-                            border = warmStudioFilterChipBorder(selected),
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NumberField("自定义 (≥10)", redeemText, Modifier.weight(1f), suffix = "分") { redeemText = it }
-                    FilledTonalButton(
-                        onClick = {
-                            val minutes = parsedMinutes ?: return@FilledTonalButton
-                            repo.redeemPeacePlay(minutes, enterImmediately = false).onSuccess {
-                                Toast.makeText(
-                                    app,
-                                    if (peaceActive) "已兑换 $minutes 分钟并延长当前娱乐时间" else "已兑换 $minutes 分钟，永久有效",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }.onFailure { err ->
-                                Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        enabled = parsedMinutes != null && balance >= redeemCost,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            when {
-                                parsedMinutes == null -> "最低 10 分"
-                                balance < redeemCost -> "还差 ${redeemCost - balance} 分"
-                                else -> "兑换 (-$redeemCost)"
-                            },
-                        )
-                    }
-                }
             }
         }
     }

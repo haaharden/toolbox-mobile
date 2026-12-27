@@ -75,6 +75,7 @@ import com.self.phonetodo.ui.components.PointsField
 import com.self.phonetodo.ui.components.ReminderTimeField
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.parsePointsInput
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.theme.HABIT_COLOR_KEYS
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.contrastForegroundOn
@@ -261,7 +262,7 @@ fun HabitManagerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
-                            PointsField(points, { points = it })
+                            if (LocalAutoPointsEnabled.current) PointsField(points, { points = it })
                             ReminderTimeField("打卡提醒", time, {
                                 time = it
                                 if (it == null) strongAlert = false
@@ -569,7 +570,7 @@ fun HabitManagerScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false),
                                             )
-                                            if (habit.rewardPoints != 0) {
+                                            if (LocalAutoPointsEnabled.current && habit.rewardPoints != 0) {
                                                 val ptColor = if (habit.rewardPoints > 0) studio.success else studio.danger
                                                 Text(
                                                     text = (if (habit.rewardPoints > 0) "+" else "") + "${habit.rewardPoints}分",

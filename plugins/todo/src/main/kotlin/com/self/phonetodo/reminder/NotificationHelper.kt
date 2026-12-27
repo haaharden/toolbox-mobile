@@ -268,7 +268,7 @@ object NotificationHelper {
         postDaily(
             context,
             if (test) "今日反思 · 测试" else "今日反思",
-            "点击进入今日反思，记录今天的状态与复盘",
+            "想记点什么吗？可以写一条随记，或看看最近的记录。",
             if (test) REFLECTION_TEST_ID else REFLECTION_ID,
             "reflections",
             day,

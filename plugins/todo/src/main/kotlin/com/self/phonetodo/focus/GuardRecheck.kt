@@ -6,8 +6,8 @@ import kotlinx.coroutines.delay
 // Passes also carry renewal counts for the rest of the day, so a nonzero timestamp
 // alone isn't evidence of a pending check. Allow a short grace period after expiry.
 internal fun FocusBook.hasRecentPass(now: Long): Boolean {
-    val window = (now - MINUTE)..(now + UNLOCK_PASS_MS)
-    return unlockPassUntil in window || passes.values.any { it.until in window }
+    val window = (now - MINUTE)..(now + GUARD_PASS_MS)
+    return passes.values.any { it.mode != "daily" && it.until in window }
 }
 
 internal fun waitForWindowChange(pkg: String, lastWindow: String, windowAgeMs: Long): Boolean =

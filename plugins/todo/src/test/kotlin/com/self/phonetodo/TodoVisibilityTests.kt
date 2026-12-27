@@ -114,8 +114,28 @@ class TodoVisibilityTests {
             settings.update { it.copy(habitRemindedOn = mapOf("h" to "2026-12-16")) }
             assertEquals(expected.copy(habitRemindedOn = mapOf("h" to "2026-12-16")), SettingsRepository(dir).settings.value)
             assertEquals(setOf(MainTab.TODOS, MainTab.PLANS, MainTab.MEALS, MainTab.REWARDS,
-                MainTab.REFLECTIONS, MainTab.THOUGHTS), MainTab.entries.toSet())
+                MainTab.REFLECTIONS, MainTab.THOUGHTS, MainTab.ARTICLES, MainTab.MORE), MainTab.entries.toSet())
         }
+    }
+
+    @Test fun secondaryPagesStayReachableUnderMoreWithThreeDockTabs() {
+        val primary = setOf(MainTab.TODOS, MainTab.THOUGHTS, MainTab.MORE)
+        assertEquals(primary, MainTab.entries.map { it.dockTab }.toSet())
+        primary.forEach { assertEquals(it, it.dockTab) }
+        (MainTab.entries - primary).forEach { assertEquals(MainTab.MORE, it.dockTab) }
+    }
+
+    @Test fun dotInboxRequiresDeviceOptInAndCanBeDisabledAgain() {
+        val dir = temp.newFolder()
+        assertFalse(AppSettings().dotInboxEnabled)
+        java.io.File(dir, "settings.json").writeText("""{"version":2,"showDone":true}""")
+        val upgraded = SettingsRepository(dir)
+        assertFalse(upgraded.settings.value.dotInboxEnabled)
+        upgraded.update { it.copy(dotInboxEnabled = true) }
+        val reopened = SettingsRepository(dir)
+        assertTrue(reopened.settings.value.dotInboxEnabled)
+        reopened.update { it.copy(dotInboxEnabled = false) }
+        assertEquals(AppSettings(showDone = true), SettingsRepository(dir).settings.value)
     }
 
     @Test fun desktopModesRemainComplementsOfUnfilteredMobileData() {

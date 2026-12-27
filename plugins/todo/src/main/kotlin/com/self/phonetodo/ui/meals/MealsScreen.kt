@@ -656,7 +656,8 @@ private fun MealStatusBadge(record: MealRecord, onRetry: () -> Unit) {
     val (icon, label, tint) = when {
         !record.uploaded -> Triple(Icons.Rounded.CloudUpload, "已保存", colors.onSurfaceVariant)
         record.analysis != null -> Triple(Icons.Rounded.CheckCircleOutline, "已分析", studio.success)
-        else -> Triple(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
+        record.isTextCard() -> Triple(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
+        else -> Triple(Icons.Rounded.CloudDone, "待 Dot 分析", colors.onSurfaceVariant)
     }
     MealChip(
         label = label,
@@ -823,12 +824,14 @@ internal fun MealSettingsSheet(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        com.self.phonetodo.ui.reward.MealAutoRewardEditorContent(
-                            mealReward = mealReward,
-                            onSave = onSaveMealReward,
-                        )
+                if (com.self.phonetodo.ui.reward.LocalAutoPointsEnabled.current) {
+                    MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            com.self.phonetodo.ui.reward.MealAutoRewardEditorContent(
+                                mealReward = mealReward,
+                                onSave = onSaveMealReward,
+                            )
+                        }
                     }
                 }
                 Text("三餐拍照提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
@@ -856,6 +859,11 @@ internal fun MealSettingsSheet(
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                Text(
+                    text = "餐照同步到电脑后，可以让已连接电脑的 Dot 分析。文字餐卡补照后才会加入队列。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
                 Button(onClick = { ctrl.closeWithAnimation { onDismiss(); openCloud() } }) { Text("全局云同步 · Google Drive") }
             }
         },

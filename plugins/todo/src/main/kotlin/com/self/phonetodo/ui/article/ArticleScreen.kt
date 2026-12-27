@@ -343,7 +343,7 @@ fun ArticleScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "交代给 AI 管家",
+                        contentDescription = "交给 Dot",
                         tint = if (pendingCommandCount > 0) {
                             studio.terracotta.copy(alpha = 0.88f)
                         } else {
@@ -627,13 +627,13 @@ internal fun BotCommandSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "交代给 AI 管家",
+                        text = "交给 Dot",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "同步后自动唤醒 toolbox manager 执行",
+                        text = "同步到电脑后，连接这台电脑的 Dot 可以处理队列。",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -667,7 +667,7 @@ internal fun BotCommandSheet(
                     onValueChange = { instruction = it },
                     placeholder = {
                         Text(
-                            text = "写一段话，比如：收录这篇并翻译成中文，或帮我整理待办、规划、菜单…",
+                            text = "帮我收录这篇英文文章，附上中文摘要。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant.copy(alpha = 0.65f),
                         )
@@ -778,7 +778,7 @@ internal fun BotCommandSheet(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "发送执行",
+                        text = "加入队列",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -791,7 +791,7 @@ internal fun BotCommandSheet(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Text(
-                        text = "最近指令",
+                        text = "文章队列",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                     )
@@ -802,7 +802,7 @@ internal fun BotCommandSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            val recent = commands.take(8)
+                            val recent = commands.filter { it.status == "pending" } + commands.filterNot { it.status == "pending" }.take(8)
                             recent.forEachIndexed { idx, cmd ->
                                 val statusColor = when (cmd.status) {
                                     "done" -> studio.success
@@ -812,7 +812,7 @@ internal fun BotCommandSheet(
                                 val statusLabel = when (cmd.status) {
                                     "done" -> "已执行"
                                     "failed" -> "失败"
-                                    else -> "等待执行…"
+                                    else -> "待 Dot 处理"
                                 }
                                 Row(
                                     modifier = Modifier

@@ -34,6 +34,9 @@ data class PointsRuleAward(
 
 /** Pure idempotent evaluator used by both UI callbacks and background retries. */
 object PointsRulesEngine {
+    fun canAutoScore(settings: PointsRules, dayKey: String, nowMs: Long): Boolean =
+        settings.autoSince in 1L..nowMs && (dayKey.isEmpty() || dayKey >= PlannerEngine.todayDayKey(settings.autoSince))
+
     fun rule(pointsRules: PointsRules, key: String): LimitedPointsRule? = when (key) {
         PointsRuleKeys.SEDENTARY_RECOVERY -> pointsRules.sedentaryRecovery
         PointsRuleKeys.ACTIVE_STOP_SCROLLING -> pointsRules.activeStopScrolling
@@ -43,7 +46,7 @@ object PointsRulesEngine {
         else -> null
     }
 
-    fun enabled(pointsRules: PointsRules, key: String): Boolean = when (key) {
+    fun enabled(pointsRules: PointsRules, key: String): Boolean = pointsRules.autoSince > 0L && when (key) {
         PointsRuleKeys.REFLECTION -> pointsRules.reflection.enabled
         PointsRuleKeys.DAILY_THOUGHT -> pointsRules.dailyThought.enabled
         else -> rule(pointsRules, key)?.enabled == true
@@ -67,7 +70,9 @@ object PointsRulesEngine {
         nowMs: Long,
     ): PointsRuleAward {
         val settings = data.pointsRules.normalized()
-        if (!enabled(settings, ruleKey)) return PointsRuleAward(data.copy(pointsRules = settings), null)
+        if (!canAutoScore(settings, dayKey, nowMs) || !enabled(settings, ruleKey)) {
+            return PointsRuleAward(data.copy(pointsRules = settings), null)
+        }
         val points = points(settings, ruleKey)
         if (points <= 0 || sourceKey.isBlank()) return PointsRuleAward(data.copy(pointsRules = settings), null)
         if (data.ledger.any { it.sourceKey == sourceKey && it.revokedAt == null }) {

@@ -27,7 +27,6 @@ import com.self.phonetodo.ui.journal.formatAerobicProgressLine
 import com.self.phonetodo.ui.journal.formatHomeAerobicChip
 import com.self.phonetodo.ui.journal.formatHomeStrengthChip
 import com.self.phonetodo.ui.journal.formatStrengthProgressLine
-import com.self.phonetodo.ui.journal.hasRequiredFixedTopicAnswer
 import com.self.phonetodo.ui.journal.parseAerobicMinutesInput
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -144,6 +143,7 @@ class DailyReflectionCheckinTests {
     fun draftingTopicOnTodayDoesNotCompleteUntilExplicitSubmitAndDoesNotDoubleAwardPoints() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val journals = JournalRepository(dir)
         journals.saveTopic(ReflectionTopic("t1", "每日复盘", points = 10), now = at(day, 9, 0))
 
@@ -271,7 +271,8 @@ class DailyReflectionCheckinTests {
         val settingsRepo = SettingsRepository(dir)
         val journals = JournalRepository(dir)
 
-        // Default 21:00: not due at 20:59, due at 21:00
+        assertFalse(isReflectionPromptDueNow(journals.data.value, settingsRepo.settings.value, at(day, 21, 0), zone))
+        journals.setReflectionReminder("21:00", now = at(day, 20, 58))
         assertFalse(isReflectionPromptDueNow(journals.data.value, settingsRepo.settings.value, at(day, 20, 59), zone))
         assertTrue(isReflectionPromptDueNow(journals.data.value, settingsRepo.settings.value, at(day, 21, 0), zone))
 
@@ -386,43 +387,25 @@ class DailyReflectionCheckinTests {
     }
 
     @Test
-    fun completionRequiresAtLeastOneActiveFixedTopicAnswerIncludingInFlightDraft() {
-        val activeA = ReflectionTopic("a", "复盘 A")
-        val activeB = ReflectionTopic("b", "复盘 B")
-        val archived = ReflectionTopic("c", "已归档", archived = true)
-        val deleted = ReflectionTopic("d", "已删除", deletedAt = 100L)
-
-        // No active topics -> never blocks completion
-        assertTrue(hasRequiredFixedTopicAnswer(emptyList(), key, emptyMap(), emptyMap()))
-        assertTrue(hasRequiredFixedTopicAnswer(listOf(archived, deleted), key, emptyMap(), emptyMap()))
-
-        // Active topics exist, all blank (saved & drafts) -> blocks completion
-        val topics = listOf(activeA, activeB, archived, deleted)
-        assertFalse(hasRequiredFixedTopicAnswer(topics, key, emptyMap(), emptyMap()))
-        assertFalse(hasRequiredFixedTopicAnswer(topics, key, mapOf("a" to JournalEntry("r1", key, content = "   ", topicId = "a")), emptyMap()))
-
-        // In-flight unfocused draft (even 1 char, not yet saved) satisfies completion without blur!
-        assertTrue(hasRequiredFixedTopicAnswer(topics, key, emptyMap(), mapOf("$key:b" to "好")))
-
-        // User cleared a previously saved topic in live draft -> draft overrides saved and blocks!
-        assertFalse(
-            hasRequiredFixedTopicAnswer(
-                topics,
-                key,
-                mapOf("a" to JournalEntry("r1", key, content = "旧草稿", topicId = "a")),
-                mapOf("$key:a" to "   "),
-            ),
-        )
-
-        // Saved answer in 1 of 2 active topics satisfies completion (no requirement to fill every topic)
-        assertTrue(
-            hasRequiredFixedTopicAnswer(
-                topics,
-                key,
-                mapOf("a" to JournalEntry("r1", key, content = "一句总结", topicId = "a")),
-                emptyMap(),
-            ),
-        )
+    fun dotNotesStayIndependentAndTopicsAreOptionalWhenCheckingIn() {
+        val dir = temp.newFolder()
+        val journals = JournalRepository(dir)
+        val now = at(day, 20, 0)
+        val rewards = RewardRepository(dir)
+        val dot = JournalEntry("dot:one", key, title = "Dot 整理", content = "整理的内容", createdAt = now)
+        journals.mergeFromSync(JournalData(entries = listOf(dot)), nowMs = now)
+        assertFalse(isReflectionCompleted(journals.data.value, key))
+        val plan = checkNotNull(journals.saveTomorrowPlan(key, "整理行李", rewards, now = now + 1))
+        assertEquals(dot, journals.data.value.activeEntries().single { it.id == dot.id })
+        val note = checkNotNull(journals.addEntry(dateKey = key, content = "随记", nowMs = now + 2))
+        assertEquals("随记", note.content)
+        assertNull(note.topicId)
+        assertEquals(plan.id, journals.saveTomorrowPlan(key, "整理书桌", rewards, now = now + 3)?.id)
+        assertEquals(note, journals.data.value.activeEntries().single { it.id == note.id })
+        assertTrue(journals.data.value.dailyCheckins.isEmpty())
+        journals.saveTopic(ReflectionTopic("a", "复盘 A"), now = now + 4)
+        journals.saveDailyCheckin(key, null, null, null, markCompleted = true, now = now + 5)
+        assertTrue(isReflectionCompleted(journals.data.value, key))
     }
 
     @Test

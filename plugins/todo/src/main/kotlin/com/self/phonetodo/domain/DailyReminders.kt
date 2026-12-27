@@ -93,7 +93,7 @@ internal fun rearmHabits(
     else settings.copy(habitRemindedOn = retained)
 }
 
-// A default is a local scheduling decision. Never write it into the synced LWW register.
+// Picker suggestion only. An unset reminder stays off until the user enables it.
 internal const val DEFAULT_REFLECTION_TIME = "21:00"
 internal const val REFLECTION_SNOOZE_MINUTES = 30L
 
@@ -104,7 +104,7 @@ internal fun effectiveReflectionReminderTime(
     if (journals.reflectionReminderUpdatedAt > 0L || journals.reflectionReminderTime != null) {
         journals.reflectionReminderTime
     } else {
-        settings.reflectionReminderTime ?: DEFAULT_REFLECTION_TIME
+        settings.reflectionReminderTime
     }
 
 /**
@@ -228,7 +228,7 @@ internal fun isReflectionCompleted(journals: JournalData, key: String): Boolean 
         return activeCheckin.completedAt != null
     }
     val activeTopics = journals.reflectionTopics.filter { !it.archived && it.deletedAt == null }
-    val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.id != "daily-thought:$key" && it.content.isNotBlank() }
+    val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.id != "daily-thought:$key" && !it.id.startsWith("dot:") && it.content.isNotBlank() }
     return if (activeTopics.isEmpty()) {
         todayEntries.isNotEmpty()
     } else {

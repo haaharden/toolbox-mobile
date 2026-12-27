@@ -166,7 +166,7 @@ internal fun measure(
     val bedtimeTracked = protected.isNotEmpty() && guardSince in 1..protected.first().first
     return Measured(date.toString(), zone.id, end, full, screenHours.sum(), unlockHours.sum(),
         longestScreen, longestFun, focusOpens, hours.toList(), screenHours.toList(), unlockHours.toList(),
-        apps, known, if (full && known && bedtimeTracked && prefs.guard && prefs.pausedUntil <= start) !bedtimeMiss else null,
+        apps, known, if (full && known && bedtimeTracked && prefs.pausedUntil <= start) !bedtimeMiss else null,
         resumed.lastOrNull()?.takeIf { awake && !locked }, resumed.size > 1,
         events.any { it.at in start until end && it.signal == Signal.UNLOCK })
 }

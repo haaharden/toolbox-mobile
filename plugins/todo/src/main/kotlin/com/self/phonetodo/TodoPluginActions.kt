@@ -325,26 +325,29 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
 
     object : PluginAction {
         override val id: String = "reward_status"
-        override val title: String = "查看积分与手机克制状态"
-        override val description: String = "获取当前可用积分、今日已赚与已兑、手机克制守擂预计得分、可用快捷动作及可兑换奖励列表。"
+        override val title: String = "查看积分与奖励"
+        override val description: String = "获取当前余额、今日积分变动、自动计分状态、手动记分动作与可兑换奖励。"
         override val paramsSchemaJson: String = """{"type":"object","properties":{}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
             val rewardRepo = plugin.requireRewardRepository()
-            val usageOverview = plugin.requireUsageRepository().refresh()
             val todayKey = PlannerEngine.todayDayKey()
             val data = rewardRepo.data.value
+            val usageOverview = if (data.autoPointsEnabled) plugin.requireUsageRepository().refresh() else null
             val balance = data.availableBalance()
             val todayEarned = data.todayEarned(todayKey)
             val todaySpent = data.todaySpent(todayKey)
-            val known = usageOverview.hasUsageStatsPermission && usageOverview.todayUnlocks > 0 && usageOverview.todayScreenMillis > 0
-            val preview = RewardEngine.buildTodayUsagePreview(
-                unlocks = usageOverview.todayUnlocks,
-                screenMillis = usageOverview.todayScreenMillis,
-                rules = RewardEngine.phoneRules(data.rules, plugin.focus.state.value.data.settings.let {
-                    it.enabled && it.unlockGoal != null
-                }),
-            )
+            val preview = usageOverview?.takeIf {
+                it.hasUsageStatsPermission && it.todayUnlocks > 0 && it.todayScreenMillis > 0
+            }?.let { usage ->
+                RewardEngine.buildTodayUsagePreview(
+                    unlocks = usage.todayUnlocks,
+                    screenMillis = usage.todayScreenMillis,
+                    rules = RewardEngine.phoneRules(data.rules, plugin.focus.state.value.data.settings.let {
+                        it.enabled && it.unlockGoal != null
+                    }),
+                )
+            }
 
             val manualArr = JSONArray()
             data.enabledRules()
@@ -360,7 +363,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                     )
                 }
             val rewardsArr = JSONArray()
-            data.activeRewards().forEach { item ->
+            data.redeemableRewards().forEach { item ->
                 rewardsArr.put(
                     JSONObject()
                         .put("id", item.id)
@@ -373,15 +376,18 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 .put("balance", balance)
                 .put("today_earned", todayEarned)
                 .put("today_spent", todaySpent)
-                .put("today_unlocks", preview.unlocks)
-                .put("today_screen_minutes", preview.screenMinutes)
-                .put("projected_usage_points", if (known) preview.projectedPoints else JSONObject.NULL)
+                .put("auto_points_enabled", data.autoPointsEnabled)
+                .put("today_unlocks", preview?.unlocks ?: JSONObject.NULL)
+                .put("today_screen_minutes", preview?.screenMinutes ?: JSONObject.NULL)
+                .put("projected_usage_points", preview?.projectedPoints ?: JSONObject.NULL)
                 .put("manual_actions", manualArr)
                 .put("rewards", rewardsArr)
 
-            val summary = "当前可用积分 $balance（今日 +$todayEarned，已兑 $todaySpent）。" +
-                if (known) "今日解锁 ${preview.unlocks} 次、屏幕 ${preview.screenMinutes} 分钟，保持当前克制明日预计可得 +${preview.projectedPoints} 分"
-                else "用机数据不足，暂不估算手机克制奖励。"
+            val summary = "当前可用积分 $balance（今日 +$todayEarned，-$todaySpent）。" + when {
+                !data.autoPointsEnabled -> "目前仅手动计分。"
+                preview != null -> "今日用机预计可得 +${preview.projectedPoints} 分。"
+                else -> "用机数据不足，暂不估算奖励。"
+            }
             return PluginActionResult(ok = true, summary = summary, payloadJson = payload.toString())
         }
     },
@@ -454,7 +460,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val rewardId = args.optString("reward_id", "").trim()
             val keyword = args.optString("keyword", "").trim()
             val redemptionId = args.optString("redemption_id", "").trim().ifBlank { UUID.randomUUID().toString() }
-            val items = rewardRepo.data.value.activeRewards()
+            val items = rewardRepo.data.value.redeemableRewards()
             val target = when {
                 rewardId.isNotBlank() -> items.firstOrNull { it.id == rewardId }
                 keyword.isNotBlank() -> items.firstOrNull { it.name.contains(keyword, ignoreCase = true) }

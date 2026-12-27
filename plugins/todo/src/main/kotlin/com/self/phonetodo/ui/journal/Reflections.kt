@@ -83,7 +83,6 @@ import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** Keep growing fields above the keyboard without scrolling on a repository acknowledgement. */
@@ -431,6 +430,7 @@ internal fun ReflectionsScreen(
                 markDraftCheckin = day == todayKey,
             ))
         },
+        onAddNote = actions::addNote,
         onSaveTomorrowPlan = { day, text -> actions.saveTomorrowPlan(day, text) },
         onSaveDailyCheckin = onSaveDailyCheckin,
         onSnoozeReminder = onSnoozeReminder,
@@ -482,6 +482,7 @@ internal fun ReflectionsScreenContent(
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
+    onAddNote: (day: String, content: String) -> Unit = { _, _ -> },
     onSaveTomorrowPlan: (day: String, text: String) -> Unit = { _, _ -> },
     onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, anaerobicMinutes: Int?, exerciseItems: String, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onSnoozeReminder: () -> Unit = {},
@@ -497,8 +498,7 @@ internal fun ReflectionsScreenContent(
     val todayDate = remember(todayKey) { PlannerEngine.parseDayKey(todayKey) }
 
     val listState = rememberLazyListState()
-    // The week overview may fill the screen. Selecting a date should reveal its editor.
-    val editorIndex = 3 // week selector, reminder, week overview
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var dayKey by rememberSaveable { mutableStateOf(initialDayKey) }
     var lastObservedToday by remember { mutableStateOf(todayKey) }
     var managing by rememberSaveable { mutableStateOf(false) }
@@ -519,7 +519,8 @@ internal fun ReflectionsScreenContent(
             managing = false
             editing = null
             pendingDeleteTopic = null
-            listState.requestScrollToItem(editorIndex)
+            expanded = false
+            listState.requestScrollToItem(0)
             onDayConsumed()
         }
     }
@@ -541,13 +542,13 @@ internal fun ReflectionsScreenContent(
     val editingDay = dayKey
     val selectedDay = week.getValue(editingDay)
     val visibleTopics = selectedDay.visibleTopics
-    val orphanedEntries = selectedDay.history
+    val records = if (expanded) selectedDay.history else selectedDay.records
     val isFutureDay = PlannerEngine.parseDayKey(dayKey).isAfter(todayDate)
     val isToday = editingDay == todayKey
     val savedCheckin = remember(data, editingDay) { data.activeDailyCheckin(editingDay) }
     val savedTomorrowPlan = remember(data, editingDay) {
         data.activeEntries()
-            .filter { it.dateKey == editingDay && it.topicId == null && !it.id.startsWith("daily-thought:") && it.tomorrowOneThing.isNotBlank() }
+            .filter { it.dateKey == editingDay && it.topicId == null && !it.id.startsWith("daily-thought:") && !it.id.startsWith("dot:") && it.tomorrowOneThing.isNotBlank() }
             .maxByOrNull { it.updatedAt }
     }
     var tomorrowPlanDraft by remember(editingDay) { mutableStateOf(savedTomorrowPlan?.tomorrowOneThing.orEmpty()) }
@@ -567,7 +568,6 @@ internal fun ReflectionsScreenContent(
         savedCheckin?.exerciseItems.orEmpty(),
     )
     val (draftBreath, draftAerobic, draftAerobicText, draftStrength, draftAnaerobic, draftAnaerobicText, draftExerciseItems) = form
-    var missingTopicNotice by remember(editingDay) { mutableStateOf<String?>(null) }
     var submitError by remember(editingDay) { mutableStateOf<String?>(null) }
 
     val hasCheckinChanges = draftBreath != savedCheckin?.breathSeverity ||
@@ -575,20 +575,6 @@ internal fun ReflectionsScreenContent(
         draftAnaerobic != savedCheckin?.anaerobicMinutes ||
         draftExerciseItems != savedCheckin?.exerciseItems.orEmpty() ||
         draftStrength != savedCheckin?.strengthDone
-
-    val canCompleteTopics = hasRequiredFixedTopicAnswer(
-        topics = topics,
-        dayKey = editingDay,
-        savedByTopicId = selectedDay.latest,
-        drafts = drafts,
-    )
-    LaunchedEffect(canCompleteTopics, isDayCompleted) {
-        if (canCompleteTopics || isDayCompleted) {
-            missingTopicNotice = null
-        }
-    }
-    val firstTopicIndex = if (managing) editorIndex + 3 else editorIndex + 2
-    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
     val weeklyPreview = remember(data.dailyCheckins, editingDay, fitnessGoal, draftAerobic, draftAnaerobic, draftStrength, isFutureDay) {
         JournalEngine.weeklyExerciseProgress(
@@ -633,23 +619,72 @@ internal fun ReflectionsScreenContent(
         item(key = "week_selector") {
             ReflectionWeekNavigation(PlannerEngine.parseDayKey(dayKey), todayDate) { dayKey = it.toString() }
         }
+        item(key = "week_overview") {
+            ReflectionWeekOverview(week, dayKey, todayKey) { dayKey = it }
+        }
+        if (!isFutureDay) {
+            item(key = "note:$editingDay") {
+                // Topic drafts use "$editingDay:…". Check-in submission must never flush a personal note.
+                val noteKey = "note:$editingDay"
+                val content = drafts[noteKey].orEmpty()
+                var failed by remember(editingDay) { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { drafts[noteKey] = it },
+                        label = { Text("写随记") },
+                        placeholder = { Text("有什么想记下来的？") },
+                        modifier = Modifier.fillMaxWidth().keepEditorVisible(),
+                        minLines = 2,
+                        maxLines = 7,
+                        colors = warmStudioTextFieldColors(),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (failed) "保存失败，草稿已保留" else "随记和 Dot 整理的内容都会保存在这里。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (failed) colors.error else colors.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = content.isNotBlank(),
+                            onClick = {
+                                try {
+                                    onAddNote(editingDay, content)
+                                    drafts.remove(noteKey)
+                                    failed = false
+                                } catch (_: Exception) {
+                                    failed = true
+                                }
+                            },
+                        ) { Text("保存随记") }
+                    }
+                }
+            }
+        }
+        items(records, key = { "entry:" + it.id }) { entry -> JournalRecord(entry) }
+        item(key = "options") {
+            TextButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (expanded) "收起主题、打卡与提醒" else "展开主题、打卡与提醒")
+            }
+        }
+        if (!expanded) return@LazyColumn
+
         item(key = "reflection_reminder") {
             ReflectionReminderRow(
                 effectiveReflectionReminderTime(data), setTime, schedule, retrySchedule, testReminder,
             )
-        }
-        item(key = "week_overview") {
-            ReflectionWeekOverview(week, dayKey, todayKey) {
-                dayKey = it
-                listState.requestScrollToItem(editorIndex)
-            }
         }
         if (isToday) {
             item(key = "daily_thought:$todayKey") {
                 val progressed = thoughtProgressedToday || dailyThoughtAnswer == "yes"
                 DailyThoughtCard(
                     summary = thoughtProgressSummary,
-                    points = pointsRules.dailyThought.points,
+                    points = if (pointsRules.autoSince > 0L) pointsRules.dailyThought.points else 0,
                     progressed = progressed,
                     autoDetected = thoughtProgressedToday,
                     enabled = pointsRules.dailyThought.enabled,
@@ -680,14 +715,17 @@ internal fun ReflectionsScreenContent(
                             colors = warmStudioTextFieldColors(),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().keepEditorVisible().onFocusChanged {
-                                if (!it.isFocused && isToday && tomorrowPlanDraft.isNotBlank()) {
+                                if (!it.isFocused && isToday && tomorrowPlanDraft.isNotBlank() &&
+                                    tomorrowPlanDraft.trim() != savedTomorrowPlan?.tomorrowOneThing) {
                                     onSaveTomorrowPlan(editingDay, tomorrowPlanDraft)
                                 }
                             },
                             minLines = 1,
                             maxLines = 3,
                         )
-                        Text("填写后按积分规则记入一次明日计划奖励", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        if (pointsRules.autoSince > 0L && pointsRules.tomorrowPlan.enabled) {
+                            Text("填写后按积分规则记入一次明日计划奖励", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -717,7 +755,6 @@ internal fun ReflectionsScreenContent(
                             TodoHaptics.tick(view)
                             if (topics.isEmpty()) {
                                 onAddTopic(ReflectionTopic(UUID.randomUUID().toString(), "每日反思"))
-                                listState.requestScrollToItem(editorIndex)
                             } else {
                                 managing = !managing
                             }
@@ -836,7 +873,7 @@ internal fun ReflectionsScreenContent(
                                                     color = colors.onSurfaceVariant,
                                                 )
                                             }
-                                            if (topic.points != 0) {
+                                            if (pointsRules.autoSince > 0L && topic.points != 0) {
                                                 val ptColor = if (topic.points > 0) studio.success else studio.danger
                                                 Text(
                                                     text = (if (topic.points > 0) "+" else "") + "${topic.points}分",
@@ -926,20 +963,7 @@ internal fun ReflectionsScreenContent(
                 exerciseItems = draftExerciseItems,
                 strengthDone = draftStrength,
                 weeklyPreview = weeklyPreview,
-                missingTopicNotice = submitError ?: missingTopicNotice,
-                onJumpToTopics = if (visibleTopics.isNotEmpty()) {
-                    {
-                        coroutineScope.launch {
-                            listState.animateScrollToItem(firstTopicIndex)
-                        }
-                    }
-                } else null,
-                onSkipTopicsComplete = if (isToday && !isDayCompleted && !canCompleteTopics && missingTopicNotice != null) {
-                    {
-                        missingTopicNotice = null
-                        submit(true)
-                    }
-                } else null,
+                submitError = submitError,
                 onEditFitnessGoal = { showFitnessGoalDialog = true },
                 onSelectBreath = { checkinDrafts[editingDay] = form.copy(breath = it) },
                 onChangeAerobicMinutes = { nextMinutes, nextText ->
@@ -952,122 +976,21 @@ internal fun ReflectionsScreenContent(
                     checkinDrafts[editingDay] = form.copy(exerciseItems = next)
                 },
                 onSelectStrength = { checkinDrafts[editingDay] = form.copy(strength = it) },
-                onCompleteOrSave = {
-                    if (isToday && !isDayCompleted && !canCompleteTopics) {
-                        // Preserve filled status/exercise draft without marking today completed or stopping reminders.
-                        if (hasCheckinChanges) {
-                            submit(false)
-                        }
-                        missingTopicNotice = "请先填写至少 1 道反思题，草稿已保留。"
-                        if (visibleTopics.isNotEmpty()) {
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(firstTopicIndex)
-                            }
-                        }
-                    } else {
-                        missingTopicNotice = null
-                        submit(isToday)
-                    }
-                },
+                onCompleteOrSave = { submit(isToday) },
                 onSnoozeReminder = onSnoozeReminder,
             )
         }
 
-        if (visibleTopics.isEmpty() && orphanedEntries.isEmpty()) {
-            item(key = "reflections_empty") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    contentColor = colors.onSurface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 26.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "还没有反思主题",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.onSurface,
-                        )
-                        Text(
-                            text = "点「开始记录」或「+ 主题」",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(visibleTopics, key = { "topic:$editingDay:${it.id}" }) { topic ->
-                ReflectionInput(
-                    topic = topic,
-                    day = editingDay,
-                    entry = selectedDay.latest[topic.id],
-                    drafts = drafts,
-                    readOnly = isFutureDay,
-                    reflectionPoints = pointsRules.reflection.points.takeIf { pointsRules.reflection.enabled },
-                    save = { content -> onSaveReflection(topic.id, editingDay, content) },
-                )
-            }
-        }
-
-        // Historical entries from deleted/unlinked topics rendered as calm read-only Warm Studio cards
-        if (orphanedEntries.isNotEmpty()) {
-            item(key = "orphaned_header") {
-                Text(
-                    text = "历史反思记录（只读）",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                )
-            }
-            items(orphanedEntries, key = { "entry:" + it.id }) { entry ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = studio.surfaceSubtle,
-                    contentColor = colors.onSurface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = entry.title.ifBlank { "历史反思" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "已归档/删除主题",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                        if (entry.content.isNotBlank()) {
-                            SelectionContainer {
-                                Text(
-                                    text = entry.content,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        items(visibleTopics, key = { "topic:$editingDay:${it.id}" }) { topic ->
+            ReflectionInput(
+                topic = topic,
+                day = editingDay,
+                entry = selectedDay.latest[topic.id],
+                drafts = drafts,
+                readOnly = isFutureDay,
+                reflectionPoints = if (pointsRules.autoSince > 0L && pointsRules.reflection.enabled) pointsRules.reflection.points else 0,
+                save = { content -> onSaveReflection(topic.id, editingDay, content) },
+            )
         }
     }
 
@@ -1100,11 +1023,13 @@ internal fun ReflectionsScreenContent(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text(
-                        "完成反思的积分统一在「积分机制」中设置",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
+                    if (pointsRules.autoSince > 0L) {
+                        Text(
+                            "反思积分可以在「积分规则」中设置",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1167,5 +1092,39 @@ internal fun ReflectionsScreenContent(
             onSave = onSaveFitnessGoal,
             onDismiss = { showFitnessGoalDialog = false },
         )
+    }
+}
+
+@Composable
+private fun JournalRecord(entry: JournalEntry) {
+    val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    val fromDot = entry.id.startsWith("dot:")
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = BorderStroke(0.5.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                when {
+                    fromDot -> "Dot 整理"
+                    entry.topicId != null -> "主题记录"
+                    else -> "随记"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (fromDot) studio.terracotta else colors.onSurfaceVariant,
+            )
+            if (entry.title.isNotBlank()) Text(entry.title, style = MaterialTheme.typography.titleSmall)
+            if (entry.content.isNotBlank()) {
+                SelectionContainer { Text(entry.content, style = MaterialTheme.typography.bodyMedium) }
+            }
+            if (entry.tomorrowOneThing.isNotBlank()) {
+                Text("明天计划 · ${entry.tomorrowOneThing}", style = MaterialTheme.typography.bodyMedium)
+            }
+            entry.mood?.let { Text("心情 · ${it.label}", style = MaterialTheme.typography.bodySmall) }
+            entry.energyLevel?.let { Text("精力 · $it/5", style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }

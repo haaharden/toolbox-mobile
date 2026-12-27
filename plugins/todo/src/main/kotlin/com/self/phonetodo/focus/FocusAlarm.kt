@@ -76,7 +76,7 @@ internal class FocusAlarm(private val context: Context) {
 
     private fun post(id: Int, builder: NotificationCompat.Builder): Boolean {
         return runCatching {
-            manager.createNotificationChannel(NotificationChannel(channel, "专注计时与轻提醒", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(channel, "专注计时", NotificationManager.IMPORTANCE_LOW))
             if (!manager.areNotificationsEnabled()) return false
             manager.notify(id, builder.build())
             true
@@ -88,11 +88,6 @@ internal class FocusAlarm(private val context: Context) {
         manager.cancel(6301)
         manager.cancel(6303)
     }
-
-    fun dismissLight() = manager.cancel(6303)
-
-    fun reminder(count: Int) = post(6303, notification(6303).setContentTitle("先想一想要做什么")
-        .setContentText("近 10 分钟已解锁 $count 次，可以先放下手机。").setTimeoutAfter(30_000).setAutoCancel(true))
 
     fun update(round: Round?, book: FocusBook, closed: Boolean) {
         initialized = true
@@ -113,8 +108,8 @@ internal class FocusAlarm(private val context: Context) {
                 // a later background callback still needs to provide the one system fallback.
                 return
             }
-            val message = if (r.resting) "已恢复仍有效的提醒" else
-                "本次 ${duration((r.endedAt ?: r.endsAt) - r.startedAt)} · 今日 ${duration(book.today())} · 本次入账 +${book.finish?.points ?: 0}"
+            val message = if (r.resting) "休息结束，可以开始下一轮了" else
+                "本次 ${duration((r.endedAt ?: r.endsAt) - r.startedAt)} · 今日 ${duration(book.today())}"
             if (post(6301, notification().setContentTitle(if (r.resting) "休息结束" else "专注结束")
                     .setContentText(message).setTimeoutAfter(120_000).setAutoCancel(true))
             ) markDelivered(eventKey)

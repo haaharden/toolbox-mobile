@@ -93,15 +93,13 @@ fun RewardRulesScreen(
     fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
     focusUnlockGoal: Boolean = false,
-    entertainmentUnitMinutes: Int = 10,
-    entertainmentPricePoints: Int = 10,
+    onSetAutoPointsEnabled: (Boolean) -> Unit,
     onSaveUnifiedRules: (
         exercise: UnifiedExerciseRulesUpdate?,
         meal: Pair<Boolean, Int>?,
         pointsRules: PointsRules?,
     ) -> Unit = { _, _, _ -> },
     onSaveUsageTiers: (upserts: List<Pair<RewardRule?, RewardRule>>, deleteIds: List<String>) -> Unit = { _, _ -> },
-    onSaveEntertainmentRate: (unitMinutes: Int, pricePoints: Int) -> Unit = { _, _ -> },
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -126,13 +124,14 @@ fun RewardRulesScreen(
     val planNames = remember(plans) { plans.associate { it.id to it.title } }
     val habitNames = remember(habits) { habits.associate { it.id to it.name } }
 
-    val sections = remember(rules) {
+    val autoEnabled = pointsRules.autoSince > 0L
+    val sections = remember(rules, autoEnabled) {
         val otherUsage = rules.filter {
             it.triggerKind == RewardTriggerKind.PHONE_USAGE && it.usageMetric == PhoneUsageMetric.BOTH_UNDER
         }
         buildList {
             add("快捷动作（手动一键）" to rules.filter { it.triggerKind == RewardTriggerKind.MANUAL_ACTION })
-            if (otherUsage.isNotEmpty()) {
+            if (autoEnabled && otherUsage.isNotEmpty()) {
                 add("其他手机克制规则" to otherUsage)
             }
         }
@@ -173,19 +172,42 @@ fun RewardRulesScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-            item(key = "sec_meal_auto_reward") {
-                UnifiedPointsRulesCard(
-                    mealReward = mealReward,
-                    fitnessGoal = fitnessGoal,
-                    pointsRules = pointsRules,
-                    rules = rules,
-                    focusUnlockGoal = focusUnlockGoal,
-                    entertainmentUnitMinutes = entertainmentUnitMinutes,
-                    entertainmentPricePoints = entertainmentPricePoints,
-                    onSave = onSaveUnifiedRules,
-                    onSaveUsageTiers = onSaveUsageTiers,
-                    onSaveEntertainmentRate = onSaveEntertainmentRate,
-                )
+            item(key = "auto_points") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("自动加减分", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (autoEnabled) "待办、习惯、专注和打卡等会按规则计分。"
+                                else "仅手动记分。保留已有规则、余额和明细。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = autoEnabled, onCheckedChange = onSetAutoPointsEnabled)
+                    }
+                }
+            }
+            if (autoEnabled) {
+                item(key = "auto_points_rules") {
+                    UnifiedPointsRulesCard(
+                        mealReward = mealReward,
+                        fitnessGoal = fitnessGoal,
+                        pointsRules = pointsRules,
+                        rules = rules,
+                        focusUnlockGoal = focusUnlockGoal,
+                        onSave = onSaveUnifiedRules,
+                        onSaveUsageTiers = onSaveUsageTiers,
+                    )
+                }
             }
             sections.forEach { (title, list) ->
                 item(key = "sec_$title") {
@@ -285,6 +307,7 @@ fun RewardRulesScreen(
             RewardRuleEditorSheet(
                 editing = editingRule,
                 defaultKind = defaultNewKind,
+                autoEnabled = autoEnabled,
                 categories = categories,
                 plans = plans,
                 habits = habits,
@@ -350,6 +373,7 @@ private fun describeRule(
 private fun RewardRuleEditorSheet(
     editing: RewardRule?,
     defaultKind: RewardTriggerKind,
+    autoEnabled: Boolean,
     categories: List<Category>,
     plans: List<Plan>,
     habits: List<Habit>,
@@ -510,7 +534,7 @@ private fun RewardRuleEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Trigger kind picker
-                FlowRow(
+                if (autoEnabled) FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {

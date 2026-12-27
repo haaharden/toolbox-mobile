@@ -10,7 +10,6 @@ import com.self.phonetodo.model.RewardItem
 import com.self.phonetodo.model.RewardLedgerEntry
 import com.self.toolbox.pluginapi.*
 import java.io.File
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,8 +22,10 @@ internal fun FocusBook.resolveGuard(now: Long, perm: Permissions, hasTargets: Bo
     val active = r?.takeIf { it.active(now) }
     val elapsed = active?.countingUp == true && (active.protectionElapsed(now) || active.id in released ||
         data.ack?.let { it.sessionId == active.id && it.status == "released" && it.at >= active.endsAt } == true)
-    val enabled = active?.restrict == true && !elapsed && prefs.enabled(now) && hasTargets
-    val runningGuard = executionId(active, executing, now, enabled && perm.ready)
+    val requested = active?.restrict == true && !elapsed && hasTargets
+    val enabled = requested && now >= prefs.pausedUntil
+    // A local pause must not turn a previously accepted round into a stale remote command.
+    val runningGuard = executionId(active, executing, now, requested && perm.ready)
     val ack = r?.let {
         if (it.active(now) && it.restrict && enabled && perm.ready && runningGuard == null) {
             // Too old for a first activation. A stale command is unconfirmed, never acknowledged as applied.
@@ -65,7 +66,6 @@ internal class FocusRepository(
     override fun appLabel(pkg: String): String? = app.label(pkg)
     override fun protectedHandlers() = app.protectedHandlers()
     override fun eligible(pkg: String, protected: Set<String>) = app.eligible(pkg, protected)
-    override fun renewReminders() { reminders?.renew() }
 
     override fun syncLabel(now: Long): String {
         val drive = cloud
@@ -79,7 +79,6 @@ internal class FocusRepository(
     }
 
     private var heartbeat: Job? = null
-    private var peaceTimer: Job? = null
     private val ops = app.getSystemService(AppOpsManager::class.java)
     // Memory only. A process restart or an interruption invalidates evidence of continuous protection.
     @Volatile private var guardSince = 0L
@@ -108,11 +107,8 @@ internal class FocusRepository(
             val book = state.value
             save(book.copy(migrated = true, data = legacy?.let { book.data.update(it) } ?: book.data))
         }
-        reconcileRewardEntitlements(now)
-        mutate { b, at ->
-            val settled = b.data.settings.withEntertainmentSettled(at)
-            if (settled == b.data.settings) b else b.copy(data = b.data.copy(settings = settled))
-        }
+        if (state.value.hadSuppressedBanner()) settings.update { it.copy(unlockBannerEnabled = false) }
+        mutate { book, _ -> book.retireDailyGuard() }
         // Preserve settled history and the previous day/month totals, without a second running clock.
         if (running != null) settings.update { it.copy(focusTracker = it.focusTracker.copy(runningStartedAt = null)) }
         settings.updateFocus(rewards, now)
@@ -125,8 +121,6 @@ internal class FocusRepository(
         clock.clearFocusSurfaces()
         ops.stopWatchingMode(listener)
         clock.cancel()
-        peaceTimer?.cancel()
-        peaceTimer = null
         scope.cancel()
         reminders?.stop()
         reminders = null
@@ -195,109 +189,16 @@ internal class FocusRepository(
         if (r == null) b else b.copy(data = b.data.update(r.extend(minutes, now)))
     }
 
-    fun rewardBalance(): Int = rewards.data.value.availableBalance()
-
-    /** Redeem a catalog item and apply its shared peace window exactly once. */
     @Synchronized fun redeemCatalogReward(
         item: RewardItem,
         dayKey: String,
         nowMs: Long = System.currentTimeMillis(),
         redemptionId: String = UUID.randomUUID().toString(),
     ): Result<RewardLedgerEntry> {
-        val stableRedemptionId = redemptionId.trim().ifBlank { nowMs.toString() }
-        val sourceKey = catalogRewardSourceKey(item.id, stableRedemptionId)
-        val alreadyRedeemed = rewards.data.value.activeLedger().any { it.sourceKey == sourceKey }
-        val duration = if (item.globalUnlock && item.durationMinutes > 0) item.durationMinutes.coerceIn(1, 24 * 60) else 0
-        val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
-        val expiresAt = if (duration > 0) startsAt + duration.toLong() * MINUTE else 0L
-        val redeemed = rewards.redeemReward(
-            item.id,
-            dayKey,
-            nowMs,
-            entitlementStartAt = startsAt,
-            entitlementExpiresAt = if (duration > 0) expiresAt else null,
-            redemptionId = stableRedemptionId,
-        )
-        if (redeemed.isFailure || duration <= 0 || alreadyRedeemed) return redeemed
-        mutate { b, now ->
-            val at = maxOf(now, nowMs)
-            b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
-        }
-        reminders?.clearGuard()
-        return redeemed
+        if (item.globalUnlock) return Result.failure(IllegalArgumentException("已取消娱乐时长兑换"))
+        return rewards.redeemReward(item.id, dayKey, nowMs, redemptionId = redemptionId)
     }
 
-    fun todayGuardStats(now: Long = System.currentTimeMillis()): Pair<Int, Long> {
-        val key = now.local(ZoneId.systemDefault()).toLocalDate().toString()
-        val measuredDay = state.value.measured[key]
-        val unlocksCount = maxOf(measuredDay?.unlocks ?: 0, usage.overview.value.todayUnlocks)
-        val funMs = measuredDay?.hours?.sum() ?: 0L
-        return unlocksCount to funMs
-    }
-
-    override fun setGlobalGuard(enabled: Boolean) {
-        mutate { b, now ->
-            val nextSettings = b.data.settings.withGuardEnabled(enabled, now)
-            val nextPrefs = b.prefs.copy(
-                guard = enabled,
-                collect = b.prefs.collect || enabled,
-                remind = enabled,
-                pausedUntil = if (enabled) 0L else b.prefs.pausedUntil,
-            )
-            val reset = nextPrefs.collect != b.prefs.collect || nextPrefs.guard != b.prefs.guard
-            b.copy(
-                data = b.data.copy(settings = nextSettings),
-                prefs = nextPrefs,
-                observedSince = if (reset) 0L else b.observedSince,
-                passes = if (!enabled) emptyMap() else b.passes,
-                unlockPassUntil = if (!enabled) 0L else b.unlockPassUntil,
-            )
-        }
-        refresh(true)
-    }
-
-    @Synchronized override fun redeemPeacePlay(
-        minutes: Int,
-        nowMs: Long,
-        enterImmediately: Boolean,
-    ): Result<Long> {
-        if (minutes !in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES) {
-            return Result.failure(IllegalArgumentException("兑换时长需为 $ENTERTAINMENT_MIN_MINUTES 至 $ENTERTAINMENT_MAX_MINUTES 的整数分钟"))
-        }
-        val currentSettings = state.value.data.settings.withEntertainmentSettled(nowMs)
-        val cost = entertainmentRedeemCost(
-            minutes = minutes,
-            unitMinutes = currentSettings.effectiveUnitMinutes(),
-            pricePoints = currentSettings.effectivePricePoints(),
-        )
-        val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
-        val redeemed = rewards.redeemPoints(
-            cost = cost,
-            title = "安心玩 $minutes 分钟",
-            detail = "全局防沉迷免打扰 $minutes 分钟",
-            dayKey = dayKey,
-            nowMs = nowMs,
-        )
-        if (redeemed.isFailure) return Result.failure(redeemed.exceptionOrNull()!!)
-        var nextPeaceUntil = 0L
-        mutate { b, now ->
-            val effectiveNow = maxOf(now, nowMs)
-            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow, minutes, enterImmediately = enterImmediately)
-            nextPeaceUntil = nextSettings.peaceUntil
-            b.copy(data = b.data.copy(settings = nextSettings))
-        }
-        if (nextPeaceUntil > nowMs) reminders?.clearGuard()
-        return Result.success(nextPeaceUntil)
-    }
-
-    fun setEntertainmentRate(unitMinutes: Int, pricePoints: Int) {
-        mutate { b, now ->
-            val next = b.data.settings.withEntertainmentRate(unitMinutes, pricePoints, now)
-            if (next == b.data.settings) b else b.copy(data = b.data.copy(settings = next))
-        }
-    }
-
-    /** Redeems a catalog-free reward and applies its optional protection pass. */
     fun redeemCustomReward(
         title: String,
         cost: Int,
@@ -305,86 +206,10 @@ internal class FocusRepository(
         durationMinutes: Int,
         idempotencyKey: String,
         nowMs: Long = System.currentTimeMillis(),
-    ): Result<com.self.phonetodo.model.RewardLedgerEntry> {
+    ): Result<RewardLedgerEntry> {
+        if (globalUnlock) return Result.failure(IllegalArgumentException("已取消娱乐时长兑换"))
         val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
-        val cleanTitle = title.trim()
-        val sourceKey = customRewardSourceKey(cleanTitle, dayKey)
-        val alreadyRedeemed = rewards.data.value.activeLedger().any {
-            it.sourceKey == sourceKey ||
-                (it.kind == com.self.phonetodo.model.RewardLedgerKind.REDEEM &&
-                    it.dayKey == dayKey && it.title == cleanTitle &&
-                    it.sourceKey?.startsWith("custom-reward:") == true)
-        }
-        val duration = if (globalUnlock && durationMinutes > 0) durationMinutes.coerceIn(1, 24 * 60) else 0
-        val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
-        val expiresAt = if (duration > 0) startsAt + duration.toLong() * MINUTE else 0L
-        val redeemed = rewards.redeemCustomReward(
-            title = title,
-            cost = cost,
-            globalUnlock = globalUnlock,
-            durationMinutes = durationMinutes,
-            dayKey = dayKey,
-            idempotencyKey = idempotencyKey,
-            nowMs = nowMs,
-            entitlementStartAt = startsAt,
-            entitlementExpiresAt = if (duration > 0) expiresAt else null,
-        )
-        if (redeemed.isFailure || duration <= 0 || alreadyRedeemed) return redeemed
-        mutate { b, now ->
-            val at = maxOf(now, nowMs)
-            b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
-        }
-        reminders?.clearGuard()
-        return redeemed
-    }
-
-    /** Replays active shared entitlement details after restart, disk merge, or cloud sync. */
-    @Synchronized internal fun reconcileRewardEntitlements(nowMs: Long) {
-        val settings = state.value.data.settings
-        val current = settings.peaceUntil
-        val endedAt = settings.peaceEndedAt ?: 0L
-        val paused = settings.peacePausedMs(nowMs)
-        val maxUntil = activeRewardEntitlementUntil(rewards.data.value, nowMs, endedAt)
-        val nextUntil = if (maxUntil > nowMs) maxOf(maxUntil, if (current > nowMs) current else 0L) + paused
-        else if (current > nowMs) current else 0L
-        val clearPaused = maxUntil > nowMs && paused > 0L
-        if (nextUntil == current && !clearPaused) return
-        mutate { b, now ->
-            b.copy(data = b.data.copy(settings = b.data.settings.copy(
-                peaceUntil = nextUntil,
-                peacePausedRemainingMs = if (clearPaused) null else b.data.settings.peacePausedRemainingMs,
-                updatedAt = maxOf(now, b.data.settings.updatedAt + 1),
-            )))
-        }
-    }
-
-    override fun enterEntertainmentMode() {
-        mutate { b, now ->
-            val next = b.data.settings.withEntertainmentEntered(now)
-            if (next == b.data.settings) b
-            else b.copy(data = b.data.copy(settings = next))
-        }
-        reminders?.clearGuard()
-    }
-
-    override fun exitEntertainmentMode() {
-        mutate { b, now ->
-            val next = b.data.settings.withEntertainmentExited(now)
-            if (next == b.data.settings) b
-            else b.copy(data = b.data.copy(settings = next))
-        }
-        reminders?.renew()
-    }
-
-    fun pausePeacePlay() = exitEntertainmentMode()
-
-    fun resumePeacePlay() = enterEntertainmentMode()
-
-    fun endPeacePlayEarly() = exitEntertainmentMode()
-
-    fun grantUnlockPass(nowMs: Long = System.currentTimeMillis()) = mutate { b, now ->
-        val at = maxOf(now, nowMs)
-        b.copy(unlockPassUntil = at + UNLOCK_PASS_MS)
+        return rewards.redeemCustomReward(title, cost, false, durationMinutes, dayKey, idempotencyKey, nowMs)
     }
 
     override fun dismiss() = mutate { b, _ -> b.copy(finish = null) }
@@ -395,10 +220,10 @@ internal class FocusRepository(
         mutate { b, now ->
             val p = edit(b.prefs)
             val reset = p.collect != b.prefs.collect || p.periods != b.prefs.periods ||
-                p.rules != b.prefs.rules || p.guard != b.prefs.guard || p.pausedUntil != b.prefs.pausedUntil ||
+                p.rules != b.prefs.rules || p.pausedUntil != b.prefs.pausedUntil ||
                 p.guardAllApps != b.prefs.guardAllApps
             b.copy(prefs = p, observedSince = if (reset) 0 else b.observedSince,
-                passes = if (!p.guard && !b.data.settings.guardEnabled) emptyMap() else b.passes,
+                passes = if (p.rules != b.prefs.rules || p.periods != b.prefs.periods) emptyMap() else b.passes,
                 data = if (p.share && !b.prefs.share || p.shareApps != b.prefs.shareApps)
                     b.data.copy(days = b.measured.values.sortedBy { it.day }.map { report(it, p).copy(updatedAt = now) })
                 else b.data)
@@ -407,11 +232,7 @@ internal class FocusRepository(
     }
 
     fun pass(pkg: String, gate: Gate) = mutate { b, now ->
-        val granted = gate.grant(now)
-        b.copy(
-            passes = b.passes + (pkg to granted),
-            unlockPassUntil = coordinateUnlockPass(b.unlockPassUntil, granted.until),
-        )
+        b.copy(passes = b.passes + (pkg to gate.grant(now)))
     }
     fun decision(pkg: String, giveUp: Boolean) = mutate { b, now ->
         val key = now.local(ZoneId.systemDefault()).toLocalDate().toString()
@@ -450,19 +271,21 @@ internal class FocusRepository(
         val old = state.value
         val changed = transform(old, now)
         val expiredData = changed.data.expire(now)
-        val settledSettings = expiredData.settings.withEntertainmentSettled(now)
+        val settledSettings = expiredData.settings.retireEntertainment(now)
         val data = if (settledSettings == expiredData.settings) expiredData else expiredData.copy(settings = settledSettings)
         val r = data.latest()
         val active = r?.takeIf { it.active(now) }
         val p = changed.prefs
         val perm = readPermissions()
         permissions.value = perm
-        val guardOn = p.guardActive(data.settings, now)
+        // Bedtime coverage requires uninterrupted ability to enforce the selected period,
+        // including the time just before it starts. Collection is independently optional.
+        val guardOn = now >= p.pausedUntil && p.periods.any { it.enabled }
         if (!perm.ready || !guardOn || p.rules != old.prefs.rules || p.periods != old.prefs.periods ||
             (!p.guardAllApps && p.rules.none { it.value.entertainment }) || active?.resting == true) guardSince = 0
         else if (guardSince !in 1L..now) guardSince = now
         var next = changed.copy(data = data).resolveGuard(now, perm, hasTargets =
-            active?.restrict == true && guardOn &&
+            active?.restrict == true &&
                 (p.guardAllApps || p.rules.any { (pkg, rule) ->
                     rule.entertainment && rule.focus && app.eligible(pkg)
                 }))
@@ -473,24 +296,19 @@ internal class FocusRepository(
         save(next)
         val known = rewards.data.value.ledger.filter { it.id.startsWith("focus-v1:") }.associate { it.id to it.pointsDelta }
         val paid = next.paid + known
-        val grants = next.localData().awards(now, paid)
-        if (grants.isNotEmpty()) rewards.applyEvents(grants.map { (key, value) ->
+        val autoSince = rewards.data.value.pointsRules.autoSince
+        val grants = if (autoSince in 1L..now) next.localData().awards(now, paid, autoSince) else emptyMap()
+        val awarded = if (grants.isEmpty()) emptyMap() else rewards.applyEvents(grants.map { (key, value) ->
             PointEvent("", key.split(':')[1], awardTitle(key), value, true, source = key,
                 onceIncludingRevoked = true, stableId = key)
-        }, now)
+        }, now).entries.associate { it.id to it.pointsDelta }
         val finish = if (closed && !r.resting && now - r.endedAt < 300_000) {
             val earned = rewards.data.value.ledger.filter { it.revokedAt == null }.associate { it.id to it.pointsDelta }
             Finish(r.id, data.earnedIn(r, earned), now)
         } else next.finish
-        next = next.copy(paid = paid + grants, finish = finish)
-        // A 60-minute focus round always transitions into the shared five-minute
-        // rest scheduler. The transition is written with the same mutation lock,
-        // so duplicate terminal callbacks cannot create a second rest round.
-        if (closed && !r.resting && r.minutes == 60 && next.data.latest()?.id == r.id) {
-            next = next.copy(data = next.data.update(Round.start(now, 5, false, rest = true)))
-        }
+        next = next.copy(paid = paid + awarded, finish = finish)
         save(next)
-        cloud?.watchFocus(active != null || next.data.settings.peaceActive(now))
+        cloud?.watchFocus(active != null)
         val newOperation = handled != r
         if (newOperation || !clock.initialized || old.released != next.released) clock.update(active, next, closed)
         handled = r
@@ -510,20 +328,7 @@ internal class FocusRepository(
                 tick()
             }
         }
-        if (old.data.settings.peaceUntil != next.data.settings.peaceUntil || peaceTimer?.isActive != true) {
-            peaceTimer?.cancel()
-            peaceTimer = null
-            val peaceUntil = next.data.settings.peaceUntil
-            if (peaceUntil > now) {
-                peaceTimer = scope.launch {
-                    delay((peaceUntil - now + 200L).coerceAtLeast(250L))
-                    tick()
-                    reminders?.renew()
-                }
-            }
-        }
-        if (old.prefs != p || old.executing != next.executing || newOperation ||
-            old.passes != next.passes || old.unlockPassUntil != next.unlockPassUntil || old.data.settings != next.data.settings)
+        if (old.prefs != p || old.executing != next.executing || newOperation || old.passes != next.passes)
             reminders?.rulesChanged()
     }
 
@@ -558,37 +363,12 @@ internal class FocusRepository(
         }
     }
 
-    private val unlocks = ArrayDeque<Long>()
-    private var briefCount = 0
-
-    fun lightReminder(now: Long) {
-        val b = state.value
-        if (b.prefs.shouldRemind(now, unlocks, briefCount, b.lastReminder)) {
-            clock.reminder(unlocks.size)
-            mutate { book, _ -> book.copy(lastReminder = now) }
-            briefCount = 0
-        }
-    }
-    fun dismissLight() = clock.dismissLight()
-
-    fun unlock(now: Long) {
-        if (state.value.prefs.collect) {
-            unlocks.add(now)
-            while (unlocks.isNotEmpty() && unlocks.first() < now - 10 * MINUTE) unlocks.removeFirst()
-        }
+    fun unlock() {
         cloud?.checkFocus()
         refresh()
     }
 
-    fun shown(now: Long) = mutate { book, _ -> book.copy(lastUnlockPromptAt = now) }
-
-    fun screenOff() {
-        mutate { b, _ -> b.clearedForScreenOff() }
-        val now = System.currentTimeMillis()
-        val last = unlocks.lastOrNull() ?: return
-        val marks = if (now - last in 0..15_000 && readPermissions().usage) app.usageMarks(last, now) else null
-        briefCount = if (marks != null && marks.none { it.signal == Signal.RESUME && !sensitive(it.pkg) }) briefCount + 1 else 0
-    }
+    fun screenOff() = mutate { b, _ -> b.clearedForScreenOff() }
 
     @Synchronized fun receive(before: JsonObject, result: FocusData, check: () -> Unit): JsonObject {
         val b = state.value
@@ -596,22 +376,11 @@ internal class FocusRepository(
         check()
         val now = System.currentTimeMillis()
         val merged = mergeFocus(listOf(b.data.expire(now), result)).expire(now).let { doc ->
-            val settled = doc.settings.withEntertainmentSettled(now)
+            val settled = doc.settings.retireEntertainment(now)
             if (settled == doc.settings) doc else doc.copy(settings = settled)
         }
-        val syncedPrefs = if (merged.settings.updatedAt > b.data.settings.updatedAt &&
-            merged.settings.guardEnabled != b.data.settings.guardEnabled
-        ) {
-            b.prefs.copy(
-                guard = merged.settings.guardEnabled,
-                collect = b.prefs.collect || merged.settings.guardEnabled,
-                remind = merged.settings.guardEnabled,
-            )
-        } else {
-            b.prefs
-        }
-        save(b.copy(data = merged, prefs = syncedPrefs), publish = false)
-        if (merged.settings.peaceActive(now)) reminders?.clearGuard()
+        // guardEnabled belongs to the desktop. Sync cannot opt the phone into tracking.
+        save(b.copy(data = merged), publish = false)
         syncTickPending.set(true)
         return state.value.projection().wire()
     }
@@ -641,7 +410,7 @@ internal class FocusCloud(private val repo: () -> FocusRepository) : CloudScope 
             if (active == null) saved else saved.update(active.finish(now))
         }
         return mergeFocus(listOf(decode(local).expire(now)) + heads.map(::decode) + listOfNotNull(previous)).expire(now).let { doc ->
-            val settled = doc.settings.withEntertainmentSettled(now)
+            val settled = doc.settings.retireEntertainment(now)
             if (settled == doc.settings) doc else doc.copy(settings = settled)
         }.wire()
     }

@@ -72,6 +72,7 @@ import com.self.phonetodo.ui.components.AnimatedTodoCheckbox
 import com.self.phonetodo.ui.components.EditorSheetContainer
 import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.PointsField
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
@@ -965,7 +966,7 @@ internal fun PlanEditorSheet(
                         }
                     }
 
-                    PointsField(points, { points = it })
+                    if (LocalAutoPointsEnabled.current) PointsField(points, { points = it })
 
                     // Milestones editor card
                     Surface(

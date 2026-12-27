@@ -4,6 +4,8 @@ import com.self.phonetodo.model.THOUGHT_DATA_VERSION
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.ThoughtIdea
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 
@@ -11,6 +13,35 @@ import java.time.ZoneId
  * Pure domain helpers and LWW tombstone merge engine for Thoughts ("思考").
  */
 object ThoughtEngine {
+
+    fun source(id: String): String = when {
+        id.startsWith("dot:") -> "Dot"
+        id.startsWith("idea:") -> "问题转入"
+        else -> "手记"
+    }
+
+    fun matchesIdea(idea: ThoughtIdea, query: String): Boolean = idea.deletedAt == null &&
+        (idea.content.contains(query, ignoreCase = true) || source(idea.id).contains(query, ignoreCase = true))
+
+    fun draftIsCurrent(topic: Thought, latest: ThoughtIdea?): Boolean =
+        topic.content.isNotBlank() &&
+            (latest == null || (topic.contentAt ?: topic.updatedAt) > maxOf(latest.createdAt, latest.updatedAt))
+
+    data class TaskLink(val id: String, val external: Boolean)
+
+    // Match encodeURIComponent on desktop, including spaces and punctuation.
+    private fun encodeId(id: String): String = URLEncoder.encode(id, "UTF-8")
+        .replace("+", "%20").replace("%21", "!").replace("%27", "'")
+        .replace("%28", "(").replace("%29", ")").replace("%7E", "~")
+
+    fun ideaTask(thoughtId: String, ideaId: String): TaskLink {
+        val parts = ideaId.split(':', limit = 3)
+        if (parts.size == 3 && parts[0] == "dot" && parts[1].isNotEmpty() && parts[2].isNotEmpty()) {
+            val id = runCatching { URLDecoder.decode(parts[2].replace("+", "%2B"), "UTF-8") }.getOrDefault("")
+            return TaskLink(id, external = true)
+        }
+        return TaskLink("idea-task:${encodeId(thoughtId)}:${encodeId(ideaId)}", external = false)
+    }
 
     const val TOMBSTONE_TTL_MS = SyncMerger.TOMBSTONE_TTL_MS
     private val recordOrder = syncRecordOrder(Thought.serializer(), Thought::deletedAt) {

@@ -33,7 +33,7 @@ data class AppSettings(
     // Persistent foreground service
     val keepAliveServiceEnabled: Boolean = true,
     // Top unlock banner settings (default cooldown 0s so every unlock triggers reliably)
-    val unlockBannerEnabled: Boolean = true,
+    val unlockBannerEnabled: Boolean = false,
     val unlockBannerCooldownSeconds: Int = 0,
     val unlockBannerAutoDismissSeconds: Int = 5,
     val unlockBannerOpacity: Float = 0.96f,
@@ -62,6 +62,8 @@ data class AppSettings(
     val mealRemindedOn: Map<String, String> = emptyMap(),
     val mealCardsShown: Map<String, String> = emptyMap(),
     val mealSkippedOn: Map<String, String> = emptyMap(),
+    // Local opt-in only. Drive scope selection stays with the host.
+    val dotInboxEnabled: Boolean = false,
 ) {
     fun mealReminderTime(type: MealType): String? = when (type) {
         MealType.BREAKFAST -> mealBreakfastTime

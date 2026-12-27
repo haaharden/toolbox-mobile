@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="focus_guard_name">Toolbox · 专注提醒</string>
-    <string name="focus_guard_description">结合应用标识、窗口类型、时间和音频模式核对前台并避让通话。按你的设置提醒使用时长或拍餐，点放弃才返回桌面。不读取屏幕、聊天、网址、键盘或截图。可随时在此关闭。</string>
+    <string name="focus_guard_description">结合应用标识、窗口类型、时间和音频模式核对前台并避让通话。仅在你主动限制应用的专注轮或开启的时段暂停应用。按设置提醒拍餐，点返回桌面才离开当前应用。不读取屏幕、聊天、网址、键盘或截图。可随时在此关闭。</string>
 </resources>

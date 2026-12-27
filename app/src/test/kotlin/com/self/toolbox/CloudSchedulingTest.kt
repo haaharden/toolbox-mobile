@@ -55,6 +55,16 @@ class CloudSchedulingTest {
         assertEquals("有更改待同步", result.edited(setOf("habits")).syncSummary())
     }
 
+    @Test fun unavailableInboxAllowsCommittedBusinessDetailsToExport() {
+        val pending = todo.copy(detailsPending = true, dotError = "收件箱读取失败")
+        val result = state.copy(rows = listOf(habits, pending, meals))
+        assertTrue(result.needsRetry)
+        assertTrue(result.failed.isEmpty())
+        assertEquals(listOf(pending), result.pendingExports)
+        assertEquals("数据已同步，Dot 收件箱待重试", result.syncSummary())
+        assertFalse(result.copy(rows = listOf(pending.copy(enabled = false))).needsRetry)
+    }
+
     @Test fun connectedWithoutGroupsCanCheckIdentityAndExpirationClearsTheAddress() {
         assertFalse(CloudState().needsIdentity)
         val idle = CloudState(connected = true)

@@ -16,9 +16,12 @@ import org.junit.rules.TemporaryFolder
 
 class DriveDirectoryTest {
     @get:Rule val folder = TemporaryFolder()
-    private data class Folder(val id: String, val name: String, val key: String, val parent: String, val shared: Boolean = false) {
+    internal data class Folder(
+        val id: String, val name: String, val key: String, val parent: String, val shared: Boolean = false,
+        val mimeType: String = "application/vnd.google-apps.folder",
+    ) {
         fun metadata(hideRoot: Boolean) = buildJsonObject {
-            put("id", id); put("name", name); put("mimeType", "application/vnd.google-apps.folder")
+            put("id", id); put("name", name); put("mimeType", mimeType)
             put("ownedByMe", true); put("shared", shared); put("trashed", false)
             putJsonObject("capabilities") { put("canEdit", true) }
             putJsonObject("appProperties") { put("tb", key) }
@@ -26,16 +29,19 @@ class DriveDirectoryTest {
         }
     }
 
-    private class FakeDrive(val hideRoot: Boolean = false, var delayFirstList: Boolean = false) {
+    internal class FakeDrive(
+        val hideRoot: Boolean = false, var delayFirstList: Boolean = false, val allowRevisions: Boolean = false,
+    ) {
         val folders = mutableListOf<Folder>()
         var rootReads = 0
-        var revision: JsonObject? = null
-            private set
+        val revisions = mutableMapOf<String, JsonObject>()
+        val revision get() = revisions.values.lastOrNull()
         private fun create(request: Request): JsonObject {
             val meta = json(Buffer().apply { request.body!!.writeTo(this) }.readByteArray())
-            assertEquals("application/vnd.google-apps.folder", meta.str("mimeType"))
+            val mimeType = meta.str("mimeType")
+            assertTrue(mimeType in setOf("application/vnd.google-apps.folder", "application/vnd.google-apps.document"))
             val parent = meta["parents"]?.jsonArray?.single()?.jsonPrimitive?.content ?: "root"
-            val folder = Folder("item-${folders.size}", meta.str("name"), meta.getValue("appProperties").jsonObject.str("tb"), parent)
+            val folder = Folder("item-${folders.size}", meta.str("name"), meta.getValue("appProperties").jsonObject.str("tb"), parent, mimeType = mimeType)
             folders.add(folder)
             return buildJsonObject { put("id", folder.id) }
         }
@@ -76,16 +82,16 @@ class DriveDirectoryTest {
                     "/drive/v3/changes/startPageToken" -> buildJsonObject { put("startPageToken", "1") }
                     "/drive/v3/changes" -> buildJsonObject { put("newStartPageToken", "2"); putJsonArray("changes") {} }
                     "/upload/drive/v3/files" -> {
-                        assertNull("Unchanged data must not create another revision", revision)
+                        if (!allowRevisions) assertNull("Unchanged data must not create another revision", revision)
                         val payload = Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
                         val bytes = payload.substringAfter("Content-Type: application/octet-stream\r\n\r\n")
                             .substringBefore("\r\n--").toByteArray()
-                        revision = json(bytes)
+                        val id = "revision-${revisions.size}"
+                        revisions[id] = json(bytes)
                         assertTrue(payload.contains("Toolbox-v1-${revision!!.str("scope")}-r-${cloudHash(bytes)}"))
-                        buildJsonObject { put("id", "revision") }
+                        buildJsonObject { put("id", id) }
                     }
-                    "/drive/v3/files/revision" -> requireNotNull(revision)
-                    else -> throw AssertionError("Unexpected Drive request: $path")
+                    else -> revisions[path.removePrefix("/drive/v3/files/")] ?: throw AssertionError("Unexpected Drive request: $path")
                 }
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Test")
                     .body(body.toString().toResponseBody()).build()
@@ -340,6 +346,7 @@ class DriveDirectoryTest {
             assertTrue(replica.status().success > 0)
         }
         assertEquals("todo", cloud.revision?.str("scope"))
+        assertFalse(cloud.revision!!.containsKey("dot"))
         assertEquals(1, scope.detailChecks)
     }
 

@@ -232,11 +232,6 @@ internal fun countdown(ms: Long): String {
     return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
-internal fun peaceCountdown(ms: Long): String {
-    val seconds = ((ms.coerceAtLeast(0) + 999) / 1000)
-    return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-}
-
 internal fun FocusBook.status(now: Long): String {
     val r = current(now) ?: return "日常"
     if (r.resting) return "休息中"
@@ -268,23 +263,22 @@ internal fun FocusBook.status(now: Long): String {
         onDispose { unregister() }
     }
     var dialog by remember { mutableStateOf(false) }
-    var redeemDialog by remember { mutableStateOf(false) }
     val rewardData by repo.rewardData.collectAsState()
+    val permissions by repo.permissions.collectAsState()
     val view = LocalView.current
     val latest = b.data.latest()
     var now by remember(latest) { mutableLongStateOf(System.currentTimeMillis()) }
     val r = b.current(now)
     val today = now.local(ZoneId.systemDefault()).toLocalDate().toString()
-    LaunchedEffect(latest, dialog, b.data.settings.peaceUntil) {
+    LaunchedEffect(latest, dialog) {
         do {
             now = System.currentTimeMillis()
             if (latest != null && latest.endedAt == null && latest.endsAt <= now &&
                 (!latest.countingUp || latest.id !in b.released)
             ) repo.tick()
-            delay(if (r == null && !b.data.settings.peaceActive(now)) 5_000 else 1_000)
-        } while (dialog || latest?.active(now) == true || b.data.settings.peaceActive(now))
+            delay(if (r == null) 5_000 else 1_000)
+        } while (dialog || latest?.active(now) == true)
     }
-    val quota = b.data.settings.entertainmentQuota(now)
     val total = b.today(now) + if (legacy?.dayKey == today) legacy.todaySeconds * 1000 else 0
     val month = remember(latest, today, now / MINUTE) {
         b.data.intervals(now, ZoneId.systemDefault()).filterKeys { it.toString().startsWith(today.take(7)) }
@@ -496,60 +490,6 @@ internal fun FocusBook.status(now: Long): String {
                         color = colors.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
-                    val entertainmentLabel = when {
-                        quota.active -> "娱乐中 ${peaceCountdown(quota.remainingMs)}"
-                        quota.remainingMs > 0L -> "娱乐 ${peaceCountdown(quota.remainingMs)}"
-                        else -> "额度用完"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (quota.active) {
-                            studio.success.copy(alpha = if (studio.isDark) 0.22f else 0.14f)
-                        } else {
-                            studio.surfaceSubtle
-                        },
-                        border = BorderStroke(
-                            0.5.dp,
-                            if (quota.active) studio.success.copy(alpha = 0.5f) else colors.outlineVariant,
-                        ),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = entertainmentLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Medium,
-                                color = if (quota.active) studio.success else colors.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clickable(role = Role.Button) {
-                                        TodoHaptics.confirm(view)
-                                        when {
-                                            quota.active -> repo.exitEntertainmentMode()
-                                            quota.remainingMs > 0L -> repo.enterEntertainmentMode()
-                                            else -> redeemDialog = true
-                                        }
-                                    }
-                                    .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(0.5.dp)
-                                    .height(12.dp)
-                                    .background(if (quota.active) studio.success.copy(alpha = 0.35f) else colors.outlineVariant),
-                            )
-                            Text(
-                                text = "兑换",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (quota.active) studio.success else studio.warning,
-                                modifier = Modifier
-                                    .clickable(role = Role.Button) {
-                                        TodoHaptics.tap(view)
-                                        redeemDialog = true
-                                    }
-                                    .padding(start = 6.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
-                            )
-                        }
-                    }
                     if (startFiveMinute != null) {
                         TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                             Text("启动 5 分", style = MaterialTheme.typography.labelSmall)
@@ -578,7 +518,7 @@ internal fun FocusBook.status(now: Long): String {
                                     color = colors.onSurface,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (done.points > 0) {
+                                if (rewardData.autoPointsEnabled && done.points > 0) {
                                     StatusPill("+${done.points} 分", accent = studio.success)
                                 }
                             }
@@ -592,70 +532,6 @@ internal fun FocusBook.status(now: Long): String {
                 }
             }
         }
-    }
-
-    if (redeemDialog) {
-        val balance = rewardData.availableBalance()
-        var minutesText by remember { mutableStateOf(maxOf(ENTERTAINMENT_MIN_MINUTES, quota.unitMinutes).toString()) }
-        var errorMsg by remember { mutableStateOf<String?>(null) }
-        val minutes = minutesText.toIntOrNull()?.takeIf { it in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES }
-        val cost = minutes?.let { entertainmentRedeemCost(it, quota.unitMinutes, quota.pricePoints) } ?: 0
-        WarmStudioAlertDialog(
-            onDismissRequest = { redeemDialog = false },
-            title = { Text("兑换娱乐时间", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricTile("今日免费", peaceCountdown(quota.dailyRemainingMs), Modifier.weight(1f))
-                        MetricTile("永久余额", peaceCountdown(quota.bankMs), Modifier.weight(1f), studio.success)
-                    }
-                    Note("当前价格：${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分 · 可用 $balance 积分")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        PEACE_REDEMPTION_MINUTES.forEach { preset ->
-                            val presetCost = entertainmentRedeemCost(preset, quota.unitMinutes, quota.pricePoints)
-                            val selected = minutes == preset
-                            FilterChip(
-                                selected = selected,
-                                onClick = { minutesText = preset.toString(); errorMsg = null },
-                                label = { Text("+${preset}分 · $presetCost") },
-                                colors = warmStudioFilterChipColors(),
-                                border = warmStudioFilterChipBorder(selected),
-                            )
-                        }
-                    }
-                    NumberField("自定义 (≥10 分钟)", minutesText, suffix = "分") {
-                        minutesText = it
-                        errorMsg = null
-                    }
-                    Text(
-                        text = if (minutes != null) "需消耗 $cost 积分（${if (quota.active) "直接延长当前娱乐时间" else "永久有效，随时启用"}）" else "最低兑换 10 分钟",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (minutes != null && balance >= cost) studio.warning else studio.danger,
-                    )
-                    errorMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = minutes != null && balance >= cost,
-                    onClick = {
-                        val m = minutes ?: return@TextButton
-                        repo.redeemPeacePlay(m, enterImmediately = false).onSuccess {
-                            redeemDialog = false
-                            android.widget.Toast.makeText(
-                                repo.app,
-                                if (quota.active) "已兑换 $m 分钟并延长当前娱乐时间" else "已兑换 $m 分钟，永久有效",
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }.onFailure { err -> errorMsg = err.message ?: "兑换失败" }
-                    },
-                ) { Text("确认兑换") }
-            },
-            dismissButton = { TextButton({ redeemDialog = false }) { Text("取消") } },
-        )
     }
 
     if (!dialog) return
@@ -682,17 +558,21 @@ internal fun FocusBook.status(now: Long): String {
                         }
                     }
                     Toggle(
-                        "同时限制娱乐应用",
+                        if (b.prefs.guardAllApps) "本轮限制非必要应用" else "本轮限制所选应用",
                         restrict,
-                        tooltip = "正计时满 12 小时自动解除本轮手机限制。",
+                        tooltip = "只在专注期间生效。正计时满 12 小时自动解除。通话和支付页始终放行。",
                     ) { restrict = it }
                     val needsSetup = restrict && (
-                        !b.prefs.guardActive(b.data.settings, now) ||
-                            !repo.permissions.value.ready ||
+                        now < b.prefs.pausedUntil ||
+                            !permissions.ready ||
                             (!b.prefs.guardAllApps && b.prefs.rules.none { it.value.entertainment && it.value.focus })
                         )
                     if (needsSetup) {
-                        StatusPill("未授权或未设规则，仍可先计时", accent = studio.warning)
+                        Note(when {
+                            now < b.prefs.pausedUntil -> "应用保护已暂停，还剩 ${duration(b.prefs.pausedUntil - now)}。"
+                            !permissions.ready -> "可先计时。要限制应用，请在专注设置里授权。"
+                            else -> "可先计时。要限制应用，请在专注设置里选择应用。"
+                        })
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -18,6 +18,7 @@ import com.self.phonetodo.model.DEFAULT_TODO_PRIORITY
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.PlanMoveUndo
 import com.self.phonetodo.domain.applyPlanMove
@@ -239,6 +240,21 @@ class TodoRepository internal constructor(private val dataDir: File, private val
 
     private fun leadingOrder(existing: List<Int>): Int? = existing.minOrNull()?.let {
         (it.toLong() - 1).coerceAtLeast(Int.MIN_VALUE.toLong()).toInt()
+    }
+
+    internal fun addIdeaTask(link: ThoughtEngine.TaskLink, text: String, nowMs: Long): Todo? {
+        if (text.isBlank()) return null
+        val saved = updateData { current ->
+            // An explicit Dot link might arrive before its task. Never replace it or resurrect a tombstone.
+            if (link.external || current.todos.any { it.id == link.id }) return@updateData current
+            val task = Todo(
+                id = link.id, text = text.trim(), createdAt = nowMs, hideable = true,
+                planScope = PlanScope.DAY, planTarget = PlannerEngine.todayDayKey(nowMs),
+                sortOrder = leadingOrder(current.activeTodos().filter { !it.done && it.parentId == null }.mapNotNull { it.sortOrder }),
+            )
+            current.copy(todos = listOf(task) + current.todos)
+        }
+        return saved.todos.firstOrNull { it.id == link.id && it.deletedAt == null }
     }
 
     fun addTodo(

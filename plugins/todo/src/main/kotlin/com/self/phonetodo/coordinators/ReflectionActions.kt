@@ -33,6 +33,8 @@ interface ReflectionActions {
 
     fun saveReflection(topicId: String, day: String, content: String, markDraftCheckin: Boolean): Boolean
 
+    fun addNote(day: String, content: String)
+
     fun saveTomorrowPlan(day: String, text: String)
 
     fun saveTopic(draft: ReflectionTopic)

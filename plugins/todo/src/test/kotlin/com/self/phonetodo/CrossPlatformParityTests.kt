@@ -54,6 +54,7 @@ class CrossPlatformParityTests {
     fun pointsRulesEngine_countsLegacyDesktopPrefixedRuleId() {
         val data = RewardData(
             pointsRules = PointsRules(
+                autoSince = 1L,
                 procrastinationStart5m = com.self.phonetodo.model.LimitedPointsRule(true, 5, 2, false),
             ),
             ledger = listOf(

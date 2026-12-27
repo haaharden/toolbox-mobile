@@ -47,15 +47,13 @@ internal fun AppleFloatingDock(
     val density = LocalDensity.current
     val tabs = remember {
         listOf(
-            MainTab.TODOS to "待办",
-            MainTab.PLANS to "规划",
-            MainTab.MEALS to "SIBO",
-            MainTab.REFLECTIONS to "反思",
+            MainTab.TODOS to "今天",
             MainTab.THOUGHTS to "思考",
-            MainTab.REWARDS to "积分",
+            MainTab.MORE to "更多",
         )
     }
-    val selectedIdx = tabs.indexOfFirst { it.first == currentTab }.coerceAtLeast(0)
+    val selectedTab = currentTab.dockTab
+    val selectedIdx = tabs.indexOfFirst { it.first == selectedTab }
 
     Surface(
         modifier = modifier,
@@ -94,7 +92,7 @@ internal fun AppleFloatingDock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 tabs.forEach { (tab, label) ->
-                    val selected = currentTab == tab
+                    val selected = selectedTab == tab
                     val textColor by animateColorAsState(
                         targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(180),

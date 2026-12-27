@@ -254,6 +254,9 @@ class RewardRepository internal constructor(private val dataDir: File) {
                             }
                         )
                 for (event in events) {
+                    // Keep paired edits (and an explicit undo by ID) working without
+                    // touching historical points while automatic scoring is paused.
+                    if (!PointsRulesEngine.canAutoScore(current.pointsRules, event.day, now)) continue
                     if (event.complete) {
                         if (
                             event.points == 0 ||
@@ -294,6 +297,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
                                     if (
                                         (row.revokedAt == null || row.revokedAt == row.createdAt) &&
                                             row.sourceKey?.startsWith(event.prefix) == true &&
+                                            // Deleted meals are replayed at startup and after sync.
+                                            (!event.prefix.startsWith("meal:") || row.createdAt >= current.pointsRules.autoSince) &&
                                             (day == null || row.dayKey == day)
                                     )
                                         row.revoke(now)
@@ -520,6 +525,18 @@ class RewardRepository internal constructor(private val dataDir: File) {
         return result
     }
 
+    fun setAutoPointsEnabled(enabled: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        mutate { cur ->
+            if (enabled == cur.autoPointsEnabled) return@mutate cur
+            cur.copy(
+                pointsRules = cur.pointsRules.copy(
+                    autoSince = if (enabled) nowMs.coerceAtLeast(1L) else 0L,
+                    updatedAt = monotonicTs(nowMs, cur.pointsRules.updatedAt),
+                ).normalized(),
+            )
+        }
+    }
+
     fun savePointsRules(
         pointsRules: PointsRules,
         nowMs: Long = System.currentTimeMillis(),
@@ -527,7 +544,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
         var saved = pointsRules.normalized()
         mutate { cur ->
             val current = cur.pointsRules.normalized()
-            val candidate = pointsRules.normalized().copy(updatedAt = current.updatedAt)
+            // A stale rule editor must not restore an earlier opt-in after a sync.
+            val candidate = pointsRules.normalized().copy(updatedAt = current.updatedAt, autoSince = current.autoSince)
             if (current == candidate) {
                 saved = current
                 cur
@@ -583,7 +601,9 @@ class RewardRepository internal constructor(private val dataDir: File) {
         var ruleNames = emptyList<String>()
 
         mutate { cur ->
-            if (!force && targetDayKey in cur.settledUsageDays) {
+            if (!PointsRulesEngine.canAutoScore(cur.pointsRules, targetDayKey, nowMs) ||
+                (!force && targetDayKey in cur.settledUsageDays)
+            ) {
                 alreadySettled = true
                 return@mutate cur
             }
@@ -720,10 +740,10 @@ class RewardRepository internal constructor(private val dataDir: File) {
 
     /** Revoke a single stable behavior source while keeping its history. */
     fun revokePointsSource(sourceKey: String, nowMs: Long = System.currentTimeMillis()): Int =
-        revokeEntries(
-            data.value.activeLedger().filter { it.sourceKey == sourceKey }.map { it.id },
-            nowMs,
-        )
+        revokeMatching(nowMs) { cur, row ->
+            row.sourceKey == sourceKey && row.revokedAt == null &&
+                PointsRulesEngine.canAutoScore(cur.pointsRules, row.dayKey, nowMs)
+        }
 
     fun awardReflection(
         dayKey: String,
@@ -943,29 +963,20 @@ class RewardRepository internal constructor(private val dataDir: File) {
         )
     }
 
-    fun revokeEntry(entryId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        var found = false
-        mutate { cur ->
-            val next = cur.ledger.map { e ->
-                if (e.id == entryId && (e.revokedAt == null || (e.sourceKey != null && e.revokedAt == e.createdAt))) {
-                    found = true
-                    e.revoke(nowMs)
-                } else {
-                    e
-                }
-            }
-            if (!found) cur else cur.copy(ledger = RewardEngine.normalizeLedger(next))
-        }
-        return found
-    }
+    fun revokeEntry(entryId: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        revokeMatching(nowMs) { _, row -> row.id == entryId } > 0
 
     fun revokeEntries(entryIds: Collection<String>, nowMs: Long = System.currentTimeMillis()): Int {
         if (entryIds.isEmpty()) return 0
         val idSet = entryIds.toSet()
+        return revokeMatching(nowMs) { _, row -> row.id in idSet }
+    }
+
+    private fun revokeMatching(nowMs: Long, matches: (RewardData, RewardLedgerEntry) -> Boolean): Int {
         var count = 0
         mutate { cur ->
             val next = cur.ledger.map { e ->
-                if (e.id in idSet && (e.revokedAt == null || (e.sourceKey != null && e.revokedAt == e.createdAt))) {
+                if (matches(cur, e) && (e.revokedAt == null || (e.sourceKey != null && e.revokedAt == e.createdAt))) {
                     count++
                     e.revoke(nowMs)
                 } else {

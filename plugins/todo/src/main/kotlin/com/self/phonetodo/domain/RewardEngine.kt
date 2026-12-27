@@ -371,7 +371,8 @@ object RewardEngine {
         zone: ZoneId = ZoneId.systemDefault(),
     ): FitnessSettlementResult {
         val goal = rewardData.fitnessGoal.normalized()
-        if (!goal.weeklyRewardEnabled || goal.weeklyRewardPoints <= 0) {
+        val autoSince = rewardData.pointsRules.autoSince
+        if (autoSince !in 1L..nowMs || !goal.weeklyRewardEnabled || goal.weeklyRewardPoints <= 0) {
             return FitnessSettlementResult(rewardData, emptyList(), emptyList())
         }
         val startWeek = goal.rewardStartWeek
@@ -380,11 +381,9 @@ object RewardEngine {
         if (startWeek >= currentWeek) {
             return FitnessSettlementResult(rewardData, emptyList(), emptyList())
         }
-        val goalWeek = if (goal.updatedAt > 0L) {
-            PlannerEngine.weekKeyOfDay(
-                Instant.ofEpochMilli(goal.updatedAt).atZone(zone).toLocalDate().toString(),
-            )
-        } else ""
+        val goalWeek = PlannerEngine.weekKeyOfDay(
+            Instant.ofEpochMilli(maxOf(autoSince, goal.updatedAt)).atZone(zone).toLocalDate().toString(),
+        )
 
         val candidateWeeks = checkins
             .asSequence()
@@ -401,7 +400,7 @@ object RewardEngine {
         val settledWeeks = mutableListOf<String>()
         for (weekKey in candidateWeeks) {
             if (isFitnessWeekSettled(rewardData, weekKey)) continue
-            if (goalWeek.isNotEmpty() && goalWeek > weekKey) continue
+            if (goalWeek > weekKey) continue
             val range = PlannerEngine.weekDateRange(weekKey)
             val progress = JournalEngine.weeklyExerciseProgress(checkins, range.startDay, goal)
             if (!progress.goalMet) continue

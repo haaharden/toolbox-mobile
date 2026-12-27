@@ -49,6 +49,7 @@ internal fun CloudState.syncSummary(): String = when {
     changes.isNotEmpty() -> "有更改待同步"
     rows.none { it.enabled } -> "已连接，尚未开启同步"
     rows.any { it.enabled && it.success == 0L } -> "等待首次同步"
+    dotPending -> "数据已同步，Dot 收件箱待重试"
     pendingExports.isNotEmpty() -> "数据已同步，云盘明细待更新"
     else -> "已连接，自动同步已开启"
 }
@@ -229,6 +230,7 @@ internal fun CloudPanel(
                 Switch(checked = checked, onCheckedChange = null, enabled = canEdit, colors = toolboxSwitchColors())
             }
             if (row.enabled && !review) {
+                row.dotError?.let { CloudWarning(it, true, canEdit, "重试收件箱") { retry(row.id, null) } }
                 val problem = row.error ?: if (row.detailsPending) row.detailError else null
                 if (problem != null) CloudWarning(problem, row.error == null, canEdit && (row.error != null || state.exporting == null),
                     if (row.error != null) "重试" else "重试明细") {

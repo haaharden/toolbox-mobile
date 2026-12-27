@@ -2,21 +2,18 @@ package com.self.phonetodo.ui.journal
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,10 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.model.DailyReflectionCheckin
@@ -55,19 +53,12 @@ internal class ReflectionDay(
         .mapValues { (_, revisions) -> revisions.maxBy { it.updatedAt } }
     val visibleTopics = topics.filter { !it.archived || it.id in latest }
     val history = entries.filter { entry ->
-        topics.none { it.id == entry.topicId } && (entry.content.isNotBlank() || entry.title.isNotBlank())
+        !entry.id.startsWith("daily-thought:") && topics.none { it.id == entry.topicId } &&
+            (entry.content.isNotBlank() || entry.title.isNotBlank() || entry.tomorrowOneThing.isNotBlank() ||
+                entry.mood != null || entry.energyLevel != null)
     }
-    val snippets = visibleTopics.mapNotNull { topic ->
-        latest[topic.id]?.content?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()?.take(64)
-    }
-    val exerciseBadge: String? = buildList {
-        checkin?.aerobicMinutes?.let { add("有氧${it}分") }
-        checkin?.anaerobicMinutes?.takeIf { it > 0 }?.let { add("无氧${it}分") }
-        if (checkin?.strengthDone == true) add("力量")
-        checkin?.exerciseItems?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            add(if (it.length > 40) it.take(40) + "…" else it)
-        }
-    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    val records = (history + visibleTopics.mapNotNull { latest[it.id]?.takeIf { row -> row.content.isNotBlank() } })
+        .sortedWith(compareByDescending<JournalEntry> { it.createdAt }.thenByDescending { it.updatedAt }.thenBy { it.id })
 }
 
 @Composable
@@ -105,60 +96,31 @@ internal fun ReflectionWeekOverview(days: Map<String, ReflectionDay>, selectedDa
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     Surface(shape = RoundedCornerShape(16.dp), color = colors.surface, border = BorderStroke(0.5.dp, colors.outlineVariant)) {
-        Column {
+        Row(Modifier.fillMaxWidth().padding(4.dp)) {
             days.entries.forEachIndexed { index, (key, day) ->
-                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = colors.outlineVariant)
                 val isSelected = key == selectedDay
                 val isFuture = key > today
-                Row(
-                    Modifier.fillMaxWidth()
+                val recorded = day.records.isNotEmpty() || day.checkin != null
+                Column(
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (isSelected) colors.primaryContainer else colors.surface)
                         .applePress(enabled = !isFuture, scaleDown = 0.99f) { onSelect(key) }
-                        .semantics { selected = isSelected }
-                        .heightIn(min = 44.dp).alpha(if (isFuture) 0.48f else 1f)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .semantics {
+                            selected = isSelected
+                            if (recorded) stateDescription = "有记录"
+                        }
+                        .heightIn(min = 48.dp).alpha(if (isFuture) 0.45f else 1f)
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(Modifier.widthIn(min = 44.dp)) {
-                        Text("周" + "一二三四五六日"[index], style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        val date = PlannerEngine.parseDayKey(key)
-                        Text("${date.monthValue}/${date.dayOfMonth}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        if (key == today) Text("今天", style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
-                        if (day.snippets.isEmpty()) {
-                            Text(when {
-                                isFuture -> "—"
-                                day.exerciseBadge != null -> day.exerciseBadge
-                                day.history.isNotEmpty() -> "有历史记录"
-                                day.checkin?.completedAt != null -> "已完成反思"
-                                else -> "未记录"
-                            }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        } else {
-                            day.snippets.forEach { line ->
-                                Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            day.exerciseBadge?.let { badge ->
-                                Text(badge, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (day.checkin?.completedAt != null) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "已完成反思",
-                                tint = studio.success,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Text("${day.snippets.size}/${day.visibleTopics.size}", style = MaterialTheme.typography.labelMedium,
-                            color = if (day.snippets.isEmpty() && day.checkin?.completedAt == null) colors.onSurfaceVariant else studio.success)
-                    }
+                    Text(
+                        if (key == today) "今天" else "周" + "一二三四五六日"[index],
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (key == today) studio.terracotta else colors.onSurfaceVariant,
+                    )
+                    Text(key.takeLast(2).toInt().toString(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.size(4.dp).background(if (recorded) studio.terracotta else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(50)))
                 }
             }
         }

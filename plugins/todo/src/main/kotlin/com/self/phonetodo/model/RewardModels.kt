@@ -255,6 +255,9 @@ data class PointsRules(
     val tomorrowPlan: LimitedPointsRule = LimitedPointsRule(true, 3, 1, true),
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val updatedAt: Long = 0L,
+    /** Local activation time in Unix milliseconds. Missing in older documents means opt-out. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val autoSince: Long = 0L,
 ) {
     fun normalized() = copy(
         reflection = reflection.normalized(),
@@ -265,6 +268,7 @@ data class PointsRules(
         procrastinationStart5m = procrastinationStart5m.normalized(),
         tomorrowPlan = tomorrowPlan.normalized(),
         updatedAt = updatedAt.coerceAtLeast(0L),
+        autoSince = autoSince.coerceIn(0L, 253_402_300_799_999L),
     )
 }
 
@@ -380,6 +384,12 @@ data class RewardLedgerEntry(
     val revokedAt: Long? = null,
 )
 
+// Kept in storage for old clients and ledger history, but no longer sold.
+private val retiredTimeRewards = setOf(
+    "reward_video_20m", "reward_game", "reward_short_video",
+    "reward_interest_time", "reward_movie_break", "reward_half_day_fun",
+)
+
 @Serializable
 data class RewardData(
     val version: Int = REWARD_DATA_VERSION,
@@ -394,10 +404,13 @@ data class RewardData(
     val settledFitnessWeeks: List<String> = emptyList(),
     val pointsRules: PointsRules = PointsRules(),
 ) {
+    val autoPointsEnabled: Boolean get() = pointsRules.autoSince > 0L
+
     fun activeRules(): List<RewardRule> = rules.filter { it.deletedAt == null }
     fun enabledRules(): List<RewardRule> = rules.filter { it.deletedAt == null && it.enabled }
     fun enabledManualRules(): List<RewardRule> = enabledRules().filter { it.triggerKind == RewardTriggerKind.MANUAL_ACTION }
     fun activeRewards(): List<RewardItem> = rewards.filter { it.deletedAt == null && it.enabled }
+    fun redeemableRewards(): List<RewardItem> = activeRewards().filterNot { it.globalUnlock || it.id in retiredTimeRewards }
     fun activeLedger(): List<RewardLedgerEntry> = ledger.filter { it.revokedAt == null }
 
     fun availableBalance(): Int = activeLedger().sumOf { it.pointsDelta.toLong() }.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()

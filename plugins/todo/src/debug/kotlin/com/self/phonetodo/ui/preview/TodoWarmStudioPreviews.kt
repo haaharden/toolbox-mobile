@@ -51,6 +51,7 @@ import com.self.phonetodo.ui.reward.RewardItemEditorSheet
 import com.self.phonetodo.ui.reward.RewardScreen
 import com.self.phonetodo.ui.theme.PhoneToDoTheme
 import com.self.phonetodo.ui.thought.ThoughtScreen
+import com.self.phonetodo.ui.thought.IdeaTasks
 import com.self.phonetodo.ui.todo.TodoScreen
 import java.time.Instant
 
@@ -404,8 +405,7 @@ private fun RenderTodoPreview(mode: ThemeMode, range: Int = 0) {
                     habits = sample.habits.take(1),
                 ) else sample
             },
-            rewardData = remember { sampleRewardData() },
-            settings = remember { sampleSettings() },
+            onOpenPlans = {},
             today = SAMPLE_TODAY,
             range = range,
             onRangeChange = {},
@@ -418,12 +418,10 @@ private fun RenderTodoPreview(mode: ThemeMode, range: Int = 0) {
             manageHabits = {},
             checkHabit = { _, _ -> },
             updateHabitReminder = { _, _ -> },
+            showFocusCard = false,
             focusContent = {},
-            onAddCustomEntry = { _, _, _ -> },
-            onTriggerManualRule = {},
-            onOpenRewards = {},
-            selectDay = {},
-            onAddTodo = {},
+            onStartFiveMinute = {},
+            onAddTodoForDay = {},
         )
     }
 }
@@ -556,8 +554,6 @@ private fun RenderRewardEditorSheetPreview(mode: ThemeMode) {
             onRevoke = {},
             onAddCustomEntry = { _, _, _ -> },
             onTriggerManualRule = {},
-            onRedeemReward = { _, _ -> },
-            onOpenRewardEditor = {},
             onOpenRules = {},
             onOpenAddManualRule = {},
             onOpenLedger = {},
@@ -590,6 +586,7 @@ private fun RenderThoughtPreview(mode: ThemeMode) {
     PreviewFrame(mode, activeDockTab = MainTab.THOUGHTS) {
         ThoughtScreen(
             thoughts = remember { sampleThoughts() },
+            tasks = IdeaTasks(byId = emptyMap(), privacyPeek = false, open = {}, create = { _, _ -> }),
             nowMillis = SAMPLE_NOW,
             expandByDefault = true,
             bottomPadding = 92.dp,
@@ -613,8 +610,6 @@ private fun RenderRewardPreview(mode: ThemeMode) {
             onRevoke = {},
             onAddCustomEntry = { _, _, _ -> },
             onTriggerManualRule = {},
-            onRedeemReward = { _, _ -> },
-            onOpenRewardEditor = {},
             onOpenRules = {},
             onOpenAddManualRule = {},
             onOpenLedger = {},

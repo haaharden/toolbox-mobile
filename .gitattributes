@@ -18,3 +18,4 @@
 /plugins/todo/contract/golden/ergonomic-fields-merge.json text eol=lf
 /plugins/todo/contract/golden/reminder-fire-vs-edit.json text eol=lf
 /plugins/todo/contract/golden/daily-reflection-checkins.json text eol=lf
+/plugins/todo/src/main/assets/dot-preferences.txt text eol=lf

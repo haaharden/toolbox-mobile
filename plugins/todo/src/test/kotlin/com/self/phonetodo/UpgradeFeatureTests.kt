@@ -8,6 +8,7 @@ import com.self.phonetodo.domain.PointsRuleKeys
 import com.self.phonetodo.domain.PointsRulesEngine
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.model.RewardData
+import com.self.phonetodo.model.PointsRules
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -24,6 +25,8 @@ class UpgradeFeatureTests {
         val data = RewardData()
         val obj = json.encodeToString(RewardData.serializer(), data)
         assertTrue(obj.contains("\"pointsRules\""))
+        assertFalse(obj.contains("\"autoSince\""))
+        assertFalse(data.autoPointsEnabled)
         assertEquals(20, data.pointsRules.dailyThought.points)
         assertEquals(2, data.pointsRules.sedentaryRecovery.dailyLimit)
         assertTrue(obj.indexOf("reflection") < obj.indexOf("dailyThought"))
@@ -32,7 +35,7 @@ class UpgradeFeatureTests {
 
     @Test
     fun pointsRuleAward_isIdempotentAndHonorsDailyLimit() {
-        var data = RewardData()
+        var data = RewardData(pointsRules = PointsRules(autoSince = 1L))
         val first = PointsRulesEngine.award(
             data, PointsRuleKeys.DAILY_THOUGHT, "2026-12-20", PointsRuleKeys.dailyThought("2026-12-20"), "每日思考完成", nowMs = 10L,
         )
@@ -60,7 +63,7 @@ class UpgradeFeatureTests {
 
     @Test
     fun exerciseTiers_onlySupplementTheHighestDailyTier() {
-        var data = RewardData()
+        var data = RewardData(pointsRules = PointsRules(autoSince = 1L))
         val first = ExerciseRewardEngine.settleDay(data, "2026-12-20", 15, 1L)
         data = first.data
         assertEquals(5, first.newEntries.single().pointsDelta)
@@ -112,13 +115,13 @@ class UpgradeFeatureTests {
                 com.self.phonetodo.model.ExerciseTier(20, 8),
             ),
         )
-        val settled = ExerciseRewardEngine.settleDay(RewardData(fitnessGoal = customGoal), "2026-12-20", 45, 10L)
+        val settled = ExerciseRewardEngine.settleDay(RewardData(fitnessGoal = customGoal, pointsRules = PointsRules(autoSince = 1L)), "2026-12-20", 45, 10L)
         assertEquals(18, settled.newEntries.single().pointsDelta)
     }
 
     @Test
     fun dailyExerciseRateAndAnaerobicBonus_areEditableAndIdempotent() {
-        var data = RewardData()
+        var data = RewardData(pointsRules = PointsRules(autoSince = 1L))
         val first = ExerciseRewardEngine.settleDailyExercise(data, "2026-12-21", totalMinutes = 25, anaerobicMinutes = 20, nowMs = 100L)
         assertEquals(20, first.newEntries.sumOf { it.pointsDelta })
         data = first.data
@@ -138,7 +141,7 @@ class UpgradeFeatureTests {
             anaerobicMinMinutes = 30,
             anaerobicPoints = 12,
         )
-        val c1 = ExerciseRewardEngine.settleDailyExercise(RewardData(fitnessGoal = customGoal), "2026-12-22", 30, 25, 200L)
+        val c1 = ExerciseRewardEngine.settleDailyExercise(RewardData(fitnessGoal = customGoal, pointsRules = PointsRules(autoSince = 1L)), "2026-12-22", 30, 25, 200L)
         assertEquals(16, c1.newEntries.sumOf { it.pointsDelta })
         val c2 = ExerciseRewardEngine.settleDailyExercise(c1.data, "2026-12-22", 45, 30, 201L)
         assertEquals(20, c2.newEntries.sumOf { it.pointsDelta })

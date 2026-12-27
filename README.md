@@ -1,6 +1,8 @@
 # Toolbox Next · Android
 
-单 APK 的 Android 效率工具箱，内置 Zai 助手与待办（含规划、习惯、反思、思考、积分与饮食餐照），支持 Google Drive 跨端同步。
+Android 版从「今天」进入待办，在「思考」整理结论或转为行动。规划、习惯、专注、反思、积分与饮食等入口收在「更多」。支持 Google Drive 跨端同步。
+
+在云同步中开启「待办与积分」，需要反思时再选「习惯与反思」。在「更多 → Dot」开启收件箱，等首次同步完成后把[使用指令](plugins/todo/src/main/assets/dot-preferences.txt)交给 Dot。Dot 需能在同一账号编辑已有的 Google 文档。手机在同步时独立接收并返回结果，无需电脑在线。请保持收件箱私有，提交后以回执为准。
 
 [专注与数字健康](docs/focus.md) · [架构与同步](docs/architecture.md) · [数据合并契约](plugins/todo/contract/sync-contract.md) · [Drive 协议](plugins/todo/contract/drive/sync-contract.md)
 
@@ -10,7 +12,7 @@
 - `platform/sdk/`：`ToolboxPlugin`、服务注册表、`PluginActionBus` 与 `CloudScope`。
 - `platform/ui/`：共享 Compose 组件与主题。
 - `platform/shell-components/`：Android 系统组件、无障碍与 Shizuku 桥接。
-- `plugins/{todo,zai}/`：静态链接的内置插件模块（Zai 的 `assets/pi/host.js` 随 APK 打包）。
+- `plugins/todo/`：静态链接的待办插件。归档模块不参与构建。
 - `build-logic/`：共用 Gradle 构建约定插件。
 
 ## 构建与验证

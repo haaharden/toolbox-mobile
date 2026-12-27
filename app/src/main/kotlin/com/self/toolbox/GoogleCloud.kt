@@ -54,13 +54,14 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
     val success: Long = 0L, val history: List<Version> = emptyList(), val error: String? = null,
-    val detailsPending: Boolean = false, val detailError: String? = null)
+    val detailsPending: Boolean = false, val detailError: String? = null, val dotError: String? = null)
 internal data class CloudState(val connected: Boolean = false, val accountTag: String? = null, val accountEmail: String? = null,
     val changes: Set<String> = emptySet(), val busy: String? = null, val error: String? = null, val needsLogin: Boolean = false,
     val exporting: String? = null, val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList()) {
     val failed get() = rows.filter { it.enabled && it.error != null }
     val pendingExports get() = rows.filter { it.enabled && it.detailsPending && it.error == null }
-    val needsRetry get() = error != null || failed.isNotEmpty()
+    val dotPending get() = rows.any { it.enabled && it.dotError != null }
+    val needsRetry get() = error != null || failed.isNotEmpty() || dotPending
     val focusNeedsRetry get() = error != null || rows.any { it.id == "focus" && it.enabled && it.error != null }
     val needsIdentity get() = connected && !needsLogin && accountEmail == null
     fun authorizationExpired() = copy(needsLogin = true, accountEmail = null, error = syncFailureHint(LoginRequired()))
@@ -416,8 +417,13 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     if (a.id in blocked) continue
                     state.update { it.starting(a.id, a.title) }
                     val store = replica(a)
+                    var dotError: String? = null
                     val error = try {
                         store.run(drive, restore)
+                        null
+                    } catch (e: DotInboxIssue) {
+                        if (e.failure.canRetry()) retryable = true
+                        dotError = "Dot 收件箱读取失败。${syncFailureHint(e.failure, a.id)}"
                         null
                     } catch (e: Exception) {
                         if (e is LoginRequired || e is CancellationException) throw e
@@ -428,7 +434,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     val status = runCatching { store.status() }.getOrDefault(ReplicaStatus())
                     state.update { s -> s.copy(rows = s.rows.map {
                         if (it.id == a.id) it.copy(success = status.success, history = status.history, error = error,
-                            detailsPending = status.detailsPending, detailError = null) else it
+                            detailsPending = status.detailsPending, detailError = null, dotError = dotError) else it
                     }) }
                 }
                 if (state.value.pendingExports.isNotEmpty()) detailScheduler.schedule(0)

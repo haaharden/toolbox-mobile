@@ -5,6 +5,7 @@ import com.self.phonetodo.data.RewardRepository
 import com.self.phonetodo.data.SettingsRepository
 import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.PointsRulesEngine
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.RewardItem
@@ -22,7 +23,7 @@ class RewardCoordinator(
     private var settlingFitness = false
 
     fun settleCompletedFitnessWeeks(nowMs: Long = System.currentTimeMillis()): Int {
-        if (settlingFitness) return 0
+        if (settlingFitness || !rewardRepository.data.value.autoPointsEnabled) return 0
         settlingFitness = true
         return try {
             val todayKey = PlannerEngine.todayDayKey(nowMs)
@@ -39,9 +40,10 @@ class RewardCoordinator(
 
     fun settleYesterdayPhoneRewards(force: Boolean = false, nowMs: Long = System.currentTimeMillis()): Int {
         settingsRepository.updateFocus(rewardRepository, nowMs)
-        val overview = usageRepository.refresh(nowMs)
         val todayKey = PlannerEngine.todayDayKey(nowMs)
         val yesterdayKey = PlannerEngine.shiftDayKey(todayKey, -1L)
+        if (!PointsRulesEngine.canAutoScore(rewardRepository.data.value.pointsRules, yesterdayKey, nowMs)) return 0
+        val overview = usageRepository.refresh(nowMs)
         val result = rewardRepository.settlePhoneUsageForDay(
             targetDayKey = yesterdayKey,
             unlocks = overview.yesterdayUnlocks,
@@ -104,6 +106,10 @@ class RewardCoordinator(
 
     fun saveMealRewardSettings(enabled: Boolean, points: Int) {
         rewardRepository.saveMealRewardSettings(enabled, points)
+    }
+
+    fun setAutoPointsEnabled(enabled: Boolean) {
+        rewardRepository.setAutoPointsEnabled(enabled)
     }
 
     fun savePointsRules(rules: PointsRules) {

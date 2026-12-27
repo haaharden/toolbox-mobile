@@ -88,13 +88,12 @@ class GuardPolicyTest {
 
     @Test fun optInPauseAndProtectedPackages() {
         val at = base.local(zone)
-        // With default guardAllApps = true, unconfigured third-party apps are guarded with default 3s wait,
-        // while NECESSARY apps and sensitive system/payment/launcher apps are exempt.
-        val unconfiguredGate = prefs.gate("other.app", at, null, null, null, 0)
-        assertNotNull(unconfiguredGate)
-        assertEquals(8, unconfiguredGate!!.waitSec)
-        assertNull(prefs.copy(rules = prefs.rules + ("other.app" to AppRule(Group.NECESSARY))).gate("other.app", at, null, null, null, 0))
-        assertNull(prefs.copy(guardAllApps = false).gate("other.app", at, null, null, null, 0))
+        val round = Round.start(base, 25, true)
+        assertNull(prefs.gate("other.app", at, null, null, null))
+        assertEquals(round.id, prefs.gate("other.app", at, round, round.id, null)?.mode)
+        val excepted = prefs.copy(rules = prefs.rules + ("other.app" to AppRule(Group.NECESSARY)))
+        assertNull(excepted.gate("other.app", at, round, round.id, null))
+        assertNull(prefs.copy(guardAllApps = false).gate("other.app", at, round, round.id, null))
         for (system in listOf(
             "com.android.settings", "com.self.toolbox", "com.google.android.apps.maps",
             "com.eg.android.AlipayGphone", "com.unionpay", "com.icbc.bank",
@@ -105,27 +104,52 @@ class GuardPolicyTest {
             assertTrue(system, sensitive(system))
         assertFalse(sensitive("com.tencent.mm"))
         assertFalse(sensitive("com.tencent.mobileqq"))
-        assertNull(prefs.copy(pausedUntil = base + 600).gate(video, at, null, null, null, 0))
-        assertNull(prefs.gate(video, at, Round.start(base, 5, false, true), null, null, 0))
-        assertNull(prefs.copy(collect = false).gate(video, at, null, null, null, 0))
-        assertNull(prefs.copy(guard = false).gate(video, at, null, null, null, 0))
-        // Synced global guardEnabled activates protection even when local prefs.guard is false.
-        assertNotNull(prefs.copy(guard = false, collect = false).gate(video, at, null, null, null, 0, guardEnabled = true))
+        assertNull(prefs.copy(pausedUntil = base + 600).gate(video, at, round, round.id, null))
+        assertNull(prefs.gate(video, at, Round.start(base, 5, false, true), null, null))
+        assertNull(prefs.gate(video, at, round, null, null))
+        assertNull(prefs.gate(video, at, Round.start(base, 5, false), null, null))
+        assertNotNull(prefs.copy(guard = false, collect = false).gate(video, at, round, round.id, null))
     }
 
-    @Test fun reentryAndIncreasingRenewals() {
-        var now = base
-        var pass: Pass? = null
-        repeat(4) {
-            val g = prefs.gate(video, now.local(zone), null, null, pass, 0)!!
-            assertEquals(8, g.waitSec)
-            pass = g.grant(now, 15)
-            assertNull(prefs.gate(video, (now + 5000).local(zone), null, null, pass, 0))
-            assertEquals(now + 2 * MINUTE, pass.until)
-            now = pass.until
+    @Test fun noDailyGateEvenWithLegacySettingsAndExpiredPass() {
+        val cap = prefs.copy(remind = true, rules = mapOf(video to AppRule(Group.HOOKED, limitMin = 10)))
+        val legacyPass = Pass(base + 2 * MINUTE, "daily", 3)
+        val book = FocusBook(data = FocusData(settings = Goals(guardEnabled = true, peaceUntil = base + MINUTE)),
+            prefs = cap, passes = mapOf(video to legacyPass), unlockPassUntil = legacyPass.until)
+        for (now in listOf(base, base + MINUTE, base + 2 * MINUTE, base + 50 * MINUTE)) {
+            assertNull(book.prefs.gate(video, now.local(zone), null, null, legacyPass))
         }
-        val capped = prefs.copy(rules = mapOf(video to AppRule(Group.HOOKED, limitMin = 10)))
-        assertTrue(capped.gate(video, base.local(zone), null, null, null, 10 * MINUTE)!!.limit)
+        assertFalse(book.hasRecentPass(base))
+    }
+
+    @Test fun schedulesAndRoundPassesAreIndependentOfCollectionAndLegacySettings() {
+        val schedule = Protection("夜间", 23 * 60, 6 * 60, enabled = true)
+        val scheduled = prefs.copy(guard = false, collect = false, periods = listOf(schedule))
+        val at = base.local(zone)
+        val first = scheduled.gate(video, at, null, null, null)!!
+        assertEquals("schedule", first.mode)
+        assertNull(scheduled.gate("another.app", at, null, null, null))
+        val pass = first.grant(base)
+        assertNull(scheduled.gate(video, at.plusMinutes(1), null, null, pass))
+        assertEquals(1, scheduled.gate(video, at.plusMinutes(2), null, null, pass)?.renewals)
+        assertNull(scheduled.gate(video, at.plusHours(6), null, null, pass))
+        val round = Round.start(base, 25, true)
+        assertEquals(round.id, scheduled.gate(video, at, round, round.id, pass)?.mode)
+        assertNull(scheduled.gate(video, at, Round.start(base, 5, false, rest = true), null, null))
+    }
+
+    @Test fun localPauseResumesAnAcceptedRoundWithoutEnablingUsageCollection() {
+        val round = Round.start(base, 45, true)
+        val ready = Permissions(usage = true, overlay = true, connected = true)
+        val initial = FocusBook(data = FocusData(sessions = listOf(round)))
+        val running = initial.resolveGuard(base, ready, hasTargets = true)
+        assertEquals("applied", running.data.ack?.status)
+        assertFalse(running.prefs.collect)
+        val paused = running.copy(prefs = running.prefs.copy(pausedUntil = base + 30 * MINUTE))
+            .resolveGuard(base + 3 * MINUTE, ready, hasTargets = true)
+        assertEquals("disabled", paused.data.ack?.status)
+        assertNull(paused.prefs.gate(video, base.local(zone), round, paused.executing, null))
+        assertEquals("applied", paused.resolveGuard(base + 30 * MINUTE, ready, true).data.ack?.status)
     }
 
     @Test fun lateStartRevocationAndEmergencyExpiry() {
@@ -135,18 +159,18 @@ class GuardPolicyTest {
         assertEquals(r.id, executionId(r, null, base, true))
         assertEquals(r.id, executionId(r, r.id, base + 3 * MINUTE, true))
         assertNull(executionId(r, r.id, r.endsAt, true))
-        val gate = prefs.gate(video, base.local(zone), r, r.id, Pass(base + LIMIT, "daily", 0), 0)!!
-        assertTrue(gate.strong)
-        val pass = gate.grant(base, 60)
+        val gate = prefs.gate(video, base.local(zone), r, r.id, Pass(base + LIMIT, "daily", 0))!!
+        assertEquals(r.id, gate.mode)
+        val pass = gate.grant(base)
         assertEquals(base + 2 * MINUTE, pass.until)
-        assertNotNull(prefs.gate(video, pass.until.local(zone), r, r.id, pass, 0))
+        assertNotNull(prefs.gate(video, pass.until.local(zone), r, r.id, pass))
         val stale = FocusBook(data = FocusData(sessions = listOf(r), ack = Receipt(r.id, r.opId, "applied", base)), executing = r.id)
         assertTrue(stale.status(base).contains("已生效"))
         assertFalse(stale.status(base + 91_000).contains("已生效"))
         assertFalse(stale.copy(data = stale.data.update(r.extend(5, base))).status(base).contains("已生效"))
     }
 
-    @Test fun overnightProtectionAndReminderCooldown() {
+    @Test fun overnightProtectionUsesTheStartingWeekday() {
         val schedule = Protection("睡前", 23 * 60, 6 * 60, setOf(1), true)
         val monday = base.local(zone)
         assertTrue(schedule.matches(monday.plusHours(23)))
@@ -155,16 +179,11 @@ class GuardPolicyTest {
         assertTrue(schedule.matches(monday.plusDays(1).plusHours(3)))
         assertFalse(schedule.matches(monday.plusDays(1).plusHours(6)))
         assertFalse(schedule.matches(monday.plusHours(3)))
-        val reminder = prefs.copy(remind = true)
-        val times = List(5) { base - it * MINUTE }
-        assertTrue(reminder.shouldRemind(base, times, 0, 0))
-        assertFalse(reminder.shouldRemind(base, times, 0, base - 5 * MINUTE))
-        assertFalse(prefs.shouldRemind(base, times, 0, 0))
     }
 
     @Test fun bedtimeNeedsContinuousGuardAndCatchesInteriorMinutes() {
         val schedule = Protection("睡前", 22 * 60 + 10, 22 * 60 + 30, setOf(1), true)
-        val bedtime = prefs.copy(periods = listOf(schedule))
+        val bedtime = prefs.copy(guard = false, periods = listOf(schedule))
         fun day(pkg: String, since: Long) = measure(listOf(mark(0, Signal.UNLOCK),
             mark(22 * 60 * MINUTE, Signal.RESUME, pkg), mark(23 * 60 * MINUTE, Signal.OFF)),
             date, zone, base + 24 * 60 * MINUTE, bedtime, emptyList(), base, guardSince = since)!!
@@ -197,7 +216,7 @@ class GuardPolicyTest {
         assertTrue(complete.canSettleUsage)
         assertFalse(complete.copy(unlockEvidence = false).canSettleUsage)
         assertFalse(complete.copy(complete = false).canSettleUsage)
-        val rewards = RewardRepository(temp.newFolder())
+        val rewards = RewardRepository(temp.newFolder()).apply { setAutoPointsEnabled(true, 1L) }
         assertEquals(0, rewards.settlePhoneUsageForDay(date.toString(), 0, partial.screen,
             hasData = partial.canSettleUsage).totalPoints)
         assertTrue(rewards.data.value.ledger.isEmpty())
@@ -210,16 +229,16 @@ class GuardPolicyTest {
         val path = temp.newFolder()
         val key = "focus-v1:2026-12-14:m1"
         val events = listOf(PointEvent("", date.toString(), "专注", 3, true, source = key, onceIncludingRevoked = true, stableId = key))
-        val repo = RewardRepository(path)
+        val repo = RewardRepository(path).apply { setAutoPointsEnabled(true, 1L) }
         assertEquals(3, repo.applyEvents(events, base).totalPoints)
         assertEquals(0, RewardRepository(path).applyEvents(events, base + 1).totalPoints)
         val rows = repo.data.value.ledger
         assertEquals(1, RewardEngine.normalizeLedger(rows + rows).count { it.id == key })
     }
 
-    @Test fun peacePlaySuppressesGuardAndRedeemsPointsCleanly() {
+    @Test fun legacyLedgerRecordsRemainReadable() {
         val path = temp.newFolder()
-        val rewards = RewardRepository(path)
+        val rewards = RewardRepository(path).apply { setAutoPointsEnabled(true, 1L) }
         // Insufficient balance must be rejected without writing ledger.
         assertTrue(rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base).isFailure)
         assertTrue(rewards.data.value.ledger.isEmpty())
@@ -240,69 +259,38 @@ class GuardPolicyTest {
         assertTrue(rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base + 2000).isFailure)
         assertEquals(10, rewards.data.value.availableBalance())
 
-        // PeaceUntil suppresses both app gate and unlock prompt until expiry.
-        val peaceUntil = base + PEACE_DURATION_MS
-        val settings = Goals(guardEnabled = true, peaceUntil = peaceUntil, peaceCost = 40)
-        assertNull(prefs.gate(video, (base + MINUTE).local(zone), null, null, null, 0, guardEnabled = true, peaceUntil = peaceUntil))
-        assertFalse(shouldPromptOnUnlock(prefs, settings, base + MINUTE, null, 0L, 0L))
-        assertNotNull(prefs.gate(video, peaceUntil.local(zone), null, null, null, 0, guardEnabled = true, peaceUntil = peaceUntil))
-        assertTrue(shouldPromptOnUnlock(prefs, settings, peaceUntil, null, 0L, 0L))
     }
 
-    @Test fun unlockPromptDebounceRecheckAndAppPassCoordination() {
-        val settings = Goals(guardEnabled = true)
-        // First unlock triggers prompt; within 3s debounce does not.
-        assertTrue(shouldPromptOnUnlock(prefs, settings, base, null, 0L, 0L))
-        assertFalse(shouldPromptOnUnlock(prefs, settings, base + 2_500L, null, 0L, base))
-        assertTrue(shouldPromptOnUnlock(prefs, settings, base + 3_000L, null, 0L, base))
+    @Test fun removingGlobalGuardDoesNotExposeASuppressedBannerOrOverrideANewChoice() {
+        val initial = FocusBook(data = FocusData(settings = Goals(guardEnabled = true)), prefs = prefs,
+            passes = mapOf(video to Pass(base + MINUTE, "daily", 0), news to Pass(base + MINUTE, "schedule", 0)))
+        assertTrue(initial.hadSuppressedBanner())
+        assertFalse(FocusBook().hadSuppressedBanner())
+        val retired = initial.retireDailyGuard()
+        assertFalse(retired.hadSuppressedBanner())
+        assertEquals(setOf(news), retired.passes.keys)
+        assertEquals(initial.prefs, retired.prefs)
+        assertSame(retired, retired.retireDailyGuard())
+    }
 
-        // Inside 5-min unlock pass: suppressed; at 5-min expiry: rechecks on launcher, skipped on hard-safety foreground.
-        val unlockPassUntil = base + UNLOCK_PASS_MS
-        assertFalse(shouldPromptOnUnlock(prefs, settings, base + MINUTE, null, unlockPassUntil, 0L))
-        assertTrue(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.miui.home"))
-        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.android.incallui"))
-        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.eg.android.AlipayGphone"))
-        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.self.toolbox"))
-
-        // Break round suppresses unlock prompt & recheck while active, and resumes once break ends.
-        val rest = Round.start(base + 1000, 5, false, rest = true)
-        assertFalse(shouldPromptOnUnlock(prefs, settings, base + 2000, rest, 0L, 0L))
-        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, rest, unlockPassUntil, "com.miui.home"))
-        assertTrue(shouldRecheckUnlock(prefs, settings, rest.endsAt, rest, unlockPassUntil, "com.miui.home"))
-
-        // App pass extends unlockPassUntil so double prompts never collide.
-        val appPassUntil = base + 7 * MINUTE
-        assertEquals(appPassUntil, coordinateUnlockPass(unlockPassUntil, appPassUntil))
-        assertEquals(appPassUntil, coordinateUnlockPass(appPassUntil, base + 2 * MINUTE))
-
-        // Unlock renewal timer only fires while staying on the same foreground package.
-        assertTrue(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, "com.miui.home", "com.miui.home"))
-        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, "com.miui.home", "com.miui.notes"))
-        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, null, "com.miui.home"))
-        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, unlockPassUntil, "com.miui.home", "com.miui.home"))
-
-        // Active 2-minute unlock pass suppresses opening other guarded apps in daily/schedule mode,
-        // while keeping strict focus restriction and daily app limits enforced.
-        val otherApp = "tv.danmaku.bili"
-        val at = (base + MINUTE).local(zone)
-        assertNull(prefs.gate(otherApp, at, null, null, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
-        assertNotNull(prefs.gate(otherApp, unlockPassUntil.local(zone), null, null, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
-        val restricted = Round.start(base, 25, restrict = true)
-        val focusPrefs = prefs.copy(rules = mapOf(otherApp to AppRule(group = Group.HOOKED, focus = true)))
-        assertNotNull(focusPrefs.gate(otherApp, at, restricted, restricted.id, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
-        val limitedPrefs = prefs.copy(rules = mapOf(otherApp to AppRule(group = Group.HOOKED, limitMin = 10)))
-        assertNotNull(limitedPrefs.gate(otherApp, at, null, null, null, 10 * MINUTE, guardEnabled = true, unlockPassUntil = unlockPassUntil))
+    @Test fun oldUnlockStateIsClearedWithoutPromptingAgain() {
+        val book = FocusBook(prefs = prefs, unlockPassUntil = base + GUARD_PASS_MS, lastUnlockPromptAt = base)
+        val after = book.clearedForScreenOff()
+        assertEquals(0L, after.unlockPassUntil)
+        assertEquals(0L, after.lastUnlockPromptAt)
+        assertNull(after.prefs.gate(video, base.local(zone), null, null, null))
+        assertFalse(after.hasRecentPass(base))
     }
 
     @Test fun wechatAndQqGuardedNormallyButPaymentScanAndCallBypassed() {
         val at = base.local(zone)
-        // WeChat and QQ are no longer hard-exempted and receive default 3s guard when guardAllApps = true.
+        val round = Round.start(base, 25, true)
         assertFalse(sensitive("com.tencent.mm"))
         assertFalse(sensitive("com.tencent.mobileqq"))
         assertTrue(prefs.shouldGuardApp("com.tencent.mm"))
         assertTrue(prefs.shouldGuardApp("com.tencent.mobileqq"))
-        assertEquals(8, prefs.gate("com.tencent.mm", at, null, null, null, 0)?.waitSec)
-        assertEquals(8, prefs.gate("com.tencent.mobileqq", at, null, null, null, 0)?.waitSec)
+        assertEquals(round.id, prefs.gate("com.tencent.mm", at, round, round.id, null)?.mode)
+        assertEquals(round.id, prefs.gate("com.tencent.mobileqq", at, round, round.id, null)?.mode)
 
         // Normal WeChat/QQ screens must NOT bypass.
         for (normalCls in listOf(
@@ -347,44 +335,8 @@ class GuardPolicyTest {
             assertTrue("hard safety qq class $safeQq", isHardSafetyForeground("com.tencent.mobileqq", safeQq))
         }
 
-        // Unlock recheck also respects WeChat payment screens.
-        val settings = Goals(guardEnabled = true)
-        val passEnd = base + UNLOCK_PASS_MS
-        assertFalse(
-            shouldRecheckUnlock(
-                prefs, settings, passEnd, null, passEnd,
-                "com.tencent.mm", "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
-            ),
-        )
-        assertTrue(
-            shouldRecheckUnlock(
-                prefs, settings, passEnd, null, passEnd,
-                "com.tencent.mm", "com.tencent.mm.ui.LauncherUI",
-            ),
-        )
-    }
-
-    @Test fun screenOffClearsUnlockPassSoNextUnlockAlwaysPrompts() {
-        val settings = Goals(guardEnabled = true)
-        val book = FocusBook(
-            data = FocusData(settings = settings),
-            prefs = prefs,
-            unlockPassUntil = base + UNLOCK_PASS_MS,
-            lastUnlockPromptAt = base,
-        )
-        // Before screen off, 5-minute unlock pass suppresses prompt.
-        assertFalse(shouldPromptOnUnlock(book.prefs, book.data.settings, base + MINUTE, null, book.unlockPassUntil, book.lastUnlockPromptAt))
-
-        // After screen off, unlock pass and debounce are cleared so reopening the phone always prompts.
-        val afterOff = book.clearedForScreenOff()
-        assertEquals(0L, afterOff.unlockPassUntil)
-        assertEquals(0L, afterOff.lastUnlockPromptAt)
-        assertTrue(shouldPromptOnUnlock(afterOff.prefs, afterOff.data.settings, base + 1_000L, null, afterOff.unlockPassUntil, afterOff.lastUnlockPromptAt))
-        assertTrue(shouldPromptOnUnlock(afterOff.prefs, afterOff.data.settings, base + MINUTE, null, afterOff.unlockPassUntil, afterOff.lastUnlockPromptAt))
-
-        // Peace Play still suppresses unlock prompt across screen off.
-        val peaceful = afterOff.copy(data = afterOff.data.copy(settings = settings.copy(peaceUntil = base + PEACE_DURATION_MS)))
-        assertFalse(shouldPromptOnUnlock(peaceful.prefs, peaceful.data.settings, base + MINUTE, null, peaceful.unlockPassUntil, peaceful.lastUnlockPromptAt))
+        assertTrue(unsafeWindow("com.tencent.mm", "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI"))
+        assertFalse(unsafeWindow("com.tencent.mm", "com.tencent.mm.ui.LauncherUI"))
     }
 
     @Test fun transientSystemWindowsAndUnlockGraceNeverDismissPrompt() {
@@ -493,8 +445,8 @@ class GuardPolicyTest {
         assertEquals("高沉迷", appRuleStatusLabel(AppRule(Group.HOOKED), guardAllApps = true, eligible = true))
         assertEquals("易分心", appRuleStatusLabel(AppRule(Group.DISTRACTING), guardAllApps = true, eligible = true))
         assertEquals("免打扰（必要）", appRuleStatusLabel(AppRule(Group.NECESSARY), guardAllApps = true, eligible = true))
-        assertEquals("默认防沉迷", appRuleStatusLabel(null, guardAllApps = true, eligible = true))
-        assertEquals("默认防沉迷", appRuleStatusLabel(AppRule(Group.OTHER), guardAllApps = true, eligible = true))
+        assertEquals("专注时限制", appRuleStatusLabel(null, guardAllApps = true, eligible = true))
+        assertEquals("专注时限制", appRuleStatusLabel(AppRule(Group.OTHER), guardAllApps = true, eligible = true))
         assertEquals("仅统计", appRuleStatusLabel(null, guardAllApps = false, eligible = true))
         assertEquals("仅统计", appRuleStatusLabel(AppRule(Group.OTHER), guardAllApps = false, eligible = true))
     }

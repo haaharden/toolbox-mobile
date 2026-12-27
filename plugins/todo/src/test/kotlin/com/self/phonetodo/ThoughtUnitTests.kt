@@ -5,6 +5,8 @@ import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
+import com.self.phonetodo.model.ThoughtIdea
+import com.self.phonetodo.model.PlanScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -118,6 +120,42 @@ class ThoughtUnitTests {
             assertEquals("## 新稿", persisted.content)
             assertEquals(202L, persisted.ideas.single { it.id == idea.id }.deletedAt)
             assertEquals("起点", persisted.activeIdeas().single().content)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun linkedIdeasKeepSourceAndRespectDraftClock() {
+        val idea = ThoughtIdea("dot:a:task%3A%2B%20b", "结论", 100L)
+        val topic = Thought("t", "主题", "原稿", createdAt = 80L, updatedAt = 105L, contentAt = 80L)
+        assertEquals("Dot", ThoughtEngine.source(idea.id))
+        assertTrue(ThoughtEngine.matchesIdea(idea, "dot"))
+        assertFalse(ThoughtEngine.matchesIdea(idea.copy(deletedAt = 110L), "结论"))
+        assertFalse(ThoughtEngine.draftIsCurrent(topic, idea))
+        assertTrue(ThoughtEngine.draftIsCurrent(topic.copy(contentAt = null), idea))
+        assertEquals(ThoughtEngine.TaskLink("task:+ b", true), ThoughtEngine.ideaTask(topic.id, idea.id))
+        assertEquals("idea-task:t%3A%20%2B~!:dot%3Aa", ThoughtEngine.ideaTask("t: +~!", "dot:a").id)
+    }
+
+    @Test
+    fun ideaCreatesOnlyOnePrivateTodoWithoutChangingHistory() {
+        val dir = Files.createTempDirectory("thought-tasks").toFile()
+        try {
+            val repo = ThoughtRepository(dir)
+            val todos = TodoRepository(dir)
+            val topic = repo.addThought("主题", "原稿", firstIdea = "写周报")!!
+            val idea = topic.activeIdeas().single()
+            assertNull(repo.ideaToTodo(todos, topic.id, idea.copy(content = "旧想法")))
+            val task = repo.ideaToTodo(todos, topic.id, idea)!!
+            assertEquals(true, task.hideable)
+            assertEquals(PlanScope.DAY, task.planScope)
+            assertEquals("写周报", task.text)
+            assertEquals(task, repo.ideaToTodo(todos, topic.id, idea))
+            assertEquals(task, TodoRepository(dir).data.value.activeTodos().single())
+            todos.deleteTodo(task.id)
+            assertNull(repo.ideaToTodo(todos, topic.id, idea))
+            assertEquals(topic, repo.data.value.activeThoughts().single())
         } finally {
             dir.deleteRecursively()
         }

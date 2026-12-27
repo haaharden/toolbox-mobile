@@ -82,8 +82,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-fun ThoughtScreen(
+internal fun ThoughtScreen(
     thoughts: List<Thought>,
+    tasks: IdeaTasks,
     nowMillis: Long,
     expandByDefault: Boolean,
     bottomPadding: Dp = 108.dp,
@@ -112,7 +113,7 @@ fun ThoughtScreen(
         if (q.isEmpty()) sorted
         else sorted.filter {
             it.title.contains(q, ignoreCase = true) || it.content.contains(q, ignoreCase = true) ||
-                it.ideas.any { idea -> idea.deletedAt == null && idea.content.contains(q, ignoreCase = true) }
+                it.ideas.any { idea -> ThoughtEngine.matchesIdea(idea, q) }
         }
     }
     var toggledIds by remember(expandByDefault) { mutableStateOf(setOf<String>()) }
@@ -168,6 +169,11 @@ fun ThoughtScreen(
                                 text = "还没有思考主题",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.onSurface,
+                            )
+                            Text(
+                                text = "可以让 Dot 记下聊出的结论，也可以自己新建主题。",
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                             Spacer(Modifier.height(18.dp))
                             Surface(
@@ -225,7 +231,7 @@ fun ThoughtScreen(
                                 ) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
-                                            text = "搜索主题、想法或整理稿…",
+                                            text = "搜索主题、正文或来源",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.onSurfaceVariant.copy(alpha = 0.72f),
                                             maxLines = 1,
@@ -307,6 +313,8 @@ fun ThoughtScreen(
                     items(items = filtered, key = { it.id }) { thought ->
                         ThoughtCard(
                             thought = thought,
+                            query = searchQuery.trim(),
+                            tasks = tasks,
                             expanded = isExpanded(thought.id),
                             nowMillis = nowMillis,
                             onSaveIdea = { idea, text -> onSaveIdea(thought.id, idea, text) },
@@ -695,6 +703,8 @@ private fun PendingQuestionsCard(
 @Composable
 private fun ThoughtCard(
     thought: Thought,
+    query: String,
+    tasks: IdeaTasks,
     expanded: Boolean,
     nowMillis: Long,
     onToggleExpand: () -> Unit,
@@ -705,7 +715,10 @@ private fun ThoughtCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val ideas = remember(thought.ideas) { thought.activeIdeas() }
-    var showDraft by rememberSaveable(thought.id) { mutableStateOf(false) }
+    val draftCurrent = ThoughtEngine.draftIsCurrent(thought, ideas.firstOrNull())
+    val matches = remember(ideas, query) { if (query.isBlank()) emptyList() else ideas.filter { ThoughtEngine.matchesIdea(it, query) } }
+    val draftMatch = query.isNotBlank() && thought.content.contains(query, ignoreCase = true)
+    var showDraft by rememberSaveable(thought.id, query) { mutableStateOf(false) }
     var capture by rememberSaveable(thought.id) { mutableStateOf("") }
     var quickAdd by rememberSaveable(thought.id) { mutableStateOf(false) }
 
@@ -803,14 +816,25 @@ private fun ThoughtCard(
                 if (!expanded) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            val preview = ideas.firstOrNull()?.content ?: thought.content
+                            val preview = when {
+                                matches.isNotEmpty() -> matches.first().content
+                                draftMatch || draftCurrent -> thought.content
+                                else -> ideas.firstOrNull()?.content.orEmpty()
+                            }
                             if (preview.isNotBlank()) Text(
                                 text = ThoughtEngine.previewLine(preview),
-                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurface,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
+                            val summary = when {
+                                matches.isNotEmpty() -> "匹配 ${matches.size} 条想法"
+                                draftMatch -> "匹配整理稿"
+                                draftCurrent -> "当前认识 · 整理稿"
+                                ideas.isNotEmpty() -> "当前认识 · ${ThoughtEngine.source(ideas.first().id)}"
+                                else -> "暂无想法"
+                            }
                             Text(
-                                text = "${ideas.size} 条想法 · " + formatThoughtMeta(thought.lastActivity(), nowMillis),
+                                text = "$summary · " + formatThoughtMeta(thought.lastActivity(), nowMillis),
                                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
                             )
                         }
@@ -844,7 +868,7 @@ private fun ThoughtCard(
                     ) {
                         FilterChip(
                             selected = !showDraft, onClick = { showDraft = false },
-                            label = { Text("想法记录 ${ideas.size}") },
+                            label = { Text("想法历程 ${ideas.size}") },
                         )
                         FilterChip(
                             selected = showDraft, onClick = { showDraft = true },
@@ -852,7 +876,26 @@ private fun ThoughtCard(
                         )
                     }
                     if (!showDraft) {
-                        IdeaStream(ideas, onEdit = { idea, text -> onSaveIdea(idea, text) }, onDelete = onDeleteIdea)
+                        if (draftCurrent || draftMatch) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val label = if (draftCurrent) "当前认识" else "整理稿"
+                                Text(
+                                    "$label · ${thoughtTime(thought.contentAt ?: thought.updatedAt)}",
+                                    style = MaterialTheme.typography.labelMedium, color = colors.primary, modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { showDraft = true }) { Text("查看整理稿") }
+                            }
+                            Text(thought.content.trim(), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                        }
+                        if (matches.isNotEmpty()) Text("找到 ${matches.size} 条想法", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        if (ideas.isNotEmpty() || !draftCurrent) IdeaStream(
+                            ideas = matches.ifEmpty { ideas },
+                            topicId = thought.id,
+                            current = if (draftCurrent) null else ideas.firstOrNull(),
+                            tasks = tasks,
+                            onEdit = { idea, text -> onSaveIdea(idea, text) },
+                            onDelete = onDeleteIdea,
+                        )
                     } else if (parsed.sections.isNotEmpty()) {
                         if (parsed.intro.isNotBlank()) {
                             SelectionContainer {

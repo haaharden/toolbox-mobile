@@ -5,6 +5,7 @@ import com.self.phonetodo.domain.*
 import com.self.phonetodo.model.*
 import com.self.toolbox.pluginapi.CloudFiles
 import com.self.toolbox.pluginapi.CloudScope
+import com.self.toolbox.pluginapi.DotBatch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.*
 
@@ -43,9 +44,14 @@ class TodoStores(val todoRepository: TodoRepository, val journalRepository: Jour
 class TodoCloud(
     stores: () -> TodoStores,
     private val habits: Boolean,
+    private val dotEnabled: () -> Boolean = { false },
     private val historyVisible: () -> Boolean = { true },
 ) : CloudScope {
     override fun showHistoryDetail() = historyVisible()
+    override fun dotEnabled() = historyVisible() && dotEnabled.invoke()
+    override fun receiveDot(data: JsonObject, text: String, known: Set<String>) =
+        if (dotEnabled()) applyDotInbox(data, habits, text, known, System.currentTimeMillis())
+        else DotBatch(data, emptyList())
     private val plugin by lazy(stores)
     override val id = if (habits) "habits" else "todo"
     override val title = if (habits) "习惯与反思" else "待办与积分"

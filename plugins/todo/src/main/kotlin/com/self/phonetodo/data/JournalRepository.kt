@@ -347,15 +347,18 @@ class JournalRepository internal constructor(private val dataDir: File) {
         var saved: JournalEntry? = null
         mutate { cur ->
             val previous = cur.entries
-                .filter { it.deletedAt == null && it.dateKey == day && it.topicId == null && !it.id.startsWith("daily-thought:") }
+                .filter { it.deletedAt == null && it.dateKey == day && it.topicId == null &&
+                    !it.id.startsWith("daily-thought:") && !it.id.startsWith("dot:") && it.tomorrowOneThing.isNotBlank() }
                 .maxByOrNull { it.updatedAt }
-            val base = previous ?: cur.entries.firstOrNull { it.id == id } ?: JournalEntry(id = id, dateKey = day, createdAt = now)
+            // A newly appended personal note must not become the target of an edit to a plan.
+            val canonical = cur.entries.firstOrNull { it.id == id }
+            val base = previous ?: canonical?.takeIf { it.deletedAt == null } ?: JournalEntry(id = id, dateKey = day, createdAt = now)
             val next = base.copy(
                 dateKey = day,
                 tomorrowOneThing = clean,
                 topicId = null,
                 deletedAt = null,
-                updatedAt = if (previous == null) now else monotonicTs(now, previous.effectiveTs()),
+                updatedAt = monotonicTs(now, (previous ?: canonical)?.effectiveTs() ?: 0L),
             )
             saved = next
             if (previous == next) cur

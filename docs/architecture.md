@@ -13,7 +13,7 @@
 
 ## 模块边界
 
-- **Windows 宿主**提供窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供各分组的快照、合并、校验、提交与可读明细生成。饮食同步后支持按配置触发本机加密 Webhook。
+- **Windows 宿主**提供窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供各分组的快照、合并、校验、提交与可读明细生成。餐照和文章同步到 Windows 后，可由已连接本机的 Dot 按需处理。旧 Webhook 已停用。
 - **Android 宿主**通过 `ServiceLoader` 发现静态链接的插件（`:plugins:todo`、`:plugins:zai`）并按需激活。待办插件通过 `CloudScope` 接入云同步，跨模块调用通过 `PluginActionBus` 与平台桥接完成。
 - **云同步分层**：Windows `Cloud` / Android `GoogleCloud` 负责授权与调度，`Replica` 负责本机快照、历史（每组最多 20 份）与合并，`Drive` 负责私人 `Toolbox` 目录定位、访问校验与传输。
 

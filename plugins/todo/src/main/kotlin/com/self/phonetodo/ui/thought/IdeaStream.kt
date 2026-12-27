@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import com.self.phonetodo.model.Memo
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtIdea
+import com.self.phonetodo.model.Todo
+import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.Instant
@@ -49,6 +51,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val ideaTime = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
+internal fun thoughtTime(at: Long): String = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(ideaTime)
+
+internal class IdeaTasks(
+    val byId: Map<String, Todo>,
+    val privacyPeek: Boolean,
+    val open: (Todo) -> Unit,
+    val create: (String, ThoughtIdea) -> Unit,
+)
 
 @Composable
 internal fun IdeaComposer(text: String, change: (String) -> Unit, save: () -> Boolean) {
@@ -96,13 +106,16 @@ internal fun IdeaDialog(title: String, text: String, change: (String) -> Unit, c
 @Composable
 internal fun IdeaStream(
     ideas: List<ThoughtIdea>,
+    topicId: String,
+    current: ThoughtIdea?,
+    tasks: IdeaTasks,
     onEdit: (ThoughtIdea, String) -> Boolean,
     onDelete: (ThoughtIdea) -> Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     var limit by rememberSaveable { mutableIntStateOf(6) }
     if (ideas.isEmpty()) {
-        Text("还没有想法，在上面记下第一条吧。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text("可以手写想法，也可以让 Dot 把结论记到这个主题。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
     ideas.take(limit).forEach { idea ->
         key(idea.id) {
@@ -113,9 +126,13 @@ internal fun IdeaStream(
             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val time = Instant.ofEpochMilli(idea.createdAt).atZone(ZoneId.systemDefault()).format(ideaTime)
+                    val time = thoughtTime(idea.createdAt)
+                    val source = ThoughtEngine.source(idea.id)
+                    if (idea == current) {
+                        Text("当前认识", style = MaterialTheme.typography.labelLarge, color = colors.primary, modifier = Modifier.padding(end = 8.dp))
+                    }
                     Text(
-                        text = if (idea.updatedAt > idea.createdAt) "$time · 已编辑" else time,
+                        text = "$source · $time" + if (idea.updatedAt > idea.createdAt) " · 已编辑" else "",
                         modifier = Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
                     )
                     IconButton(onClick = { original = idea.content; revision = idea.updatedAt; edit = idea.content }, modifier = Modifier.size(36.dp)) {
@@ -128,6 +145,20 @@ internal fun IdeaStream(
                 SelectionContainer {
                     Text(idea.content, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp), color = colors.onSurface)
                 }
+                val link = ThoughtEngine.ideaTask(topicId, idea.id)
+                val task = tasks.byId[link.id]
+                when {
+                    task?.deletedAt != null || (task == null && link.external) ->
+                        Text(
+                            if (task != null) "关联待办已删除" else "关联待办尚未同步或已删除",
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                        )
+                    task != null -> TextButton(onClick = { tasks.open(task) }) {
+                        val title = if (tasks.privacyPeek) "查看关联待办" else task.text
+                        Text((if (task.done) "已完成" else "待办") + " · " + title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    else -> TextButton(onClick = { tasks.create(topicId, idea) }) { Text("转为今日待办") }
+                }
             }
             edit?.let { text ->
                 IdeaDialog("编辑想法", text, { edit = it }, { edit = null }, {
@@ -137,7 +168,7 @@ internal fun IdeaStream(
             if (deleting) WarmStudioAlertDialog(
                 onDismissRequest = { deleting = false },
                 title = { Text("删除这条想法？") },
-                text = { Text("整理稿和其他想法不会受到影响。") },
+                text = { Text("整理稿、其他想法和关联待办都会保留。") },
                 confirmButton = {
                     TextButton(onClick = { if (onDelete(idea)) deleting = false }) { Text("删除", color = colors.error) }
                 },

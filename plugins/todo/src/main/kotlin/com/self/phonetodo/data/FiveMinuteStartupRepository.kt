@@ -48,7 +48,10 @@ class FiveMinuteStartupRepository internal constructor(
         ) {
             onAwaitingChoice?.invoke(next)
         }
-        if (FiveMinuteStartupEngine.canAwardPoints(next, nowMs)) {
+        // An elapsed timer may be retried on every tick, including after an opt-in.
+        if (FiveMinuteStartupEngine.canAwardPoints(next, nowMs) &&
+            rewards.data.value.pointsRules.autoSince in 1L..next.startedAt
+        ) {
             val result = rewards.awardPointsRule(
                 ruleKey = PointsRuleKeys.PROCRASTINATION_START_5M,
                 dayKey = dayKey,

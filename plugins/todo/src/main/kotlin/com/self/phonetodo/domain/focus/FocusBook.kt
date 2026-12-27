@@ -16,6 +16,7 @@ import kotlinx.serialization.Serializable
     val observedSince: Long = 0, val lastCheck: Long = 0, val lastReminder: Long = 0,
     val unlockPassUntil: Long = 0, val lastUnlockPromptAt: Long = 0,
     val finish: Finish? = null, val migrated: Boolean = false,
+    val dailyGuardRetired: Boolean = false,
 ) {
     fun current(now: Long) = data.latest()?.takeIf { it.active(now) }
     fun phoneDays(): List<PhoneDay> = (data.days.associateBy { it.day } +
@@ -23,6 +24,15 @@ import kotlinx.serialization.Serializable
     fun localData() = data.copy(days = phoneDays())
     fun projection() = data.copy(days = if (!prefs.share) emptyList()
         else if (prefs.shareApps) data.days else data.days.map { it.copy(apps = emptyList()) })
+    // The old global guard suppressed the statistics banner even when its switch
+    // retained the default "on". Retiring the guard must not silently expose it.
+    fun hadSuppressedBanner() = !dailyGuardRetired && (prefs.guard || data.settings.guardEnabled)
+
+    fun retireDailyGuard(): FocusBook = if (dailyGuardRetired) this else clearedForScreenOff().copy(
+        dailyGuardRetired = true,
+        passes = passes.filterValues { it.mode != "daily" },
+    )
+
     fun clearedForScreenOff(): FocusBook =
         if (unlockPassUntil == 0L && lastUnlockPromptAt == 0L) this
         else copy(unlockPassUntil = 0L, lastUnlockPromptAt = 0L)

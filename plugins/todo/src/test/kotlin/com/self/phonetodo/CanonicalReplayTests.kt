@@ -17,6 +17,7 @@ import com.self.phonetodo.model.DailyReflectionCheckin
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.RewardData
+import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.RewardItem
 import com.self.phonetodo.model.RewardLedgerEntry
 import com.self.phonetodo.model.RewardLedgerKind
@@ -45,7 +46,7 @@ class CanonicalReplayTests {
     fun windowsCanonicalFixture_isByteExactAndAllPointEventsReplayIdempotently() {
         val syncBytes = Files.readAllBytes(Path.of("contract/sync-contract.md"))
         assertEquals(
-            "3D15B1AC68F9DC77B18289A977E27FB75B066E41E61FBEA58D9185280A29F64A",
+            "54B42227A258B8FF266761CD4FBD89AB5AA361C42EE198930E2F8DA8BC2C96D1",
             sha256(syncBytes),
         )
         assertFalse(syncBytes.contains(13.toByte()))
@@ -67,6 +68,7 @@ class CanonicalReplayTests {
 
         val dir = Files.createTempDirectory("canonical-points-replay").toFile()
         val repo = RewardRepository(dir)
+        repo.setAutoPointsEnabled(true, 1L)
         val day = "2026-12-20"
         assertEquals(0, repo.awardDailyThought(day, affirmed = false, nowMs = 1L).totalPoints)
         assertTrue(repo.awardDailyThought(day, affirmed = true, nowMs = 2L).awarded)
@@ -158,7 +160,7 @@ class CanonicalReplayTests {
         assertEquals(first.id, retry.id)
         assertEquals(1, repo.data.value.activeLedger().count { it.sourceKey?.startsWith("custom-reward:2026-12-20:") == true })
 
-        var rewards = RewardData()
+        var rewards = RewardData(pointsRules = PointsRules(autoSince = 1L))
         rewards = ExerciseRewardEngine.settleDay(rewards, "2026-12-20", 15, 4L).data
         rewards = ExerciseRewardEngine.settleDay(rewards, "2026-12-20", 30, 5L).data
         rewards = ExerciseRewardEngine.settleDay(rewards, "2026-12-20", 60, 6L).data

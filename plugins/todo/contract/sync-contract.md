@@ -71,6 +71,8 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 
 思考主题的 `content` 保留为整理稿。每个主题的 `ideas`（旧文档缺省为 `[]`）含独立记录 `{id,content,createdAt,updatedAt,deletedAt}`，其中 `updatedAt` 缺省为 `createdAt`。合并主题时先将 `ideas` 置空裁决主题字段；再对该主题两端的全部想法按 ID 独立合并、清理墓碑和排序。增删改想法不推进主题的时间戳。主题删除后，其下所有想法均不可见。问题转入时，以 `<memo.id>:<memo.updatedAt>` 为来源，想法 ID 为 `idea:<来源>`，转为新主题时主题 ID 为 `topic:<来源>`，成功写入后归档原问题。
 
+Dot 新增的想法使用 `dot:<uuid>`，可在末尾追加 `:<编码后的待办 ID>` 关联已有待办。来源只依赖想法 ID，编辑后仍可区分 Dot、问题转入及手记。没有显式关联时，手动转出的今日待办使用 `idea-task:<编码后的主题 ID>:<编码后的想法 ID>`，默认 `hideable=true`。编码与 JavaScript `encodeURIComponent` 一致。双端按同一 ID 去重，已有的待办和删除标记都保留。显式关联的待办尚未同步时，不自动新建替代项。
+
 Thought 整理稿和 Memo 问题文字的 `contentAt` 缺省为 `null`，表示文字时间取 `updatedAt`。置顶、改标题、归档、取消归档等不改正文的操作保留原文字时间；改正文时重置为 `null`。同 ID 两侧均未提供非空 `contentAt` 时仍按原记录规则合并。否则，记录裁决后独立取文字时间更大的 `content`，同时间以正文的规范 JSON 字典序较大者胜；将文字时间写入 `contentAt`，若等于结果的 `updatedAt` 则写 `null`。
 
 字符串排序均按 UTF-16 码元。以上是存储及传输顺序，手机待办、规划、思考及日记各有自己的视图排序，分类和习惯列表中直接消费数组的视图按同步后的顺序展示。数组顺序参与上传等价判断，JSON 对象属性顺序不参与。固定 `nowMs`，对于任意输入 `merge(A,B) == merge(B,A)`。`merge(A,A) == A` 对已规范化输入成立。乱序、旧版本和超出保留窗口的输入在第一次合并时规范化，结果再与自身合并完全相等。两端使用同一契约后，收敛的云文档保持零写入。
@@ -105,10 +107,10 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 
 ## 每日反思
 
-- `reflectionTopics` 与 `entries` 各自按 ID 合并。旧日记的 `topicId=null`，不参与每日反思。反思按 `dateKey + topicId` 写入同一活记录，新记录使用稳定 ID `reflection:<topicId>:<dateKey>`，标题采用主题名称。
-- `journals.json` 顶层的 `reflectionReminderTime`（`HH:mm` 或 `null`）与 `reflectionReminderUpdatedAt`（默认 `0`）随云文档跨端同步，文档 `version` 保持 `1` 以兼容旧客户端；当日已提醒去重标记 `reflectionRemindedOn` 仅保存在各设备本地设置。
+- `reflectionTopics` 与 `entries` 各自按 ID 合并。随记与旧日记的 `topicId=null`，不绑定主题。Dot 整理的记录使用 `id="dot:<uuid>"` 和 `topicId=null`，单独展示，不参与个人反思完成判定，也不作为按日更新日记或明天计划的目标。反思按 `dateKey + topicId` 写入同一活记录，新记录使用稳定 ID `reflection:<topicId>:<dateKey>`，标题采用主题名称。
+- `journals.json` 顶层的 `reflectionReminderTime`（`HH:mm` 或 `null`）与 `reflectionReminderUpdatedAt`（默认 `0`）随云文档跨端同步，文档 `version` 保持 `1` 以兼容旧客户端；未设置时不提醒，旧版设备已选时间在云端尚无设置时保留并迁移。21:00 只作手动开启时的建议。当天去重标记 `reflectionRemindedOn` 仅保存在各设备本地设置。
 - `journals.json` 顶层的 `dailyCheckins`（默认 `[]`）按 `dateKey` 存储每日统一反思记录（症状、运动与明确完成状态），不全量改写原有 `entries`，文档 `version` 保持 `1`，旧客户端读入忽略并在写回时按未知顶层字段透传。写入时使用稳定 ID `daily-checkin:<dateKey>`。
-- `breathSeverity`（`0..4` 或 `null`）、`aerobicMinutes` 与 `anaerobicMinutes`（非负整数或 `null`）、`exerciseItems`（文本）、`strengthDone`（布尔或 `null`）严格区分未填（`null`/缺失）与显式零值（`0`/`false`）。`completedAt` 非空表示用户明确提交完成该日反思，同步后两端均视为已完成并取消当日残余提醒；存在 `completedAt == null` 的活记录时视为未完成草稿；仅当该日无任何活 `dailyCheckins` 记录时，为兼容旧客户端回退至“全部活跃主题均有非空正文（无活跃主题时至少一篇非空日记）”判定。
+- `breathSeverity`（`0..4` 或 `null`）、`aerobicMinutes` 与 `anaerobicMinutes`（非负整数或 `null`）、`exerciseItems`（文本）、`strengthDone`（布尔或 `null`）严格区分未填（`null`/缺失）与显式零值（`0`/`false`）。`completedAt` 非空表示用户明确提交完成该日反思，同步后两端均视为已完成并取消当日残余提醒；存在 `completedAt == null` 的活记录时视为未完成草稿；仅当该日无任何活 `dailyCheckins` 记录时，为兼容旧客户端回退至“全部活跃主题均有非空正文（无活跃主题时至少一篇非空个人日记，不含 Dot 和每日思考状态）”判定。
 - 本周运动统计按设备本地自然周（周一至周日）聚合该周内活的 `dailyCheckins` 记录（按 `dateKey` 去重）：有氧分钟累加非空 `aerobicMinutes`（150 分钟达标、180 分钟理想）；力量训练按 `strengthDone == true`，或未明确选择力量且 `anaerobicMinutes > 0` 的不同日期计数，每天最多计 1 次（2 次达标、3 次理想）。`dailyCheckins` 随现有 `habits` 分组同步，不扩大授权、不导出额外纯文本明细、不向其他模块或外部通知泄露具体健康内容。
 - 非空（去首尾空白后）内容按主题的 `points` 当日记分一次。来源键为 `reflection:<topicId>:<dateKey>:custom`，使用与待办相同的正负类型及去重规则。清空内容按 `reflection:<topicId>:<dateKey>:` 前缀撤销。归档或删除主题不删除历史记录。
 
@@ -146,7 +148,11 @@ Windows item 191 uses the existing `weeklyAerobicMinutes` field as the unified w
 
 `pointsRules` 是 rewards 文档唯一新增顶层对象，属性顺序固定。行为事件继续沿用 ledger 的稳定 `sourceKey`，不增加行为事件顶层数组。固定键为 `reflection:<dayKey>`、`daily-thought:<dayKey>`、`sedentary-rest:<restStartedAt>`、`focus-start-5m:<todoId>:<startedAt>`、`behavior:active-stop-scrolling:<dayKey>`、`behavior:focus-return:<dayKey>`、`tomorrow-plan:<dayKey>`。
 
+在 `pointsRules.updatedAt` 之后追加可选字段 `autoSince`（Unix 毫秒）。缺省或 0 表示关闭自动计分，序列化时省略。开启时记录当前时间，修改规则时保留原值。切换开关与修改规则都递增 `updatedAt`，按原有整组规则合并，关闭状态也可覆盖旧设备传来的开启时间。关闭时保留历史流水、各项分值、手动计分和手动撤销，暂停自动加扣分与自动撤销。每日结算只处理最近一次开启日及之后的数据，每周结算只处理开启所在 ISO 周及之后的数据。
+
 ### RewardItem 与共享兑换权益
+
+旧娱乐兑换和全局解除权益仅保留在历史记录中。新版停止提供计时娱乐兑换，加载和同步旧流水时不再启动计时。普通自定义奖励和已有余额继续保留。
 
 `RewardItem` 的 canonical JSON 字段顺序固定为 `id`、`name`、`cost`、`note`、`iconKey`、`globalUnlock`、`durationMinutes`、`enabled`、`oneOff`、`content`、`createdAt`、`updatedAt`、`deletedAt`。字段类型依次为 string、string、integer、string、string、boolean、integer、boolean、boolean、string、Unix 毫秒整数、Unix 毫秒整数和 nullable Unix 毫秒整数。旧奖励缺失的 `globalUnlock`、`durationMinutes`、`oneOff`、`content` 读取为 `false`、`0`、`false`、`""`，不会重算历史流水。
 

@@ -42,8 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.WeeklyExerciseProgress
 import com.self.phonetodo.model.BreathSeverityLevel
-import com.self.phonetodo.model.JournalEntry
-import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
@@ -93,28 +91,6 @@ internal fun parseAerobicMinutesInput(raw: String): Int? {
     return parsed.coerceIn(0, MAX_DAILY_AEROBIC_MINUTES)
 }
 
-/**
- * Checks whether today's reflection may be explicitly marked completed.
- * - If no active (non-archived, non-deleted) fixed topics exist, never blocks completion.
- * - If at least one active fixed topic exists, at least one active topic must have non-blank
- *   content (considering both already-saved entries and in-flight unfocused drafts).
- * - Does not require answering every topic and imposes no minimum character count.
- */
-internal fun hasRequiredFixedTopicAnswer(
-    topics: List<ReflectionTopic>,
-    dayKey: String,
-    savedByTopicId: Map<String?, JournalEntry>,
-    drafts: Map<String, String>,
-): Boolean {
-    val activeTopics = topics.filter { !it.archived && it.deletedAt == null }
-    if (activeTopics.isEmpty()) return true
-    return activeTopics.any { topic ->
-        val draftKey = "$dayKey:${topic.id}"
-        val effective = if (draftKey in drafts) drafts[draftKey].orEmpty() else savedByTopicId[topic.id]?.content.orEmpty()
-        effective.isNotBlank()
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DailyReflectionCheckinCard(
@@ -131,9 +107,7 @@ internal fun DailyReflectionCheckinCard(
     exerciseItems: String = "",
     strengthDone: Boolean?,
     weeklyPreview: WeeklyExerciseProgress,
-    missingTopicNotice: String? = null,
-    onJumpToTopics: (() -> Unit)? = null,
-    onSkipTopicsComplete: (() -> Unit)? = null,
+    submitError: String? = null,
     onEditFitnessGoal: (() -> Unit)? = null,
     onSelectBreath: (Int?) -> Unit,
     onChangeAerobicMinutes: (Int?, String) -> Unit,
@@ -211,8 +185,8 @@ internal fun DailyReflectionCheckinCard(
                             text = when {
                                 isCompleted && isToday -> "今日已完成"
                                 isCompleted -> "已完成"
-                                isToday -> "待完成"
-                                else -> "未提交"
+                                isToday -> "按需记录"
+                                else -> "选填"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
@@ -482,70 +456,8 @@ internal fun DailyReflectionCheckinCard(
                 onEditGoal = if (!readOnly) onEditFitnessGoal else null,
             )
 
-            if (!readOnly && !missingTopicNotice.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.09f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = missingTopicNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onSkipTopicsComplete != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = studio.surfaceSubtle,
-                                contentColor = colors.onSurface,
-                                border = BorderStroke(0.5.dp, colors.outlineVariant),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        TodoHaptics.confirm(view)
-                                        onSkipTopicsComplete()
-                                    },
-                            ) {
-                                Text(
-                                    text = "跳过并完成",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                        if (onJumpToTopics != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = studio.terracotta,
-                                contentColor = colors.onPrimary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        TodoHaptics.tick(view)
-                                        onJumpToTopics()
-                                    },
-                            ) {
-                                Text(
-                                    text = "去写反思",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+            if (!readOnly && !submitError.isNullOrBlank()) {
+                Text(submitError, style = MaterialTheme.typography.bodySmall, color = colors.error)
             }
 
             // 5. Submit / Save / Snooze Actions

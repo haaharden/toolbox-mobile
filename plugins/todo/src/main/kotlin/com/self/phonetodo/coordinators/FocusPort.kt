@@ -23,20 +23,11 @@ internal interface FocusPort {
     fun registerFocusSurface(canAct: Boolean): () -> Unit
     fun refresh(collect: Boolean = false): Job
     fun tick()
-    fun renewReminders()
     fun start(minutes: Int?, restrict: Boolean, rest: Boolean = false)
     fun extend(id: String, opId: String, minutes: Int)
     fun end(id: String)
     fun dismiss()
 
-    fun setGlobalGuard(enabled: Boolean)
     fun preferences(edit: (Preferences) -> Preferences)
     fun goals(edit: (Goals) -> Goals)
-    fun enterEntertainmentMode()
-    fun exitEntertainmentMode()
-    fun redeemPeacePlay(
-        minutes: Int = DEFAULT_PEACE_MINUTES,
-        nowMs: Long = System.currentTimeMillis(),
-        enterImmediately: Boolean = true,
-    ): Result<Long>
 }

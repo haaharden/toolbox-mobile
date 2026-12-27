@@ -47,6 +47,7 @@ import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
+import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import kotlinx.coroutines.delay
 
 
@@ -367,9 +368,10 @@ private fun BoardRow(
         pinned -> accent
         else -> colors.onSurfaceVariant
     }, tween(150), label = "plan title")
+    val showPoints = LocalAutoPointsEnabled.current
     val detail = buildList {
         if (plan.milestones.isNotEmpty()) add("里程碑 ${plan.milestones.count { it.done }}/${plan.milestones.size}")
-        if (plan.rewardPoints != 0) add("${plan.rewardPoints} 分")
+        if (showPoints && plan.rewardPoints != 0) add("${plan.rewardPoints} 分")
     }.joinToString(" · ")
     val shift = lane.indent(row.depth)
     Row(modifier.fillMaxWidth().heightIn(min = 38.dp).hoverable(interaction)

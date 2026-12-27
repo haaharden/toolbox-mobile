@@ -53,7 +53,7 @@ internal fun DailyThoughtCard(
                 Text("思考栏推进", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 if (progressed) {
                     Text(
-                        text = if (enabled && points > 0) "已推进 · +$points 分" else "已推进",
+                        text = "已推进",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = studio.success,

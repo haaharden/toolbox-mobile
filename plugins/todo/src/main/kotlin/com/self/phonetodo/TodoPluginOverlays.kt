@@ -167,12 +167,7 @@ internal fun TodoPluginOverlays(
                     fitnessGoal = rewardData.fitnessGoal,
                     pointsRules = rewardData.pointsRules,
                     focusUnlockGoal = focusState.data.settings.let { it.enabled && it.unlockGoal != null },
-                    entertainmentUnitMinutes = focusState.data.settings.effectiveUnitMinutes(),
-                    entertainmentPricePoints = focusState.data.settings.effectivePricePoints(),
-                    onSaveEntertainmentRate = { unitMinutes, pricePoints ->
-                        plugin.focus.setEntertainmentRate(unitMinutes, pricePoints)
-                        Toast.makeText(activity, "已更新兑换价格", Toast.LENGTH_SHORT).show()
-                    },
+                    onSetAutoPointsEnabled = plugin.rewardCoordinator::setAutoPointsEnabled,
                     onSaveUnifiedRules = { exUpdate, mealUpdate, prUpdate ->
                         exUpdate?.let { ex ->
                             plugin.rewardCoordinator.saveUnifiedExerciseRules(
@@ -231,6 +226,9 @@ internal fun TodoPluginOverlays(
                             Toast.makeText(activity, "已记录 $sign$pts 分", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    canRecalculateUsage = com.self.phonetodo.domain.PointsRulesEngine.canAutoScore(
+                        rewardData.pointsRules, yesterdayKey, System.currentTimeMillis(),
+                    ),
                     onRecalculateYesterdayUsage = {
                         val refreshed = plugin.usageRepository.refresh()
                         if (!refreshed.hasYesterdayData) {
@@ -444,7 +442,6 @@ internal fun TodoPluginDialogs(
             defaultTimeZone = settings.defaultTimeZone,
             defaultPlanScope = PlanScope.DAY,
             defaultPlanTarget = activeViewedDay,
-            defaultReminderOn = true,
             parentTodoTitle = parentTodoObj?.text,
             onBackToParent = returnToParentTodoId?.let { pid ->
                 {
@@ -598,7 +595,7 @@ internal fun TodoPluginDialogs(
 
     if (showRewardEditor) {
         val liveReward = editingRewardItem?.let { er ->
-            rewardData.activeRewards().firstOrNull { it.id == er.id } ?: er
+            rewardData.redeemableRewards().firstOrNull { it.id == er.id } ?: er
         }
         RewardItemEditorSheet(
             editing = liveReward,
@@ -699,7 +696,7 @@ internal fun TodoPluginDialogs(
                 runCatching {
                     plugin.articleCoordinator.submitCommand(instruction = instruction, url = url)
                 }.onSuccess {
-                    Toast.makeText(activity, "已发给 AI 管家，同步后自动执行", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "已加入 Dot 的文章队列", Toast.LENGTH_SHORT).show()
                 }.onFailure { err ->
                     Toast.makeText(activity, err.message ?: "发送失败", Toast.LENGTH_SHORT).show()
                 }

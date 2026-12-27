@@ -8,6 +8,7 @@ import com.self.phonetodo.model.THOUGHT_DATA_VERSION
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.ThoughtIdea
+import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.Memo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +158,12 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
             val at = monotonicTs(nowMs, maxOf(old.createdAt, old.updatedAt))
             ideas.map { if (it.id == ideaId) it.copy(deletedAt = at, updatedAt = at) else it }
         } != null
+
+    fun ideaToTodo(todos: TodoRepository, thoughtId: String, expected: ThoughtIdea, nowMs: Long = System.currentTimeMillis()): Todo? {
+        val topic = data.value.thoughts.firstOrNull { it.id == thoughtId && it.deletedAt == null } ?: return null
+        if (expected.deletedAt != null || expected !in topic.ideas) return null
+        return todos.addIdeaTask(ThoughtEngine.ideaTask(thoughtId, expected.id), expected.content, nowMs)
+    }
 
     /** Write first, archive second. Retrying the same memo revision after an interrupted archive is safe. */
     fun transferQuestion(todos: TodoRepository, question: Memo, thoughtId: String?, nowMs: Long = System.currentTimeMillis()): Thought? {

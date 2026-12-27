@@ -28,12 +28,13 @@ class JournalUnitTests {
         val day = ReflectionDay(topics, listOf(
             entry("a2", "a", " 最新一行\n第二行", 3), entry("a1", "a", "旧版", 1),
             entry("c1", "c", "保留", 2), entry("missing", "deleted", "只读", 1),
-            entry("legacy", null, "日记", 1),
+            entry("legacy", null, "日记", 1), entry("dot:one", null, "整理", 2),
+            entry("daily-thought:2026-12-08", null, "yes", 4),
         ))
         assertEquals(listOf("a", "b", "c"), day.visibleTopics.map { it.id })
         assertEquals(3, day.visibleTopics.size)
-        assertEquals(listOf("最新一行", "保留"), day.snippets)
-        assertEquals(listOf("missing", "legacy"), day.history.map { it.id })
+        assertEquals(setOf("a2", "c1", "missing", "legacy", "dot:one"), day.records.map { it.id }.toSet())
+        assertEquals(listOf("missing", "legacy", "dot:one"), day.history.map { it.id })
         assertEquals("a2", day.latest["a"]?.id)
     }
 

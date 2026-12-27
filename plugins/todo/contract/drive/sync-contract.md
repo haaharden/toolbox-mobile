@@ -61,3 +61,10 @@ Windows 和 Android 的待办插件现提供七个独立可选分组（沿用同
 ## 明细统计
 
 待办提供当前任务、逐次完成、想法和积分流水。习惯保存当前清单和按习惯 ID、日期归并的最终状态。反思保存日记和主题（`dailyCheckins` 仅随 `journals.json` 私有记录同步，不额外导出纯文本明细）。饮食按餐次 ID 输出到 `饮食/YYYY-MM/YYYY-MM-DD.txt`。只统计未撤销的完成和 done 为 true 的记录。资料缺失、未同步、未记餐均须标示。跳过 `_系统`。
+
+## Dot 收件箱（可选）
+
+- 仅在本机明确开启、视图允许且分组已授权时接收。两端共用 Toolbox/Dot/Toolbox Dot 收件箱，原生 Google 文档，私有属性 tb=dot.inbox.v1。由应用经 drive.file 创建并固定 ID，沿用私有目录校验。用 files.export 读取 text/plain，限 1 MiB 严格 UTF-8。应用不修改文档正文。Dot 只能在原文末尾逐行追加 JSON 对象。
+- 每行需要 requestId（8–64 个 ASCII 字母、数字、下划线或短横线）和 action。todo 分组接收 todo_add、todo_done、todo_reschedule、thought_create、thought_append，habits 分组接收 reflection_add。时间使用 Asia/Shanghai。完成和改期必须提供当前任务的 id 和数字 expected（updatedAt），不操作重复或父子任务。无有效请求号、未知动作和非 JSON 行忽略。已识别请求的多余字段、无效内容和冲突会得到拒绝回执。
+- 在合并后、落盘前按行处理，恢复备份或接收新的恢复代次时跳过。不可变记录顶层可选 dot 数组，元素含 requestId、action、status（applied 或 rejected），可选 id、ideaId、code（invalid 或 conflict）。即使只有拒绝也提交记录。合并本地检查点和所有代次记录的回执，同分组同请求号优先 applied，同状态择字段排序的紧凑 JSON 字典序较小者。按请求号排序，保留已处理请求，恢复和关闭都不清除。记录 ID 与完成事件 ID 由请求号派生，可在同时接收后归并。
+- 业务提交后按分组生成 Dot/Toolbox Dot 回执-<分组>.txt，私有键 dot.receipts.<分组>。每行一条字段排序的 UTF-8 JSON，省略空值，以 LF 结尾。空列表为零字节。沿用明细的条件写入和失败重试。收件箱故障单独提示，不阻塞通常的数据同步。

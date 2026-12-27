@@ -112,6 +112,10 @@ class ReflectionCoordinator(
             markDraftCheckin = markDraftCheckin,
         )
 
+    override fun addNote(day: String, content: String) {
+        checkNotNull(journalRepository.addEntry(dateKey = day, content = content.trim()))
+    }
+
     override fun saveTomorrowPlan(day: String, text: String) {
         journalRepository.saveTomorrowPlan(day, text, rewardRepository)
     }

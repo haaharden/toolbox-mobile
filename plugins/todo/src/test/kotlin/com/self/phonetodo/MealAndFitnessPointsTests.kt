@@ -120,6 +120,7 @@ class MealAndFitnessPointsTests {
     fun mealAutoPoints_persistenceIdempotencyPhotoAttachEditDeleteUndoAndSync() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val meals = MealRepository(File(dir, "meals"))
         meals.onMealEvent = { event ->
             when (event) {
@@ -220,6 +221,7 @@ class MealAndFitnessPointsTests {
     fun fitnessGoals_weeklySettlementCrossWeekVersionImmunityAndIsoYearRollover() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
+        rewards.setAutoPointsEnabled(true, 1L)
         val journals = JournalRepository(dir)
 
         // Enable weekly auto-reward during 2026-W50 (2026-12-07..2026-12-13), goal v1: aerobic 120m only, +40 pts

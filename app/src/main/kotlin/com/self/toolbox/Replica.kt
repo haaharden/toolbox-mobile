@@ -2,12 +2,15 @@ package com.self.toolbox
 
 import com.self.toolbox.pluginapi.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.SortedMap
 import java.util.UUID
 
 internal val wire = Json { encodeDefaults = true; ignoreUnknownKeys = true }
@@ -22,17 +25,45 @@ internal fun File.atomic(text: String) {
 @Serializable internal data class Version(val time: Long, val digest: String, val detail: String, val json: String)
 internal data class ReplicaStatus(val success: Long = 0L, val history: List<Version> = emptyList(), val detailsPending: Boolean = false)
 internal class LocalEdit : Exception()
+internal class DotInboxIssue(val failure: Exception) : Exception(failure)
 internal fun Exception.stopsExportBatch() = this is LoginRequired || this is java.io.IOException ||
     (this is DriveIssue && serviceUnavailable)
-@Serializable private data class Node(val v: Int, val scope: String, val epoch: String, val parents: List<String>, val data: JsonObject)
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable private data class Node(
+    val v: Int, val scope: String, val epoch: String, val parents: List<String>, val data: JsonObject,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val dot: List<DotCloudReceipt> = emptyList(),
+)
 @Serializable private data class Checkpoint(
     val index: DriveIndex = DriveIndex(), val nodes: MutableMap<String, Node> = mutableMapOf(),
     var epoch: String = "", var fingerprint: String = "", var success: Long = 0,
     var retired: Set<String> = emptySet(),
     // null queues the entire current projection. After a partial export, only failed keys remain.
     var pendingDetails: Set<String>? = emptySet(),
+    var dot: List<DotCloudReceipt> = emptyList(),
+    // null means disabled. First enable publishes an empty acknowledgement file if needed.
+    var dotPending: Boolean? = null,
 )
+
+internal fun DotCloudReceipt.line() = JsonObject(wire.encodeToJsonElement(this).jsonObject.toSortedMap()).toString()
+private val requestKey = Regex("[a-zA-Z0-9_-]{8,64}")
+internal fun DotCloudReceipt.valid() = requestId.matches(requestKey) && (status == "applied" || status == "rejected")
+internal val receiptOrder = compareBy<DotCloudReceipt> { it.status != "applied" }.thenBy { it.line() }
+
+/** Remember even retired and pre-restore requests. An old inbox line must never undo a restore. */
+private fun Checkpoint.knownReceipts(): SortedMap<String, DotCloudReceipt> {
+    val known = sortedMapOf<String, DotCloudReceipt>()
+    fun include(receipt: DotCloudReceipt) {
+        verify(receipt.valid())
+        val old = known[receipt.requestId]
+        if (old == null || (receipt != old && receiptOrder.compare(receipt, old) < 0)) known[receipt.requestId] = receipt
+    }
+    dot.forEach(::include)
+    nodes.values.forEach { it.dot.forEach(::include) }
+    return known
+}
+
 internal class Replica(private val root: File, private val scope: CloudScope) {
+    private val dotKey = "dot.receipts.${scope.id}"
     private val checkpoint = File(root, "${scope.id}.json")
     private val versions = File(root, "${scope.id}-versions.json")
     private fun state() = if (checkpoint.exists()) wire.decodeFromString<Checkpoint>(checkpoint.readText()) else Checkpoint()
@@ -43,7 +74,8 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
     fun cursor() = state().index.cursor
     fun status(): ReplicaStatus {
         val state = state()
-        return ReplicaStatus(state.success, history().map { it.copy(json = "") }, state.pendingDetails?.isEmpty() != true)
+        val pending = state.pendingDetails?.isEmpty() != true || state.dotPending == true
+        return ReplicaStatus(state.success, history().map { it.copy(json = "") }, pending)
     }
     private fun backup(data: JsonObject) {
         val saved = history()
@@ -119,7 +151,31 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         verify(names.isEmpty() || remote.isNotEmpty())
         files.checkActive()
         val reset = !first && epoch > state.epoch
-        val result = scope.reconcile(if (reset) remote.first() else local, remote, first, files, previous)
+        val merged = scope.reconcile(if (reset) remote.first() else local, remote, first, files, previous)
+        val receipts = state.knownReceipts()
+        val dotEnabled = scope.dotEnabled()
+        var inboxIssue: DotInboxIssue? = null
+        val batch = if (dotEnabled && !reset && previous == null) try {
+            val text = drive.dotInbox(state.index)
+            if (!scope.dotEnabled()) null else scope.receiveDot(merged, text, receipts.keys).also {
+                verify(it.data == merged || it.receipts.isNotEmpty())
+                verify(it.receipts.all { receipt -> receipt.valid() && receipt.requestId !in receipts })
+                verify(it.receipts.distinctBy { receipt -> receipt.requestId }.size == it.receipts.size)
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException || e is LoginRequired) throw e
+            // Keep the verified normal merge, including user edits, when only the inbox is unavailable.
+            inboxIssue = DotInboxIssue(e)
+            null
+        } else null
+        val result = batch?.data ?: merged
+        val received = batch?.receipts.orEmpty()
+        fun checkActive() {
+            files.checkActive()
+            if (received.isNotEmpty() && !scope.dotEnabled()) throw LocalEdit()
+        }
+        received.associateByTo(receipts) { it.requestId }
+        val dot = receipts.values.toList()
         if (staging) {
             archiveSource("merged",result)
             backup(result)
@@ -137,10 +193,12 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             epoch = seq.toString().padStart(12, '0') + "-" + UUID.randomUUID().toString().replace("-", "")
         }
         val dirty = first || cloudHash(local.toString().toByteArray()) != state.fingerprint
-        if (previous != null || (!reset && dirty && result !in remote)) {
-            val node = Node(1, scope.id, epoch, heads, result)
+        // Rejections also need a durable receipt, even when the projection did not change.
+        if (previous != null || received.isNotEmpty() || (!reset && dirty && result !in remote)) {
+            val node = Node(1, scope.id, epoch, heads, result, dot)
             val bytes = wire.encodeToString(node).toByteArray()
             val key = "r-" + cloudHash(bytes)
+            checkActive()
             destination.put(key, bytes)
             state.nodes[key] = node
             parents.addAll(heads)
@@ -151,11 +209,13 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         // Stage both projections before the first repository write. A partial materialization
         // keeps its verified Drive head and never advances this device's cursor.
         if (changed && !staging) backup(result)
-        files.checkActive()
-        val saved = scope.apply(local, result, files::checkActive)
+        checkActive()
+        val saved = scope.apply(local, result, ::checkActive)
         if (saved != scope.snapshot()) throw LocalEdit()
         files.checkActive()
         if (dirty || changed || previous != null) state.pendingDetails = null
+        state.dotPending = if (dotEnabled && scope.dotEnabled()) state.dotPending != false || state.dot != dot else null
+        state.dot = dot
         state.fingerprint = cloudHash(saved.toString().toByteArray())
         state.epoch = epoch
         state.success = System.currentTimeMillis()
@@ -163,25 +223,36 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         files.checkActive()
         checkpoint.atomic(wire.encodeToString(state))
         scope.afterSync()
+        inboxIssue?.let { throw it }
     }
 
     /** Run only after the primary checkpoints are durable. A retry never reapplies business data. */
     fun exportDetails(drive: Drive, hasEdits: () -> Boolean = { false }) {
         val state = state()
         val pending = state.pendingDetails
-        if (pending?.isEmpty() == true) return
+        if (pending?.isEmpty() == true && state.dotPending != true) return
         val saved = scope.snapshot()
         if (cloudHash(saved.toString().toByteArray()) != state.fingerprint) throw LocalEdit()
-        val docs = scope.details(saved)
-            .filter { pending == null || it.key in pending }
+        val docs = buildList {
+            if (state.dotPending == true) {
+                val content = state.dot.joinToString("") { it.line() + "\n" }
+                add(CloudDetail(listOf("Dot"), dotKey, "Toolbox Dot 回执-${scope.id}.txt", content))
+            }
+            if (pending?.isEmpty() != true) addAll(scope.details(saved).filter { pending == null || it.key in pending })
+        }
         val remaining = docs.mapTo(mutableSetOf()) { it.key }
         verify(remaining.size == docs.size)
         var failure: Exception? = null
         for (doc in docs) {
             if (hasEdits()) throw LocalEdit()
             try {
+                if (doc.key == dotKey && !scope.dotEnabled()) {
+                    state.dotPending = null
+                    continue
+                }
                 drive.detail(state.index, doc.path, doc.key, doc.title, doc.content)
                 remaining.remove(doc.key)
+                if (doc.key == dotKey) state.dotPending = false
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 // A conflict affects one file. Connection and authorization failures affect the whole batch.
@@ -192,7 +263,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
                 if (failure == null || e is DriveIssue && e.retryable) failure = e
             }
         }
-        state.pendingDetails = remaining
+        state.pendingDetails = remaining - dotKey
         checkpoint.atomic(wire.encodeToString(state))
         failure?.let { throw it }
     }

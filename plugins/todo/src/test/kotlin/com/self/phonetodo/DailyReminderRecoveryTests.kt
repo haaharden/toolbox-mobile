@@ -21,14 +21,13 @@ class DailyReminderRecoveryTests {
         day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
 
     @Test
-    fun defaultStaysLocalAndYieldsToEditedTimeOrExplicitOff() {
+    fun unsetStaysOffAndYieldsToEditedTimeOrExplicitOff() {
         for (mode in listOf("tasksFolded", "lifeOnly")) {
             val dir = temp.newFolder()
             File(dir, "settings.json").writeText("""{"$mode":true}""")
             val settings = SettingsRepository(dir).settings.value
             val journals = JournalRepository(dir)
-            val first = dailyReminders(TodoData(), journals.data.value, settings, day, zone).single()
-            assertEquals(at(21, 0), first.at)
+            assertTrue(dailyReminders(TodoData(), journals.data.value, settings, day, zone).isEmpty())
             assertEquals(JournalData(), journals.data.value)
             journals.mergeFromSync(JournalData(reflectionReminderTime = "20:25", reflectionReminderUpdatedAt = 1))
             assertEquals("20:25", effectiveReflectionReminderTime(journals.data.value, settings))
@@ -52,6 +51,7 @@ class DailyReminderRecoveryTests {
         val dir = temp.newFolder()
         val rewards = com.self.phonetodo.data.RewardRepository(dir)
         val journals = JournalRepository(dir)
+        journals.setReflectionReminder("21:00", now = 1L)
         journals.saveTopic(ReflectionTopic("topic", "Daily"), now = 1L)
         val prev = day.minusDays(1).toString()
         assertTrue(journals.saveReflection("topic", prev, "previous", rewards, now = at(10, 0)))
