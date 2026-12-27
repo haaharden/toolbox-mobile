@@ -129,7 +129,8 @@ class DriveInteropTest {
                 .newInstance(File(phone, dir).apply { mkdirs() })
             // Internal constructors let tests exercise the real storage without an Android Context.
             val meal = open(MealRepository::class.java, "photos")
-            val mealScope = Class.forName("com.self.phonetodo.sync.MealCloud").constructors.single().newInstance({ meal }) as CloudScope
+            val mealScope = Class.forName("com.self.phonetodo.sync.MealCloud").constructors.single { it.parameterCount == 2 }
+                .newInstance({ true }, { meal }) as CloudScope
             if (step == "edit") {
                 meal.addCapturedMeal(MealType.DINNER, mealPhoto(17, 13), note = "换机晚餐")
                 // Supply the desktop RPC with a distinct JPEG outside both Android stores.
@@ -156,6 +157,14 @@ class DriveInteropTest {
             assertEquals(if (step == "verify") 2 else 1, rows.size)
             val row = rows.single { it.mealType == MealType.DINNER.key }
             assertEquals("换机晚餐", row.note)
+            if (step == "edit") assertNull(row.analysis) else {
+                val analysis = requireNotNull(row.analysis)
+                assertEquals("晚餐示例", analysis.summary)
+                assertEquals(listOf("米饭"), analysis.foods)
+                assertEquals("配料不确定", analysis.siboNotes)
+                assertFalse(analysis.confirmed)
+                assertEquals(64, analysis.inputVersion?.length)
+            }
             assertArrayEquals(mealPhoto(17, 13), requireNotNull(fresh.imageFileFor(row)).readBytes())
             if (step == "verify") {
                 val desktop = rows.single { it.mealType == MealType.LUNCH.key }

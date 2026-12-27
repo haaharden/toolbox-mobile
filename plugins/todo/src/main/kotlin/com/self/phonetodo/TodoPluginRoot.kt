@@ -130,7 +130,7 @@ internal fun TodoPluginRoot(
     var syncingDot by remember { mutableStateOf(false) }
     fun lastDotSync(): Long {
         if (drive == null) return 0L
-        return listOf("todo", "habits").filter(drive::active).minOfOrNull(drive::lastSync) ?: 0L
+        return listOf("todo", "habits", "meals").filter(drive::active).minOfOrNull(drive::lastSync) ?: 0L
     }
     fun syncDot() {
         if (drive == null || syncingDot) return
@@ -984,6 +984,7 @@ internal fun TodoPluginRoot(
                         dotEnabled = settings.dotInboxEnabled,
                         todoSync = drive?.active("todo") == true,
                         habitsSync = drive?.active("habits") == true,
+                        mealsSync = drive?.active("meals") == true,
                         syncing = syncingDot,
                         lastSync = lastDotSync(),
                         onSync = ::syncDot,

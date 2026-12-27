@@ -1,5 +1,7 @@
 package com.self.phonetodo.sync
 
+import com.self.phonetodo.core.computeMealInputDigest
+import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.appendReading
 import com.self.phonetodo.domain.effectiveTs
@@ -19,7 +21,7 @@ private const val MAX_SAFE = 9_007_199_254_740_991L
 private val requestKey = Regex("[A-Za-z0-9_-]{8,64}")
 private val clockTime = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 private val readingFields = setOf("summary", "detail", "next", "links")
-private val fields = mapOf(
+private val todoFields = mapOf(
     "todo_add" to setOf("text", "date", "time"),
     "todo_done" to setOf("id", "expected"),
     "todo_reschedule" to setOf("id", "expected", "date", "time"),
@@ -29,22 +31,29 @@ private val fields = mapOf(
     "plan_update" to readingFields + setOf("id", "expected"),
     "thought_update" to readingFields + setOf("id", "expected"),
     "reading_restore" to setOf("id", "kind", "expected", "revision"),
+)
+private val habitFields = mapOf(
     "reflection_add" to setOf("title", "content", "date"),
 )
+private val mealFields = mapOf(
+    "meal_analysis" to setOf("id", "expected", "hash", "summary", "foods", "riskLevel", "siboNotes", "detailMarkdown"),
+)
+private val mealHash = Regex("[a-f0-9]{64}")
+private val riskLevels = setOf("low", "medium", "high", "unknown")
 
 private fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-private fun clean(value: String, limit: Int): String {
+private fun clean(value: String, limit: Int, allowEmpty: Boolean = false): String {
     require(value.length <= limit && '\u0000' !in value)
     return value.replace("\r\n", "\n").replace('\r', '\n')
-        .trim { it.isWhitespace() || it == '\uFEFF' }.also { require(it.isNotEmpty()) }
+        .trim { it.isWhitespace() || it == '\uFEFF' }.also { require(allowEmpty || it.isNotEmpty()) }
 }
 private fun JsonObject.text(key: String, limit: Int = 500) = clean(requireNotNull(string(key)), limit)
 private fun JsonObject.optionalText(key: String, limit: Int): String =
     if (key !in this || string(key) == "") "" else text(key, limit)
-private fun JsonObject.expected(): Long {
+private fun JsonObject.expected(maximum: Long = MAX_SAFE - 1): Long {
     val revision = requireNotNull((this["expected"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull)
     val expected = revision.toLong()
-    require(expected in 0L until MAX_SAFE && revision == expected.toDouble())
+    require(expected in 0L..maximum && revision == expected.toDouble())
     return expected
 }
 private fun JsonObject.date(default: String? = null): String {
@@ -70,9 +79,17 @@ private fun encodeId(id: String) = URLEncoder.encode(id, "UTF-8")
 internal fun applyDotInbox(
     data: JsonObject, habits: Boolean, text: String, known: Set<String>, now: Long,
 ): DotBatch {
+    val draft = DotDraft(data, now)
+    val receipts = consumeCommands(text, known, if (habits) habitFields else todoFields, draft::execute)
+    return DotBatch(draft.result(), receipts)
+}
+
+private fun consumeCommands(
+    text: String, known: Set<String>, fields: Map<String, Set<String>>,
+    execute: (String, String, JsonObject) -> DotCloudReceipt,
+): List<DotCloudReceipt> {
     val seen = known.toMutableSet()
     val receipts = mutableListOf<DotCloudReceipt>()
-    val draft = DotDraft(data, now)
     for (raw in text.lineSequence()) {
         val line = raw.trim { it.isWhitespace() || it == '\uFEFF' }
         if (!line.startsWith('{')) continue
@@ -80,10 +97,10 @@ internal fun applyDotInbox(
         val key = p.string("requestId")?.takeIf(requestKey::matches) ?: continue
         val action = p.string("action") ?: continue
         val allowed = fields[action] ?: continue
-        if (habits != (action == "reflection_add") || !seen.add(key)) continue
+        if (!seen.add(key)) continue
         val receipt = try {
             require(p.keys.all { it == "action" || it == "requestId" || it in allowed })
-            draft.execute(key, action, p)
+            execute(key, action, p)
         } catch (_: IllegalArgumentException) {
             DotCloudReceipt(key, action, "rejected", code = "invalid")
         } catch (_: java.time.DateTimeException) {
@@ -91,7 +108,49 @@ internal fun applyDotInbox(
         }
         receipts.add(receipt)
     }
-    return DotBatch(draft.result(), receipts)
+    return receipts
+}
+
+private fun JsonObject.mealNotes(key: String, limit: Int) =
+    if (key in this) clean(requireNotNull(string(key)), limit, allowEmpty = true) else ""
+
+/** The reconciled projection has unique IDs and verified image hashes. Only patch analysis. */
+internal fun applyMealDotInbox(data: JsonObject, text: String, known: Set<String>, now: Long): DotBatch {
+    val rows by lazy {
+        data.getValue("records").jsonArray.associateByTo(linkedMapOf<String, JsonElement>()) {
+            it.jsonObject.getValue("id").jsonPrimitive.content
+        }
+    }
+    val receipts = consumeCommands(text, known, mealFields) { key, action, p ->
+        val id = requireNotNull(p.string("id"))
+        require(MealEngine.sanitizeId(id) == id)
+        val expected = p.expected(MAX_SAFE)
+        val hash = requireNotNull(p.string("hash")?.takeIf(mealHash::matches))
+        val summary = p.text("summary")
+        val items = requireNotNull(p["foods"] as? JsonArray)
+        require(items.size in 1..30)
+        val foods = items.map { clean(requireNotNull((it as? JsonPrimitive)?.takeIf { it.isString }?.content), 100) }
+        val risk = requireNotNull(p.string("riskLevel")?.takeIf { it in riskLevels })
+        val notes = p.mealNotes("siboNotes", 1000)
+        val detail = p.mealNotes("detailMarkdown", 4000)
+
+        val row = rows[id]?.let { todoCodec.decodeFromJsonElement<Photo>(it) }
+        if (row == null || row.deletedAt != null || row.fileStem.startsWith(MEAL_CARD_PREFIX) ||
+            row.mealType != MealType.DINNER.key || row.analysis != null || row.updatedAt != expected || row.hash != hash
+        ) {
+            DotCloudReceipt(key, action, "rejected", code = "conflict")
+        } else {
+            val analysis = MealAnalysis(
+                mealId = row.id, dateKey = row.dateKey, mealType = row.mealType, analyzedAt = now,
+                summary = summary, foods = foods, riskLevel = risk, siboNotes = notes, detailMarkdown = detail,
+                confirmed = false, inputVersion = computeMealInputDigest(hash, row.note),
+            )
+            rows[id] = JsonObject(rows.getValue(id).jsonObject + ("analysis" to todoCodec.encodeToJsonElement(analysis)))
+            DotCloudReceipt(key, action, "applied", id)
+        }
+    }
+    if (receipts.none { it.status == "applied" }) return DotBatch(data, receipts)
+    return DotBatch(JsonObject(data + ("records" to JsonArray(rows.values.toList()))), receipts)
 }
 
 private class DotDraft(private val data: JsonObject, private val now: Long) {

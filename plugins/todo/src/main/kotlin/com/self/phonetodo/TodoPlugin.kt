@@ -111,7 +111,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             onActivate(app)
             symptomRepository
         },
-        MealCloud {
+        MealCloud(acceptsDot = { dotEnabled("meals") }) {
             onActivate(app)
             mealRepository
         },
@@ -642,7 +642,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         focus.refresh(true)
         settingsRepository.updateFocus()
         reminderScheduler.syncAll(fireMissed = true)
-        if (driveTodo) syncIfStale(minIntervalMs = 10_000L)
+        if (driveTodo || dotEnabled("meals")) syncIfStale(minIntervalMs = 10_000L)
     }
 
     override fun onPeriodicTick() {
@@ -663,8 +663,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     private fun syncIfStale(minIntervalMs: Long, onlyIfMissed: Boolean = false) {
         if (!activatedFlag || !enabledFlag) return
         val now = System.currentTimeMillis()
-        if (driveTodo && ReminderCalculator.needsPullBeforeMissedReminders(
-                todoRepository.data.value.todos,
+        val pullReminders = driveTodo
+        val pull = pullReminders || (!onlyIfMissed && dotEnabled("meals"))
+        if (pull && ReminderCalculator.needsPullBeforeMissedReminders(
+                if (pullReminders) todoRepository.data.value.todos else emptyList(),
                 now,
                 lastReminderPullAt,
                 minIntervalMs,
@@ -673,11 +675,13 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         ) {
             if (reminderSyncJob?.isActive == true) {
                 refreshDailyReminders()
+                if (!pullReminders) reminderScheduler.syncAll(fireMissed = true)
                 return
             }
             lastReminderPullAt = now
             refreshDailyReminders()
-            reminderScheduler.syncAll(fireMissed = false)
+            // A meals-only download must not delay local reminders.
+            reminderScheduler.syncAll(fireMissed = !pullReminders)
             reminderSyncJob = pluginScope.launch {
                 try {
                     cloud?.sync()

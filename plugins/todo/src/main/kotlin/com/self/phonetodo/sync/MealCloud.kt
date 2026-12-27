@@ -32,10 +32,18 @@ private fun MealRepository.keep(bytes: ByteArray): String {
     if (!cached(key).isFile || cloudHash(cached(key).readBytes()) != key) cache(key, bytes)
     return key
 }
-internal class MealCloud(store: () -> MealRepository) : CloudScope {
+internal class MealCloud(
+    private val acceptsDot: () -> Boolean = { false },
+    store: () -> MealRepository,
+) : CloudScope {
     private val repo by lazy(store)
     override val id = "meals"
     override val title = "饮食与照片"
+    override fun dotEnabled() = showHistoryDetail() && acceptsDot()
+    override fun receiveDot(data: JsonObject, text: String, known: Set<String>) =
+        if (dotEnabled()) applyMealDotInbox(data, text, known, System.currentTimeMillis())
+        else DotBatch(data, emptyList())
+
     private fun encode(rows: List<Photo>) = buildJsonObject {
         put("version", 1); put("records", photoCodec.encodeToJsonElement(rows.sortedBy { it.id }))
     }

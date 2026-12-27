@@ -656,8 +656,7 @@ private fun MealStatusBadge(record: MealRecord, onRetry: () -> Unit) {
     val (icon, label, tint) = when {
         !record.uploaded -> Triple(Icons.Rounded.CloudUpload, "已保存", colors.onSurfaceVariant)
         record.analysis != null -> Triple(Icons.Rounded.CheckCircleOutline, "已分析", studio.success)
-        record.isTextCard() -> Triple(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
-        else -> Triple(Icons.Rounded.CloudDone, "待 Dot 分析", colors.onSurfaceVariant)
+        else -> Triple(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
     }
     MealChip(
         label = label,
@@ -700,7 +699,7 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, null, tint = studio.terracotta, modifier = Modifier.size(14.dp))
                     Text(
-                        text = "健康分析",
+                        text = "饮食分析",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
@@ -719,6 +718,9 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                 }
             }
 
+            if (!analysis.confirmed) {
+                Text("菜品和配料根据餐照推测，可在备注中更正。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
             if (analysis.summary.isNotBlank()) {
                 Text(analysis.summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
             }
@@ -848,7 +850,7 @@ internal fun MealSettingsSheet(
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                 Text(
-                    text = "餐照同步到电脑后，可以让已连接电脑的 Dot 分析。文字餐卡补照后才会加入队列。",
+                    text = "开启 Dot 云端收件箱并同步「饮食与照片」后，可请 Dot 自动分析晚餐并写回原餐次。文字餐卡需先补照。",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )

@@ -82,6 +82,7 @@ internal fun LibraryDialog(
     dotEnabled: Boolean,
     todoSync: Boolean,
     habitsSync: Boolean,
+    mealsSync: Boolean,
     syncing: Boolean,
     lastSync: Long,
     onSync: () -> Unit,
@@ -91,7 +92,7 @@ internal fun LibraryDialog(
     onOpen: (LibraryHit, String) -> Unit,
 ) {
     val dot = panel == LibraryPanel.DOT
-    val canSync = todoSync || habitsSync
+    val canSync = todoSync || habitsSync || mealsSync
     val library = remember(todos, thoughts, journals, articles, privacyPeek) {
         LibrarySearch(todos, thoughts, journals, articles, privacyPeek)
     }
@@ -139,6 +140,7 @@ internal fun LibraryDialog(
                                     enabled = dotEnabled,
                                     todoSync = todoSync,
                                     habitsSync = habitsSync,
+                                    mealsSync = mealsSync,
                                     lastSync = lastSync,
                                     onEnabled = onDotEnabled,
                                     onOpenCloud = { dismiss(); onOpenCloud() },
@@ -232,12 +234,18 @@ private fun DotInboxSettings(
     enabled: Boolean,
     todoSync: Boolean,
     habitsSync: Boolean,
+    mealsSync: Boolean,
     lastSync: Long,
     onEnabled: (Boolean) -> Unit,
     onOpenCloud: () -> Unit,
     copy: () -> Unit,
 ) {
-    val canToggle = enabled || todoSync || habitsSync
+    val selections = buildList {
+        if (todoSync) add("待办、规划、思考")
+        if (habitsSync) add("回顾")
+        if (mealsSync) add("晚餐分析")
+    }
+    val canToggle = enabled || selections.isNotEmpty()
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -254,13 +262,18 @@ private fun DotInboxSettings(
                 Switch(checked = enabled, onCheckedChange = null, enabled = canToggle)
             }
             val status = when {
-                !todoSync && !habitsSync -> "连接 Google Drive，选中「待办与规划」或「习惯与回顾」。"
+                selections.isEmpty() -> "连接 Google Drive，选中「待办与规划」「习惯与回顾」或「饮食与照片」。"
                 !enabled -> "开启后首次同步会创建 Google 文档「Toolbox Dot 收件箱」。把指令交给能编辑该文档的 Dot。"
-                todoSync && habitsSync -> "已选待办、规划、思考和回顾"
-                todoSync -> "已选待办、规划和思考"
-                else -> "已选回顾"
+                else -> "已选" + selections.joinToString("、")
             }
             Text(status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            if (selections.isNotEmpty()) {
+                Text(
+                    if (mealsSync) "开启收件箱后，Dot 可将晚餐分析写回原餐次。自动分析需单独请 Dot 安排。"
+                    else "如需回填晚餐分析，请同步「饮食与照片」，再单独请 Dot 安排自动分析。",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                )
+            }
             if (enabled && lastSync > 0L) {
                 Text("上次同步 " + shortDate(lastSync), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
