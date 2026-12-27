@@ -1,18 +1,15 @@
 package com.self.phonetodo.model
 
-enum class MainTab {
-    TODOS,
-    PLANS,
-    MEALS,
-    REFLECTIONS,
-    THOUGHTS,
-    REWARDS,
-    ARTICLES,
-    MORE;
+enum class MainTab(val label: String) {
+    TODOS("待办"),
+    PLANS("规划"),
+    THOUGHTS("思考"),
+    FOCUS("专注"),
+    REFLECTIONS("回顾"),
+    MEALS("SIBO"),
+    ARTICLES("文章");
 
-    val dockTab: MainTab
-        get() = when (this) {
-            TODOS, THOUGHTS -> this
-            MORE, PLANS, MEALS, REFLECTIONS, REWARDS, ARTICLES -> MORE
-        }
+    companion object {
+        val dockTabs = listOf(TODOS, PLANS, THOUGHTS, FOCUS, REFLECTIONS, MEALS)
+    }
 }

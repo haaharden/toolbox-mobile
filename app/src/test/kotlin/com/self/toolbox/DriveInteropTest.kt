@@ -101,7 +101,7 @@ class DriveInteropTest {
         }
         fun <T> store(type: Class<T>): T = type.getDeclaredConstructor(File::class.java).newInstance(root)
         val reward = store(RewardRepository::class.java)
-        val tasks = TodoRepository::class.java.getDeclaredConstructor(File::class.java, RewardRepository::class.java).newInstance(root, reward)
+        val tasks = store(TodoRepository::class.java)
         val thoughts = store(ThoughtRepository::class.java)
         val journals = store(JournalRepository::class.java)
         val data = TodoStores(tasks, journals, thoughts, reward)
@@ -174,6 +174,14 @@ class DriveInteropTest {
         assertFalse(tasks.data.value.todos.any { it.text == "无效日期" })
         val schedule = thoughts.data.value.thoughts.single { it.title == "读书安排" }
         assertEquals("dot-topic:cloud-note", schedule.id)
+        val readingPlan = tasks.data.value.plans.single { it.id == "dot-plan:cloud-plan" }
+        assertEquals(listOf(reservation.id), readingPlan.readings.first().links)
+        assertEquals("每周去一次图书馆", readingPlan.readings.last().summary)
+        if (step == "verify") {
+            assertEquals("读完再写", schedule.readings.single().summary)
+            assertEquals(2, readingPlan.readings.size)
+            assertEquals("借书", readingPlan.readings.first().next)
+        }
         val ideas = schedule.activeIdeas()
         assertEquals(if (step == "verify") 2 else 1, ideas.size)
         val linked = ideas.single { it.content == "每次读一章" }
@@ -204,7 +212,7 @@ class DriveInteropTest {
             val leaf = later.single { it.title == "桌面节点" }
             assertEquals(later.single { it.title == "联合测试" }.id, sub.parentId)
             assertEquals(sub.id, leaf.parentId)
-            assertEquals(setOf("联合测试", "跨端规划"), planColumn(initial, "now").map { it.title }.toSet())
+            assertEquals(setOf("联合测试", "跨端规划", "读完一本书"), planColumn(initial, "now").map { it.title }.toSet())
             assertNotNull(tasks.movePlan(PlanMove(sub.id, "later", "later", parentId = future.id)))
             assertNotNull(tasks.movePlan(PlanMove(leaf.id, "later", "later", parentId = future.id)))
             assertNotNull(tasks.addPlan("手机节点", parentId = sub.id, stage = "later"))
@@ -235,7 +243,7 @@ class DriveInteropTest {
             assertEquals(false, cleared.hideable)
             assertEquals("company", tasks.data.value.plans.single { it.title == "跨端规划" }.planGroup)
             val saved = tasks.data.value.plans
-            assertEquals(6, saved.size)
+            assertEquals(7, saved.size)
             val later = planColumn(saved, "later")
             val future = later.single { it.title == "未来目标" }
             assertEquals(listOf("桌面节点", "跨栏主题"), later.filter { it.parentId == future.id }.map { it.title })

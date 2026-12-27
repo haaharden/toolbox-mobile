@@ -1,6 +1,7 @@
 package com.self.phonetodo.data
 
 import android.content.Context
+import com.self.phonetodo.domain.appendReading
 import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
 import com.self.phonetodo.domain.ThoughtEngine
@@ -10,6 +11,8 @@ import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.ThoughtIdea
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.Memo
+import com.self.phonetodo.model.ReadingRevision
+import com.self.phonetodo.model.readingVersion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -118,6 +121,18 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
             cur.copy(thoughts = nextList)
         }
         return updatedItem
+    }
+
+    fun updateReading(id: String, expected: Long, reading: ReadingRevision): Boolean {
+        var saved = false
+        mutate { cur ->
+            val topic = cur.thoughts.firstOrNull { it.id == id && it.deletedAt == null } ?: return@mutate cur
+            if (topic.readingVersion != expected) return@mutate cur
+            val revisions = topic.readings.appendReading(expected, reading) ?: return@mutate cur
+            saved = true
+            cur.copy(thoughts = cur.thoughts.map { if (it.id == id) topic.copy(readings = revisions) else it })
+        }
+        return saved
     }
 
     // Only the individual idea's clock advances. The draft may be changing on another device.

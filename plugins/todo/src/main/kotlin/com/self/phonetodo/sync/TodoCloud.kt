@@ -49,12 +49,13 @@ class TodoCloud(
 ) : CloudScope {
     override fun showHistoryDetail() = historyVisible()
     override fun dotEnabled() = historyVisible() && dotEnabled.invoke()
+    override val dotDetailKeys = if (habits) emptySet() else setOf("todo.plans", "todo.ideas")
     override fun receiveDot(data: JsonObject, text: String, known: Set<String>) =
         if (dotEnabled()) applyDotInbox(data, habits, text, known, System.currentTimeMillis())
         else DotBatch(data, emptyList())
     private val plugin by lazy(stores)
     override val id = if (habits) "habits" else "todo"
-    override val title = if (habits) "习惯与反思" else "待办与积分"
+    override val title = if (habits) "习惯与回顾" else "待办与规划"
     override fun snapshot() = buildJsonObject {
         put("todos", splitTodos(plugin.todoRepository.data.value, habits))
         if (habits) put("journals", todoCodec.encodeToJsonElement(plugin.journalRepository.data.value))
@@ -86,12 +87,21 @@ class TodoCloud(
             .filter { it["deletedAt"] == null || it["deletedAt"] == JsonNull }
         fun file(folder: String, key: String, title: String, entries: List<JsonObject>) = com.self.toolbox.pluginapi.CloudDetail(listOf(folder),key,"$title.txt",
             "仅含已同步的有效明细。旧记录可能缺少时区、撤销或历史，空缺不代表零。时间戳为 Unix 毫秒。\n" + entries.joinToString("\n",transform=::canonical) + "\n")
-        if (!habits) return listOf(file("待办","todo.current","当前任务",rows("todos","todos")),
-            file("待办","todo.events","逐次完成",rows("todos","completions")),
-            file("待办","todo.ideas","想法",rows("thoughts","thoughts").map { topic ->
+        if (!habits) return buildList {
+            add(file("待办","todo.current","当前任务",rows("todos","todos")))
+            add(file("待办","todo.events","逐次完成",rows("todos","completions")))
+            if (historyVisible()) add(file("待办","todo.ideas","想法",rows("thoughts","thoughts").map { topic ->
+                // The token covers all ideas, including the tombstones omitted from this human-readable file.
+                val version = todoCodec.decodeFromJsonElement<Thought>(topic).readingVersion
                 val ideas = topic["ideas"]?.jsonArray.orEmpty().filter { (it.jsonObject["deletedAt"] ?: JsonNull) == JsonNull }
-                JsonObject(topic + ("ideas" to JsonArray(ideas)))
-            }),file("待办","todo.points","积分流水",rows("rewards","ledger")))
+                JsonObject(topic + ("ideas" to JsonArray(ideas)) + ("readingVersion" to JsonPrimitive(version)))
+            }))
+            add(file("待办","todo.points","积分流水",rows("rewards","ledger")))
+            if (dotEnabled()) add(file("待办","todo.plans","规划",rows("todos","plans").map { plan ->
+                val version = todoCodec.decodeFromJsonElement<Plan>(plan).readingVersion
+                JsonObject(plan + ("readingVersion" to JsonPrimitive(version)))
+            }))
+        }
         val items = rows("todos","habits")
         val days = items.flatMap { h ->
             val done = h.getValue("completedDates").jsonArray.map { it.jsonPrimitive.content }.toSet()

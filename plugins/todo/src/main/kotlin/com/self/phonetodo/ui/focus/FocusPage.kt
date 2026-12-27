@@ -161,12 +161,13 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun FocusPage(repo: FocusPort, back: () -> Unit) {
+@Composable internal fun FocusPage(repo: FocusPort, embedded: Boolean = false, privacyPeek: Boolean = false, back: () -> Unit) {
     val book by repo.state.collectAsState()
     val perm by repo.permissions.collectAsState()
-    var rules by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(false) }
-    var custom by remember { mutableStateOf(false) }
+    var rules by remember(privacyPeek) { mutableStateOf(false) }
+    var history by remember(privacyPeek) { mutableStateOf(false) }
+    var expanded by remember(privacyPeek) { mutableStateOf(false) }
+    var custom by remember(privacyPeek) { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val zone = ZoneId.systemDefault()
     val today = now.local(zone).toLocalDate()
@@ -176,7 +177,7 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
     val rows = remember(reports, span) { reports.filter { it.day in span.first.toString()..span.last.toString() } }
     val selected = span.dates.flatMap { sessions[it].orEmpty() }
     val exit = { if (rules || history) { rules = false; history = false } else back() }
-    BackHandler { exit() }
+    BackHandler(enabled = !embedded || rules || history) { exit() }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, repo) {
         val observer = LifecycleEventObserver { _, event ->
@@ -198,17 +199,18 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     Surface(Modifier.fillMaxSize(), color = colors.background) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            // Clean compact header readable down to 320dp
-            Row(
+        Column(if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (!privacyPeek || !embedded) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(exit) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                Text(
+                if (!embedded || history || rules) {
+                    IconButton(exit) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+                }
+                if (embedded && !history && !rules) Spacer(Modifier.weight(1f)) else Text(
                     text = when {
                         rules -> "专注设置"
                         history -> "专注历史"
@@ -220,7 +222,7 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (!rules && !history) {
+                if (!privacyPeek && !rules && !history) {
                     HeaderPillAction(Icons.Rounded.History, "历史") { history = true }
                     HeaderPillAction(Icons.Rounded.Tune, "设置") { rules = true }
                 }
@@ -235,7 +237,20 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    item { FocusCard(repo, repo.legacy) }
+                    item { FocusCard(repo, repo.legacy, private = privacyPeek) }
+                    if (privacyPeek) return@LazyColumn
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Note(repo.syncLabel(now), Modifier.weight(1f))
+                            TextButton(onClick = { expanded = !expanded }) {
+                                Text(if (expanded) "收起统计" else "统计与复盘")
+                            }
+                        }
+                    }
+                    if (!expanded) return@LazyColumn
 
                     if (book.prefs.collect && (!perm.usage || now - book.lastCheck > 20 * MINUTE)) {
                         item {
@@ -420,7 +435,7 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
             val statusLabel = when {
                 current -> "进行中"
                 r.countingUp && r.endedAt != null -> "已结束"
-                r.endedAt != null && r.endedAt < r.endsAt -> "提前结束"
+                r.endedAt != null && r.endedAt < r.endsAt -> "已结束"
                 total < r.endsAt - r.startedAt -> "重叠已去重"
                 else -> "已完成"
             }
@@ -502,12 +517,12 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricTile("解锁", rows.sumKnown { it.unlocks }?.let { "$it 次" } ?: "—", Modifier.weight(1f))
-                MetricTile("主动放弃", rows.sumKnown { it.giveUps }?.let { "$it 次" } ?: "—", Modifier.weight(1f))
+                MetricTile("返回桌面", rows.sumKnown { it.giveUps }?.let { "$it 次" } ?: "—", Modifier.weight(1f))
             }
             val meta = buildList {
                 rows.mapNotNull { it.longestSec }.maxOrNull()?.let { add("最长 ${it.time()}") }
                 rows.sumKnown { it.focusOpens }?.let { add("专注打开 $it") }
-                if (distractions > 0) add("分心 $distractions")
+                if (distractions > 0) add("临时使用 $distractions 次")
             }.joinToString(" · ")
             if (meta.isNotEmpty()) Note(meta)
             FlowRow(
@@ -654,7 +669,7 @@ private fun FocusBook.reviewsFor(date: LocalDate): List<Pair<String, Review>> {
     Panel("应用排行") {
         Actions {
             val chipColors = warmStudioFilterChipColors()
-            listOf("时长", "打开", "放弃").forEachIndexed { i, label ->
+            listOf("时长", "打开", "返回桌面").forEachIndexed { i, label ->
                 FilterChip(
                     selected = order == i,
                     onClick = { order = i },

@@ -204,6 +204,8 @@ fun ArticleScreen(
     onCreateArticle: ((title: String, markdown: String, source: String, sourceUrl: String) -> Unit)? = null,
     onOpenBotCommandSheet: () -> Unit = {},
     onReaderOpenChanged: (Boolean) -> Unit = {},
+    openEntryId: String? = null,
+    onEntryOpened: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -217,6 +219,12 @@ fun ArticleScreen(
     var langMode by rememberSaveable { mutableStateOf(ArticleLangMode.ZH) }
     var progressRevision by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(openEntryId) {
+        if (openEntryId != null) {
+            selectedArticleId = openEntryId
+            onEntryOpened()
+        }
+    }
     val selectedArticle = remember(articles, selectedArticleId) {
         selectedArticleId?.let { id -> articles.firstOrNull { it.id == id } }
     }

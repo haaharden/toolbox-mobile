@@ -127,7 +127,6 @@ class SettingsRepository internal constructor(dataDir: File) {
     }
 
     fun updateFocus(
-        rewards: RewardRepository,
         now: Long = System.currentTimeMillis(),
         edit: (com.self.phonetodo.model.FocusTracker) -> com.self.phonetodo.model.FocusTracker = {
             it
@@ -139,22 +138,7 @@ class SettingsRepository internal constructor(dataDir: File) {
                     settings.focusTracker,
                     now,
                     java.time.ZoneId.systemDefault(),
-                ) { day, points ->
-                    rewards.applyEvents(
-                        listOf(
-                            PointEvent(
-                                "",
-                                day,
-                                "每日专注兑换",
-                                points,
-                                true,
-                                source = "focus-daily:$day",
-                                onceIncludingRevoked = true,
-                            )
-                        ),
-                        now,
-                    )
-                }
+                )
             settings.copy(focusTracker = edit(tracker))
         }
     }

@@ -32,11 +32,8 @@ import com.self.phonetodo.model.PlanStatus
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.model.Reminder
 import com.self.phonetodo.model.RewardData
-import com.self.phonetodo.model.RewardItem
 import com.self.phonetodo.model.RewardLedgerEntry
 import com.self.phonetodo.model.RewardLedgerKind
-import com.self.phonetodo.model.RewardRule
-import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.Todo
@@ -46,9 +43,7 @@ import com.self.phonetodo.ui.meals.MealSettingsSheet
 import com.self.phonetodo.ui.meals.MealsScreenContent
 import com.self.phonetodo.ui.plan.PlanEditorSheet
 import com.self.phonetodo.ui.plan.PlanScreenContent
-import com.self.phonetodo.ui.reward.QuickScoreSection
-import com.self.phonetodo.ui.reward.RewardItemEditorSheet
-import com.self.phonetodo.ui.reward.RewardScreen
+import com.self.phonetodo.ui.reward.RewardLedgerScreen
 import com.self.phonetodo.ui.theme.PhoneToDoTheme
 import com.self.phonetodo.ui.thought.ThoughtScreen
 import com.self.phonetodo.ui.thought.IdeaTasks
@@ -231,7 +226,7 @@ private fun sampleJournalData(): JournalData = JournalData(
             dateKey = SAMPLE_TODAY,
             topicId = "deleted_old",
             title = "已删除的旧主题",
-            content = "这是历史保留下来的只读复盘内容，不会被误改或绕过积分结算。",
+            content = "这是历史保留下来的只读复盘内容，保留原来的记录。",
             createdAt = SAMPLE_NOW - 900_000L,
             updatedAt = SAMPLE_NOW - 900_000L,
         ),
@@ -261,7 +256,7 @@ private fun sampleThoughts(): List<Thought> = listOf(
     Thought(
         id = "th_2",
         title = "ADHD 友好的即时正反馈机制设计",
-        content = "把大目标拆解到 15 分钟能启动的最小动作，用温和的积分与可视化进度替代内疚感。",
+        content = "把大目标拆解到 15 分钟能启动的最小动作，用可视化进度记录每个小变化。",
         pinned = false,
         createdAt = SAMPLE_NOW - 172_800_000L,
         updatedAt = SAMPLE_NOW - 86_400_000L,
@@ -269,54 +264,6 @@ private fun sampleThoughts(): List<Thought> = listOf(
 )
 
 private fun sampleRewardData(): RewardData = RewardData(
-    rules = listOf(
-        RewardRule(
-            id = "r_read",
-            name = "读一章书",
-            points = 10,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            createdAt = 0L,
-        ),
-        RewardRule(
-            id = "r_study",
-            name = "专注学习 25 分钟",
-            points = 20,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 6,
-            iconKey = "study",
-            createdAt = 1L,
-        ),
-        RewardRule(
-            id = "r_exercise",
-            name = "运动 / 活动身体",
-            points = 15,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 2,
-            iconKey = "fitness",
-            createdAt = 2L,
-        ),
-        RewardRule(
-            id = "rule_penalty_fingers",
-            name = "咬手指",
-            points = -5,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            iconKey = "alert",
-            createdAt = 3L,
-        ),
-        RewardRule(
-            id = "rule_penalty_posture",
-            name = "二郎腿",
-            points = -5,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            iconKey = "alert",
-            createdAt = 4L,
-        ),
-    ),
-    rewards = listOf(
-        RewardItem("rw_1", "心安理得刷 20 分钟视频", cost = 30, note = "光明正大放松，不带愧疚感", iconKey = "video", createdAt = 1L),
-        RewardItem("rw_2", "买一杯手冲咖啡", cost = 80, note = "给自己一点切实的仪式感", iconKey = "coffee", createdAt = 2L),
-        RewardItem("rw_3", "畅玩半天主机游戏", cost = 200, note = "攒够大额积分痛快玩一场", iconKey = "game", createdAt = 3L),
-    ),
     ledger = listOf(
         RewardLedgerEntry("l_1", RewardLedgerKind.EARN, 20, "专注学习 25 分钟", ruleId = "r_study", dayKey = SAMPLE_TODAY, createdAt = SAMPLE_NOW - 120_000L),
         RewardLedgerEntry("l_2", RewardLedgerKind.ADJUST, -5, "咬手指", ruleId = "rule_penalty_fingers", dayKey = SAMPLE_TODAY, createdAt = SAMPLE_NOW - 600_000L),
@@ -430,14 +377,8 @@ private fun RenderTodoPreview(mode: ThemeMode, range: Int = 0) {
 private fun RenderPlanPreview(mode: ThemeMode) {
     PreviewFrame(mode, activeDockTab = MainTab.PLANS) {
         PlanScreenContent(
-            plans = remember { sampleTodoData().activePlans() },
-            expandSubplansByDefault = true,
-            openCreateTrigger = 0,
+            data = remember { sampleTodoData() },
             bottomPadding = 92.dp,
-            onToggleDone = {},
-            onSendToToday = {},
-            onOpenPlanEditor = { _, _ -> },
-            onRequestDeletePlan = {},
         )
     }
 }
@@ -510,8 +451,6 @@ private fun RenderPlanEditorSheetPreview(mode: ThemeMode) {
         overlay = {
             PlanEditorSheet(
                 draft = samplePlan,
-                isCategory = false,
-                allPlans = plans,
                 onDismiss = {},
                 onSave = { true },
                 onRequestDelete = {},
@@ -519,44 +458,8 @@ private fun RenderPlanEditorSheetPreview(mode: ThemeMode) {
         },
     ) {
         PlanScreenContent(
-            plans = plans,
-            expandSubplansByDefault = true,
-            openCreateTrigger = 0,
+            data = remember { sampleTodoData().copy(plans = plans) },
             bottomPadding = 92.dp,
-            onToggleDone = {},
-            onSendToToday = {},
-            onOpenPlanEditor = { _, _ -> },
-            onRequestDeletePlan = {},
-        )
-    }
-}
-
-@Composable
-private fun RenderRewardEditorSheetPreview(mode: ThemeMode) {
-    val rewards = remember { sampleRewardData() }
-    val sampleItem = remember(rewards) { rewards.rewards.first() }
-    PreviewFrame(
-        mode = mode,
-        activeDockTab = MainTab.REWARDS,
-        overlay = {
-            RewardItemEditorSheet(
-                editing = sampleItem,
-                onDismiss = {},
-                onSave = { _, _, _ -> },
-                onDelete = {},
-            )
-        },
-    ) {
-        RewardScreen(
-            rewardData = rewards,
-            todayKey = SAMPLE_TODAY,
-            bottomPadding = 92.dp,
-            onRevoke = {},
-            onAddCustomEntry = { _, _, _ -> },
-            onTriggerManualRule = {},
-            onOpenRules = {},
-            onOpenAddManualRule = {},
-            onOpenLedger = {},
         )
     }
 }
@@ -570,13 +473,7 @@ private fun RenderReflectionsPreview(mode: ThemeMode, day: String = SAMPLE_TODAY
             initialDayKey = day,
             bottomPadding = 92.dp,
             drafts = remember { mutableStateMapOf() },
-            setTime = {},
             onSaveReflection = { _, _, _ -> },
-            onAddTopic = {},
-            onUpdateTopic = { _, _, _, _ -> },
-            onToggleArchiveTopic = {},
-            onDeleteTopic = {},
-            onOrderTopics = {},
         )
     }
 }
@@ -587,8 +484,7 @@ private fun RenderThoughtPreview(mode: ThemeMode) {
         ThoughtScreen(
             thoughts = remember { sampleThoughts() },
             tasks = IdeaTasks(byId = emptyMap(), privacyPeek = false, open = {}, create = { _, _ -> }),
-            nowMillis = SAMPLE_NOW,
-            expandByDefault = true,
+            onSaveReading = { _, _, _ -> true },
             bottomPadding = 92.dp,
             onEditThought = {},
             onSaveIdea = { _, _, _ -> true },
@@ -602,33 +498,15 @@ private fun RenderThoughtPreview(mode: ThemeMode) {
 
 @Composable
 private fun RenderRewardPreview(mode: ThemeMode) {
-    PreviewFrame(mode, activeDockTab = MainTab.REWARDS) {
-        RewardScreen(
-            rewardData = remember { sampleRewardData() },
+    PreviewFrame(mode) {
+        RewardLedgerScreen(
+            entries = remember { sampleRewardData().activeLedger() },
             todayKey = SAMPLE_TODAY,
-            bottomPadding = 92.dp,
-            onRevoke = {},
-            onAddCustomEntry = { _, _, _ -> },
-            onTriggerManualRule = {},
-            onOpenRules = {},
-            onOpenAddManualRule = {},
-            onOpenLedger = {},
+            yesterdayKey = "2026-12-08",
+            onBack = {},
         )
     }
 }
-
-@Composable
-private fun RenderQuickScorePreview(mode: ThemeMode) {
-    PreviewFrame(mode) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-            QuickScoreSection(remember { sampleRewardData() }, SAMPLE_TODAY, {}, {}, {})
-        }
-    }
-}
-
-@Preview(name = "QuickScore Light", widthDp = 360, heightDp = 250, showBackground = true)
-@Composable
-fun QuickScoreLightPreview() = RenderQuickScorePreview(ThemeMode.LIGHT)
 
 @Preview(name = "ReflectionsLastWeek Light", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
@@ -637,14 +515,6 @@ fun ReflectionsLastWeekLightPreview() = RenderReflectionsPreview(ThemeMode.LIGHT
 @Preview(name = "ReflectionsTuesday Light", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
 fun ReflectionsTuesdayLightPreview() = RenderReflectionsPreview(ThemeMode.LIGHT, "2026-12-08")
-
-@Preview(name = "QuickScore Dark", widthDp = 412, heightDp = 250, showBackground = true)
-@Composable
-fun QuickScoreDarkPreview() = RenderQuickScorePreview(ThemeMode.DARK)
-
-@Preview(name = "QuickScore AMOLED", widthDp = 360, heightDp = 250, showBackground = true)
-@Composable
-fun QuickScoreAmoledPreview() = RenderQuickScorePreview(ThemeMode.AMOLED)
 
 @Preview(name = "ReflectionsLastWeek Dark", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
@@ -745,11 +615,3 @@ fun PlanEditorSheetLightPreview() = RenderPlanEditorSheetPreview(ThemeMode.LIGHT
 @Preview(name = "Plan Editor Sheet Dark", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
 fun PlanEditorSheetDarkPreview() = RenderPlanEditorSheetPreview(ThemeMode.DARK)
-
-@Preview(name = "Reward Editor Sheet Light", widthDp = 412, heightDp = 915, showBackground = true)
-@Composable
-fun RewardEditorSheetLightPreview() = RenderRewardEditorSheetPreview(ThemeMode.LIGHT)
-
-@Preview(name = "Reward Editor Sheet Dark", widthDp = 412, heightDp = 915, showBackground = true)
-@Composable
-fun RewardEditorSheetDarkPreview() = RenderRewardEditorSheetPreview(ThemeMode.DARK)

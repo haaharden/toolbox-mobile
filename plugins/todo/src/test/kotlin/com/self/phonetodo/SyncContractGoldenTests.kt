@@ -1,7 +1,7 @@
 package com.self.phonetodo
 
 import com.self.phonetodo.data.JournalRepository
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.data.ThoughtRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.JournalEngine
@@ -196,7 +196,7 @@ class SyncContractGoldenTests {
 
     @Test fun undoingDeduplicatedLocalAwardRevokesTheActiveRemoteAward() {
         for (batch in listOf(false, true)) {
-            val rewards = RewardRepository(directory.newFolder())
+            val rewards = LegacyRewardReplay(directory.newFolder())
             rewards.setAutoPointsEnabled(true, 1L)
             val todo = Todo("todo", "Task", rewardPoints = 5)
             val at = 1000L
@@ -218,7 +218,7 @@ class SyncContractGoldenTests {
     }
 
     @Test fun sameMillisecondRewardUndoPropagatesAndAllowsReaward() {
-        val rewards = RewardRepository(directory.newFolder())
+        val rewards = LegacyRewardReplay(directory.newFolder())
         rewards.setAutoPointsEnabled(true, 1L)
         val todo = Todo("todo", "Task", rewardPoints = 5)
         val day = "2026-12-05"
@@ -263,7 +263,7 @@ class SyncContractGoldenTests {
         for (reminder in listOf(null, daily)) {
             val local = directory.newFolder()
             val todoRepo = TodoRepository(local)
-            val rewards = RewardRepository(local)
+            val rewards = LegacyRewardReplay(local)
             rewards.setAutoPointsEnabled(true, 1L)
             val parent = Todo("parent", "Routine", createdAt = 10, reminder = reminder, rewardPoints = 5)
             val child = Todo("child", "Step", createdAt = 20, parentId = parent.id, rewardPoints = 2)

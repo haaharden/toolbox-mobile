@@ -71,11 +71,8 @@ import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.Habit
 import com.self.phonetodo.model.HabitFrequencyKind
-import com.self.phonetodo.ui.components.PointsField
 import com.self.phonetodo.ui.components.ReminderTimeField
 import com.self.phonetodo.ui.components.TodoHaptics
-import com.self.phonetodo.ui.components.parsePointsInput
-import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.theme.HABIT_COLOR_KEYS
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.contrastForegroundOn
@@ -104,7 +101,6 @@ fun HabitManagerScreen(
         color: String,
         reminderTime: String?,
         strongAlert: Boolean,
-        points: Int,
     ) -> Unit,
     onUpdateHabit: (Habit) -> Unit,
     onToggleHabitCheck: (String, String) -> Unit,
@@ -124,7 +120,6 @@ fun HabitManagerScreen(
     var weekdays by remember { mutableStateOf(listOf(1, 2, 3, 4, 5)) }
     var monthDays by remember { mutableStateOf(listOf(1)) }
     var weeklyTarget by remember { mutableIntStateOf(3) }
-    var points by remember { mutableStateOf("0") }
     var time by remember { mutableStateOf<String?>(null) }
     var strongAlert by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
@@ -137,7 +132,6 @@ fun HabitManagerScreen(
         weekdays = listOf(1, 2, 3, 4, 5)
         monthDays = listOf(1)
         weeklyTarget = 3
-        points = "0"
         time = null
         strongAlert = false
         archived = false
@@ -156,7 +150,6 @@ fun HabitManagerScreen(
     val todayDate = remember(todayKey) { PlannerEngine.parseDayKey(todayKey) }
     val dayLetters = remember { listOf("一", "二", "三", "四", "五", "六", "日") }
     val chipColors = warmStudioFilterChipColors()
-    val parsedPoints = parsePointsInput(points)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -262,7 +255,6 @@ fun HabitManagerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
 
-                            if (LocalAutoPointsEnabled.current) PointsField(points, { points = it })
                             ReminderTimeField("打卡提醒", time, {
                                 time = it
                                 if (it == null) strongAlert = false
@@ -461,7 +453,6 @@ fun HabitManagerScreen(
                                 Button(
                                     onClick = {
                                         val trimmed = name.trim()
-                                        val pts = parsePointsInput(points) ?: return@Button
                                         if (trimmed.isEmpty()) return@Button
                                         TodoHaptics.confirm(view)
                                         val cur = editingHabit
@@ -478,7 +469,6 @@ fun HabitManagerScreen(
                                                 colorKey,
                                                 time,
                                                 resolvedStrongAlert,
-                                                pts,
                                             )
                                         } else {
                                             onUpdateHabit(
@@ -492,13 +482,12 @@ fun HabitManagerScreen(
                                                     reminderTime = time,
                                                     strongAlert = resolvedStrongAlert,
                                                     archived = archived,
-                                                    rewardPoints = pts,
                                                 ),
                                             )
                                         }
                                         resetForm()
                                     },
-                                    enabled = name.isNotBlank() && parsedPoints != null,
+                                    enabled = name.isNotBlank(),
                                     shape = RoundedCornerShape(12.dp),
                                 ) {
                                     Text(if (editingHabit == null) "添加习惯" else "保存")
@@ -570,15 +559,6 @@ fun HabitManagerScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false),
                                             )
-                                            if (LocalAutoPointsEnabled.current && habit.rewardPoints != 0) {
-                                                val ptColor = if (habit.rewardPoints > 0) studio.success else studio.danger
-                                                Text(
-                                                    text = (if (habit.rewardPoints > 0) "+" else "") + "${habit.rewardPoints}分",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = ptColor,
-                                                )
-                                            }
                                         }
                                         val sub = buildString {
                                             val frequency = PlannerEngine.describeHabitFrequency(habit)
@@ -603,7 +583,6 @@ fun HabitManagerScreen(
                                             time = habit.reminderTime
                                             strongAlert = habit.strongAlert
                                             archived = habit.archived
-                                            points = habit.rewardPoints.toString()
                                             colorKey = habit.color
                                             scope.launch { listState.animateScrollToItem(0) }
                                         },

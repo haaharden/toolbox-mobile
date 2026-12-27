@@ -1,6 +1,6 @@
 package com.self.phonetodo
 
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.RewardEngine
@@ -179,7 +179,7 @@ class PhoneTodoUnitTests {
     fun settledPhoneRewardsAreAWriteFreeNoOpAndSeedsYieldToRemoteRecords() {
         val folder = Files.createTempDirectory("reward-sync-defaults").toFile()
         try {
-            val repo = RewardRepository(folder)
+            val repo = LegacyRewardReplay(folder)
             val defaults = repo.data.value
             val defaultRuleTimestamps = listOf(1L, 1L, 1L, 2L, 3L, 4L, 31L, 32L, 33L, 34L)
             assertEquals(listOf(
@@ -236,7 +236,7 @@ class PhoneTodoUnitTests {
     fun todoUncheckRevokesLatestDayAndNormalizesDuplicateAwards() {
         val folder = Files.createTempDirectory("todo-reward-uncheck").toFile()
         try {
-            val repo = RewardRepository(folder)
+            val repo = LegacyRewardReplay(folder)
             repo.setAutoPointsEnabled(true, 1L)
             val todo = Todo("todo", "Task", rewardPoints = 5)
             val earlier = repo.awardForTodoCompleted(todo, "2026-12-04", 100L).entries.single()
@@ -1195,7 +1195,7 @@ class PhoneTodoUnitTests {
     fun rewards_dynamicRulesLinkedAwardsPhoneTiersRedemptionAndSyncMerge() {
         val tempDir = Files.createTempDirectory("phonetodo_rewards").toFile()
         try {
-            val repo = RewardRepository(tempDir)
+            val repo = LegacyRewardReplay(tempDir)
             repo.setAutoPointsEnabled(true, 1L)
             val today = "2026-12-01"
             val yesterday = "2026-11-30"

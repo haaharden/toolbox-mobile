@@ -42,6 +42,8 @@ interface CloudScope {
     fun showHistoryDetail(): Boolean = true
     fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject
     fun dotEnabled(): Boolean = false
+    /** Exports to refresh when enabling Dot. The adapter still controls which files this grant permits. */
+    val dotDetailKeys: Set<String> get() = emptySet()
     /** Purely transform the merged projection. Only return receipts for previously unseen requests. */
     fun receiveDot(data: JsonObject, text: String, known: Set<String>): DotBatch = DotBatch(data, emptyList())
     fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject

@@ -64,8 +64,9 @@ object SyncMerger {
         .thenComparator { a, b -> compareSyncPayload(a.location(), b.location(), ItemLocation.serializer()) }
 
     private fun mergePlan(records: List<Plan>): Plan {
-        if (records.size == 1) return records.single()
-        val content = records.maxWith(planOrder)
+        val readings = mergeReadings(records.flatMap { it.readings })
+        if (records.size == 1) return records.single().copy(readings = readings)
+        val content = records.map { it.copy(readings = emptyList()) }.maxWith(planOrder).copy(readings = readings)
         val now = records.mapNotNull(Plan::nowPlacement).maxWithOrNull(placementOrder)
         val later = records.mapNotNull(Plan::laterPlacement).maxWithOrNull(placementOrder)
         val item = records.filter { it.movedAt != null }.maxWithOrNull(itemOrder)

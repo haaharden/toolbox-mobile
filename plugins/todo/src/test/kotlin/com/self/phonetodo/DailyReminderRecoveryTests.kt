@@ -49,14 +49,13 @@ class DailyReminderRecoveryTests {
     @Test
     fun savedEditsAndHistorySurviveRestartAndOnlySuppressTheirOwnDay() {
         val dir = temp.newFolder()
-        val rewards = com.self.phonetodo.data.RewardRepository(dir)
         val journals = JournalRepository(dir)
         journals.setReflectionReminder("21:00", now = 1L)
         journals.saveTopic(ReflectionTopic("topic", "Daily"), now = 1L)
         val prev = day.minusDays(1).toString()
-        assertTrue(journals.saveReflection("topic", prev, "previous", rewards, now = at(10, 0)))
-        assertTrue(journals.saveReflection("topic", key, "today", rewards, now = at(10, 1)))
-        assertTrue(journals.saveReflection("topic", key, "edited", rewards, now = at(10, 2)))
+        assertTrue(journals.saveReflection("topic", prev, "previous", now = at(10, 0)))
+        assertTrue(journals.saveReflection("topic", key, "today", now = at(10, 1)))
+        assertTrue(journals.saveReflection("topic", key, "edited", now = at(10, 2)))
         val reloaded = JournalRepository(dir).data.value
         assertEquals(mapOf(prev to "previous", key to "edited"), reloaded.activeEntries().associate { it.dateKey to it.content })
         assertEquals(2, reloaded.activeEntries().size)

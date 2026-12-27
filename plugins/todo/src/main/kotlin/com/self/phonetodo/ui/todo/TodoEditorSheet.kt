@@ -102,8 +102,6 @@ import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.WarmStudioDatePickerDialog
 import com.self.phonetodo.ui.components.WheelDateTimePicker
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
-import com.self.phonetodo.ui.components.parsePointsInput
-import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
@@ -150,7 +148,6 @@ fun TodoEditorSheet(
         planScope: PlanScope,
         planTarget: String?,
         planId: String?,
-        rewardPoints: Int,
         autoSaved: Boolean,
     ) -> Unit,
     onEdit: (todoId: String, autoSaved: Boolean, edit: (Todo) -> Todo) -> Unit,
@@ -231,7 +228,6 @@ fun TodoEditorSheet(
     val initialRepeat = remember(editingKey) { initialTodo?.reminder?.repeat ?: Repeat() }
     val initialStrongAlert = remember(editingKey) { initialReminderEnabled && initialTodo?.strongAlert == true }
     val initialPinned = remember(editingKey) { initialTodo?.pinned ?: false }
-    val initialPoints = initialTodo?.rewardPoints ?: 0
 
     val textFieldState = remember(editingKey) {
         TextFieldState(
@@ -263,7 +259,6 @@ fun TodoEditorSheet(
 
     var sheetRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var textFieldCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var pointsFieldCoords by remember(editingKey) { mutableStateOf<LayoutCoordinates?>(null) }
     var subtaskFieldCoords by remember(editingKey) { mutableStateOf<LayoutCoordinates?>(null) }
 
     LaunchedEffect(editingKey, addingSubtask) {
@@ -284,14 +279,12 @@ fun TodoEditorSheet(
     }
     var strongAlert by remember(editingKey) { mutableStateOf(initialStrongAlert) }
     var pinned by remember(editingKey) { mutableStateOf(initialPinned) }
-    var points by remember(editingKey) { mutableStateOf(initialPoints.toString()) }
 
     val initialReminderDraft = ReminderEditorDraft(
         initialReminderEnabled, initialDate.atTime(initialTime.hour, initialTime.minute), initialRepeat,
     )
     fun reminderDraft() = ReminderEditorDraft(reminderEnabled, pickedDate.atTime(pickedHour, pickedMinute), repeat)
 
-    val parsedPoints = parsePointsInput(points)
 
     fun computeHasChanges(trimmedText: String): Boolean = trimmedText != initialText.trim() ||
         categoryId != initialCatId ||
@@ -300,7 +293,7 @@ fun TodoEditorSheet(
         planTarget != initialPlanTarget ||
         reminderDraft().differsFrom(initialReminderDraft) ||
         strongAlert != initialStrongAlert ||
-        pinned != initialPinned || (parsedPoints ?: initialPoints) != initialPoints
+        pinned != initialPinned
 
     fun buildFinalReminder(current: Reminder?, nowMs: Long = System.currentTimeMillis()): Reminder? {
         if (initialTodo != null && planScope == initialPlanScope && !reminderDraft().differsFrom(initialReminderDraft)) return current
@@ -314,7 +307,6 @@ fun TodoEditorSheet(
     }
 
     fun saveDraft(text: String, autoSaved: Boolean) {
-        val safePoints = parsePointsInput(points) ?: initialPoints
         val submitNow = System.currentTimeMillis()
         val initial = initialTodo
         if (initial == null) {
@@ -330,7 +322,7 @@ fun TodoEditorSheet(
             }
             onSave(
                 text, categoryId, finalReminder, finalReminder != null && strongAlert, pinned,
-                finalScope, finalTarget, linkedPlanId, safePoints, autoSaved,
+                finalScope, finalTarget, linkedPlanId, autoSaved,
             )
             return
         }
@@ -348,7 +340,6 @@ fun TodoEditorSheet(
                 planScope = if (scheduleChanged) planScope else current.planScope,
                 planTarget = if (scheduleChanged) planTarget else current.planTarget,
                 planId = editedField(initialPlanId, linkedPlanId, current.planId),
-                rewardPoints = editedField(initialPoints, safePoints, current.rewardPoints),
             )
         }
     }
@@ -412,7 +403,6 @@ fun TodoEditorSheet(
 
     val latestSheetRootCoords by rememberUpdatedState(sheetRootCoords)
     val latestTextFieldCoords by rememberUpdatedState(textFieldCoords)
-    val latestPointsFieldCoords by rememberUpdatedState(pointsFieldCoords)
     val latestSubtaskFieldCoords by rememberUpdatedState(subtaskFieldCoords)
     val latestAddingSubtask by rememberUpdatedState(addingSubtask)
     val latestHideKeyboard by rememberUpdatedState(::hideKeyboard)
@@ -433,7 +423,6 @@ fun TodoEditorSheet(
                         root = latestSheetRootCoords,
                         position = down.position,
                         mainField = latestTextFieldCoords,
-                        pointsField = latestPointsFieldCoords,
                         subtaskField = latestSubtaskFieldCoords,
                         subtaskFieldActive = latestAddingSubtask,
                     )
@@ -540,13 +529,13 @@ fun TodoEditorSheet(
                         Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                val canHeaderSubmit = textFieldState.text.toString().isNotBlank() && parsedPoints != null && !controller.isClosing
+                val canHeaderSubmit = textFieldState.text.toString().isNotBlank() && !controller.isClosing
                 TextButton(
                     enabled = canHeaderSubmit,
                     onClick = {
                         commitSubtaskDraftIfAny()
                         val trimmed = textFieldState.text.toString().trim()
-                        if (trimmed.isNotEmpty() && parsePointsInput(points) != null) {
+                        if (trimmed.isNotEmpty()) {
                             draftResolved = true
                             if (onBackToParent != null) hideKeyboard()
                             saveDraft(trimmed, autoSaved = false)
@@ -764,10 +753,6 @@ fun TodoEditorSheet(
                                 )
                             }
                         }
-                    }
-
-                    if (LocalAutoPointsEnabled.current) {
-                        com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
                     }
 
                     // Execution Date Card (Decoupled from personal Plans: either unscheduled or a specific day)
@@ -1172,7 +1157,7 @@ fun TodoEditorSheet(
                                     else controller.closeWithAnimation(onDismiss)
                                 }
                             },
-                            enabled = currentText.isNotBlank() && parsedPoints != null && !controller.isClosing,
+                            enabled = currentText.isNotBlank() && !controller.isClosing,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(50.dp),
@@ -1293,7 +1278,6 @@ private fun isPointerInsideExemptInput(
     root: LayoutCoordinates?,
     position: Offset,
     mainField: LayoutCoordinates?,
-    pointsField: LayoutCoordinates?,
     subtaskField: LayoutCoordinates?,
     subtaskFieldActive: Boolean,
 ): Boolean {
@@ -1305,7 +1289,6 @@ private fun isPointerInsideExemptInput(
     return isPointInsideAnyRect(
         position,
         boundsOf(mainField),
-        boundsOf(pointsField),
         if (subtaskFieldActive) boundsOf(subtaskField) else null,
     )
 }

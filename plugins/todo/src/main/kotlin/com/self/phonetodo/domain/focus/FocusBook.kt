@@ -17,8 +17,18 @@ import kotlinx.serialization.Serializable
     val unlockPassUntil: Long = 0, val lastUnlockPromptAt: Long = 0,
     val finish: Finish? = null, val migrated: Boolean = false,
     val dailyGuardRetired: Boolean = false,
+    // A local association only. The shared focus projection never includes the task ID or title.
+    val taskRoundId: String? = null, val taskId: String? = null,
 ) {
     fun current(now: Long) = data.latest()?.takeIf { it.active(now) }
+    fun currentTaskId(now: Long) = taskId?.takeIf { taskRoundId != null && taskRoundId == current(now)?.id }
+
+    fun startForTask(todoId: String, now: Long): FocusBook {
+        if (todoId.isBlank() || current(now) != null || (data.latest()?.startedAt ?: 0L) >= now) return this
+        val round = Round.start(now, 5, restrict = false)
+        return copy(data = data.expire(now).update(round), finish = null, taskRoundId = round.id, taskId = todoId)
+    }
+
     fun phoneDays(): List<PhoneDay> = (data.days.associateBy { it.day } +
         measured.mapValues { it.value.phone() }).values.sortedBy { it.day }
     fun localData() = data.copy(days = phoneDays())

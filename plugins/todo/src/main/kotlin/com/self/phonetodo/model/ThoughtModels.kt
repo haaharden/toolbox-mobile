@@ -1,5 +1,7 @@
 package com.self.phonetodo.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 const val THOUGHT_DATA_VERSION = 1
@@ -14,6 +16,7 @@ data class ThoughtIdea(
 )
 
 /** content is the editable draft. Ideas use their own clocks, not the draft's updatedAt. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Thought(
     val id: String,
@@ -25,10 +28,12 @@ data class Thought(
     val deletedAt: Long? = null,
     val ideas: List<ThoughtIdea> = emptyList(),
     val contentAt: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val readings: List<ReadingRevision> = emptyList(),
 ) {
     fun activeIdeas(): List<ThoughtIdea> = ideas.filter { it.deletedAt == null }
         .sortedWith(compareByDescending<ThoughtIdea> { it.createdAt }.thenBy { it.id })
-    fun lastActivity(): Long = ideas.fold(updatedAt) { latest, idea ->
+    fun lastActivity(): Long = ideas.fold(maxOf(updatedAt, readings.latestReading()?.at ?: 0L)) { latest, idea ->
         if (idea.deletedAt == null) maxOf(latest, idea.updatedAt, idea.createdAt) else latest
     }
 }

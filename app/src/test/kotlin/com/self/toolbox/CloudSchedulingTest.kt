@@ -7,8 +7,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudSchedulingTest {
-    private val habits = CloudRow("habits", "习惯与反思", true, success = 10)
-    private val todo = CloudRow("todo", "待办与积分", true, success = 10)
+    private val habits = CloudRow("habits", "习惯与回顾", true, success = 10)
+    private val todo = CloudRow("todo", "待办与规划", true, success = 10)
     private val meals = CloudRow("meals", "饮食", false)
     private val state = CloudState(connected = true, rows = listOf(habits, todo, meals))
 
@@ -40,7 +40,7 @@ class CloudSchedulingTest {
         val result = state.copy(rows = listOf(habits, blocked, meals.copy(error = "已停用")))
         assertTrue(result.changes.isEmpty())
         assertTrue(result.needsRetry)
-        assertEquals("待办与积分同步未完成", result.syncSummary())
+        assertEquals("待办与规划同步未完成", result.syncSummary())
         assertEquals(result.syncSummary(), result.edited(setOf("habits")).syncSummary())
         assertEquals("同步暂停", result.copy(error = "请重新登录").syncSummary())
         assertFalse(state.needsRetry)

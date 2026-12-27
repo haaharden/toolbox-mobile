@@ -15,15 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,18 +91,14 @@ internal fun parseAerobicMinutesInput(raw: String): Int? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DailyReflectionCheckinCard(
-    isToday: Boolean,
     isFutureDay: Boolean,
-    isCompleted: Boolean,
     hasUnsavedChanges: Boolean,
-    reminderEnabled: Boolean,
     breathSeverity: Int?,
     aerobicMinutes: Int?,
     aerobicText: String,
     anaerobicMinutes: Int? = null,
     anaerobicText: String = "",
     exerciseItems: String = "",
-    strengthDone: Boolean?,
     weeklyPreview: WeeklyExerciseProgress,
     submitError: String? = null,
     onEditFitnessGoal: (() -> Unit)? = null,
@@ -113,9 +106,7 @@ internal fun DailyReflectionCheckinCard(
     onChangeAerobicMinutes: (Int?, String) -> Unit,
     onChangeAnaerobicMinutes: (Int?, String) -> Unit = { _, _ -> },
     onExerciseItemsChange: (String) -> Unit = {},
-    onSelectStrength: (Boolean?) -> Unit,
-    onCompleteOrSave: () -> Unit,
-    onSnoozeReminder: () -> Unit,
+    onSave: () -> Unit,
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -138,64 +129,6 @@ internal fun DailyReflectionCheckinCard(
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header + completion status pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = if (isToday) "今日状态与运动" else "当日状态与运动",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val badgeBg = when {
-                    isCompleted -> studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f)
-                    isToday -> studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f)
-                    else -> studio.surfaceSubtle
-                }
-                val badgeFg = when {
-                    isCompleted -> studio.success
-                    isToday -> studio.terracotta
-                    else -> colors.onSurfaceVariant
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeBg,
-                    contentColor = badgeFg,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        if (isCompleted) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = badgeFg,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                        Text(
-                            text = when {
-                                isCompleted && isToday -> "今日已完成"
-                                isCompleted -> "已完成"
-                                isToday -> "按需记录"
-                                else -> "选填"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeFg,
-                        )
-                    }
-                }
-            }
-
             // 1. Symptom: single question for breath severity (null = unanswered vs 0 = none)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -204,7 +137,7 @@ internal fun DailyReflectionCheckinCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "今天的口气严重程度？",
+                        text = "口气程度",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.onSurface,
@@ -432,7 +365,7 @@ internal fun DailyReflectionCheckinCard(
             // 4. Today's exercise items
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "今天练的项目",
+                    text = "运动项目",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = colors.onSurface,
@@ -460,56 +393,16 @@ internal fun DailyReflectionCheckinCard(
                 Text(submitError, style = MaterialTheme.typography.bodySmall, color = colors.error)
             }
 
-            // 5. Submit / Save / Snooze Actions
             if (!readOnly) {
-                Row(
+                Button(
+                    onClick = {
+                        TodoHaptics.confirm(view)
+                        onSave()
+                    },
+                    enabled = hasUnsavedChanges,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isToday && !isCompleted && reminderEnabled) {
-                        OutlinedButton(
-                            onClick = {
-                                TodoHaptics.tick(view)
-                                onSnoozeReminder()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = "稍后提醒",
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            TodoHaptics.confirm(view)
-                            onCompleteOrSave()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary,
-                        ),
-                        modifier = Modifier.weight(if (isToday && !isCompleted && reminderEnabled) 1.35f else 1f),
-                    ) {
-                        Text(
-                            text = when {
-                                isToday && !isCompleted -> "完成今日反思"
-                                isToday -> "保存修改"
-                                else -> "保存当日记录"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("保存健康记录") }
             }
         }
     }
@@ -589,7 +482,7 @@ internal fun WeeklyExerciseProgressBox(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = if (totalMet) "运动 ${progress.totalMinutes} 分钟 · 已达标"
-                    else "运动 ${progress.totalMinutes}/$totalTarget 分钟 · 还差 ${totalTarget - progress.totalMinutes} 分钟",
+                    else "运动 ${progress.totalMinutes}/$totalTarget 分钟",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (totalMet) studio.success else colors.onSurface,
                 )

@@ -4,11 +4,14 @@ import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.PlanMoveUndo
 import com.self.phonetodo.model.Plan
-import com.self.phonetodo.model.PlanMilestone
+import com.self.phonetodo.model.ReadingRevision
 
 class PlanCoordinator(
     private val todoRepository: TodoRepository,
 ) : PlanActions {
+    override fun updateReading(id: String, expected: Long, reading: ReadingRevision): Boolean =
+        todoRepository.updateReading(id, expected, reading)
+
     override fun togglePlanDone(planId: String) {
         todoRepository.togglePlanDone(planId)
     }
@@ -36,24 +39,14 @@ class PlanCoordinator(
     fun addPlanDetailed(
         title: String,
         note: String,
-        parentId: String?,
-        color: String,
         pinned: Boolean,
-        rewardPoints: Int,
-        milestones: List<PlanMilestone>,
-        stage: String?,
-        weight: String?,
-        themeStage: String,
+        stage: String,
     ): Plan? = todoRepository.addPlan(
         title = title,
         note = note,
-        parentId = parentId,
-        color = color,
         pinned = pinned,
-        rewardPoints = rewardPoints,
-        milestones = milestones,
         stage = stage,
-        weight = weight,
-        themeStage = themeStage,
+        weight = "secondary",
+        planGroup = "personal",
     )
 }

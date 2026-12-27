@@ -44,11 +44,7 @@ class ReminderBroadcastDelegate : TodoReminderBroadcastHandler {
                 NotificationHelper.sendTestNotification(context, strong = true)
                 return
             }
-            ReminderIntentConstants.ACTION_WEEKLY_REPORT -> {
-                StrongAlertAudioController.acquireCpuWakeLockBriefly(context)
-                host.onWeeklyReportAlarm()
-                return
-            }
+            ReminderIntentConstants.ACTION_WEEKLY_REPORT -> return // Retired alarms from earlier versions.
         }
 
         val todoId = intent.getStringExtra(ReminderIntentConstants.EXTRA_TODO_ID) ?: return

@@ -1,6 +1,6 @@
 package com.self.phonetodo
 
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.data.activeRewardEntitlementUntil
 import com.self.phonetodo.domain.ExerciseRewardEngine
 import com.self.phonetodo.domain.FiveMinuteStartupEngine
@@ -46,7 +46,7 @@ class CanonicalReplayTests {
     fun windowsCanonicalFixture_isByteExactAndAllPointEventsReplayIdempotently() {
         val syncBytes = Files.readAllBytes(Path.of("contract/sync-contract.md"))
         assertEquals(
-            "54B42227A258B8FF266761CD4FBD89AB5AA361C42EE198930E2F8DA8BC2C96D1",
+            "174A462BF69866323B9B4678D793AD449836862F4D680119AD4011F6F17E13C5",
             sha256(syncBytes),
         )
         assertFalse(syncBytes.contains(13.toByte()))
@@ -67,7 +67,7 @@ class CanonicalReplayTests {
         )
 
         val dir = Files.createTempDirectory("canonical-points-replay").toFile()
-        val repo = RewardRepository(dir)
+        val repo = LegacyRewardReplay(dir)
         repo.setAutoPointsEnabled(true, 1L)
         val day = "2026-12-20"
         assertEquals(0, repo.awardDailyThought(day, affirmed = false, nowMs = 1L).totalPoints)
@@ -153,7 +153,7 @@ class CanonicalReplayTests {
     @Test
     fun redemptionFitnessAndWeeklyReport_replayWithStableKeys() {
         val dir = Files.createTempDirectory("canonical-reward-replay").toFile()
-        val repo = RewardRepository(dir)
+        val repo = LegacyRewardReplay(dir)
         repo.addCustomBonus("seed", 200, dayKey = "2026-12-20", nowMs = 1L)
         val first = repo.redeemCustomReward("一次性电影", 30, true, 20, "2026-12-20", "custom-1", 2L).getOrThrow()
         val retry = repo.redeemCustomReward("一次性电影", 30, true, 20, "2026-12-20", "custom-1", 3L).getOrThrow()
@@ -219,7 +219,7 @@ class CanonicalReplayTests {
     @Test
     fun rewardEntitlementReplay_isStableAcrossRetriesAndMigratesLegacyRows() {
         val dir = Files.createTempDirectory("reward-entitlement-replay").toFile()
-        val repo = RewardRepository(dir)
+        val repo = LegacyRewardReplay(dir)
         repo.addCustomBonus("seed", 500, dayKey = "2026-12-20", nowMs = 1L)
 
         val catalog = repo.data.value.activeRewards().single { it.id == "reward_short_video" }
@@ -285,7 +285,7 @@ class CanonicalReplayTests {
             {"version":1,"rewards":[{"id":"legacy","name":"旧奖励","cost":10,"note":"旧备注","iconKey":"gift","enabled":true,"createdAt":1,"updatedAt":1,"deletedAt":null}],"ledger":[]}
         """.trimIndent()
         Files.write(legacyDir.resolve("rewards.json").toPath(), legacyJson.toByteArray(StandardCharsets.UTF_8))
-        val migrated = RewardRepository(legacyDir).data.value.activeRewards().single { it.id == "legacy" }
+        val migrated = com.self.phonetodo.data.RewardRepository(legacyDir).data.value.activeRewards().single { it.id == "legacy" }
         assertFalse(migrated.globalUnlock)
         assertEquals(0, migrated.durationMinutes)
         assertFalse(migrated.oneOff)

@@ -3,7 +3,7 @@ package com.self.phonetodo
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.MealLifecycleEvent
 import com.self.phonetodo.data.MealRepository
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.RewardEngine
@@ -119,7 +119,7 @@ class MealAndFitnessPointsTests {
     @Test
     fun mealAutoPoints_persistenceIdempotencyPhotoAttachEditDeleteUndoAndSync() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         rewards.setAutoPointsEnabled(true, 1L)
         val meals = MealRepository(File(dir, "meals"))
         meals.onMealEvent = { event ->
@@ -138,7 +138,7 @@ class MealAndFitnessPointsTests {
         val savedCfg = rewards.saveMealRewardSettings(enabled = true, points = 6, nowMs = at("2026-12-16", 9))
         assertTrue(savedCfg.enabled)
         assertEquals(6, savedCfg.points)
-        val reloadedRewards = RewardRepository(dir)
+        val reloadedRewards = LegacyRewardReplay(dir)
         assertEquals(savedCfg, reloadedRewards.data.value.mealReward)
 
         // New text card awards once with deterministic id & sourceKey, zero note leakage
@@ -183,7 +183,7 @@ class MealAndFitnessPointsTests {
         assertEquals(6, rewards.data.value.availableBalance())
 
         // Simulated restart + sync replace does NOT double award
-        val restartedRewards = RewardRepository(dir)
+        val restartedRewards = LegacyRewardReplay(dir)
         val syncedMeal = attached.copy(uploaded = true, updatedAt = t1 + 5000)
         meals.driveReplace(meals.data.value, MealData(records = listOf(syncedMeal)))
         assertEquals(6, restartedRewards.data.value.availableBalance())
@@ -220,7 +220,7 @@ class MealAndFitnessPointsTests {
     @Test
     fun fitnessGoals_weeklySettlementCrossWeekVersionImmunityAndIsoYearRollover() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         rewards.setAutoPointsEnabled(true, 1L)
         val journals = JournalRepository(dir)
 
@@ -250,7 +250,7 @@ class MealAndFitnessPointsTests {
         assertEquals(g1.version, same.version)
 
         // Verify persistence
-        assertEquals(g1, RewardRepository(dir).data.value.fitnessGoal)
+        assertEquals(g1, LegacyRewardReplay(dir).data.value.fitnessGoal)
 
         // Add prior week W49 checkins (met 150m!) -> MUST NOT retroactively award because rewardStartWeek == W50
         journals.saveDailyCheckin("2026-12-05", breathSeverity = 0, aerobicMinutes = 150, strengthDone = true, markCompleted = true, now = at("2026-12-05", 20))
@@ -275,7 +275,7 @@ class MealAndFitnessPointsTests {
         assertTrue(rewards.data.value.settledFitnessWeeks.contains("2026-W50@v2"))
 
         // Repeated settlement / restart does NOT double-award
-        val repeat = RewardRepository(dir).settleCompletedFitnessWeeks(journals.data.value.dailyCheckins, "2026-12-14", at("2026-12-14", 9), zone)
+        val repeat = LegacyRewardReplay(dir).settleCompletedFitnessWeeks(journals.data.value.dailyCheckins, "2026-12-14", at("2026-12-14", 9), zone)
         assertTrue(repeat.newEntries.isEmpty())
         assertEquals(40, rewards.data.value.availableBalance())
 

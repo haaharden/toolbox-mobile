@@ -45,15 +45,8 @@ internal fun AppleFloatingDock(
 ) {
     val studio = MaterialTheme.studioColors
     val density = LocalDensity.current
-    val tabs = remember {
-        listOf(
-            MainTab.TODOS to "今天",
-            MainTab.THOUGHTS to "思考",
-            MainTab.MORE to "更多",
-        )
-    }
-    val selectedTab = currentTab.dockTab
-    val selectedIdx = tabs.indexOfFirst { it.first == selectedTab }
+    val tabs = MainTab.dockTabs
+    val selectedIdx = tabs.indexOf(currentTab)
 
     Surface(
         modifier = modifier,
@@ -66,17 +59,17 @@ internal fun AppleFloatingDock(
             modifier = Modifier
                 .padding(4.dp)
                 .width((dockWidth - 8.dp).coerceAtLeast(264.dp))
-                .height(44.dp),
+                .height(48.dp),
         ) {
             val segmentWidth = maxWidth / tabs.size
             val segmentWidthPx = with(density) { segmentWidth.toPx() }
             val thumbTranslationX by animateFloatAsState(
-                targetValue = selectedIdx.toFloat(),
+                targetValue = selectedIdx.coerceAtLeast(0).toFloat(),
                 animationSpec = TodoMotion.Settle,
                 label = "dockThumbTranslationX",
             )
 
-            Box(
+            if (selectedIdx >= 0) Box(
                 modifier = Modifier
                     .width(segmentWidth)
                     .fillMaxHeight()
@@ -91,8 +84,8 @@ internal fun AppleFloatingDock(
                     .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                tabs.forEach { (tab, label) ->
-                    val selected = selectedTab == tab
+                tabs.forEach { tab ->
+                    val selected = currentTab == tab
                     val textColor by animateColorAsState(
                         targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(180),
@@ -113,7 +106,7 @@ internal fun AppleFloatingDock(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = label,
+                            text = tab.label,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
                             color = textColor,

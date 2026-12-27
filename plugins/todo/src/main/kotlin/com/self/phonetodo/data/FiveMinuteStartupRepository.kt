@@ -2,20 +2,15 @@ package com.self.phonetodo.data
 
 import com.self.phonetodo.domain.FiveMinuteStartupEngine
 import com.self.phonetodo.domain.FiveMinuteStartupSession
-import com.self.phonetodo.domain.PointsRuleKeys
-import com.self.phonetodo.model.RewardLedgerEntry
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 
-/** Device-local startup timer. Only its earned ledger row is shared by sync. */
-class FiveMinuteStartupRepository internal constructor(
-    private val dataDir: File,
-    private val rewards: RewardRepository,
-) {
-    constructor(context: android.content.Context, rewards: RewardRepository) : this(File(context.filesDir, "phone-todo-data"), rewards)
+/** Retained for timers that were still running or awaiting a decision at upgrade. */
+class FiveMinuteStartupRepository internal constructor(dataDir: File) {
+    constructor(context: android.content.Context) : this(File(context.filesDir, "phone-todo-data"))
 
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true; prettyPrint = true }
     private val store = DurableJsonFile(File(dataDir.apply { mkdirs() }, "five-minute-startup.json"), json, FiveMinuteStartupSession.serializer())
@@ -40,29 +35,13 @@ class FiveMinuteStartupRepository internal constructor(
     }
 
     @Synchronized
-    fun tick(dayKey: String, nowMs: Long = System.currentTimeMillis()): FiveMinuteStartupSession? {
+    fun tick(@Suppress("UNUSED_PARAMETER") dayKey: String, nowMs: Long = System.currentTimeMillis()): FiveMinuteStartupSession? {
         val current = _session.value ?: return null
-        var next = FiveMinuteStartupEngine.tick(current, nowMs)
+        val next = FiveMinuteStartupEngine.tick(current, nowMs)
         if (current.status == com.self.phonetodo.domain.FiveMinuteStartupStatus.RUNNING &&
             next.status == com.self.phonetodo.domain.FiveMinuteStartupStatus.CHOOSE_NEXT && !appVisible
         ) {
             onAwaitingChoice?.invoke(next)
-        }
-        // An elapsed timer may be retried on every tick, including after an opt-in.
-        if (FiveMinuteStartupEngine.canAwardPoints(next, nowMs) &&
-            rewards.data.value.pointsRules.autoSince in 1L..next.startedAt
-        ) {
-            val result = rewards.awardPointsRule(
-                ruleKey = PointsRuleKeys.PROCRASTINATION_START_5M,
-                dayKey = dayKey,
-                sourceKey = next.sourceKey,
-                title = "拖延任务启动 5 分钟",
-                detail = "待办：${next.todoId}",
-                nowMs = nowMs,
-            )
-            if (result.awarded || rewards.data.value.activeLedger().any { it.sourceKey == next.sourceKey }) {
-                next = FiveMinuteStartupEngine.markPointsAwarded(next)
-            }
         }
         if (next != current) save(next)
         return next

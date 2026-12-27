@@ -30,7 +30,6 @@ interface PhoneTodoRuntimeHost {
     fun ensureUsageActiveIfInteractive(interactiveAndUnlocked: Boolean)
     fun refreshDailyReminders()
     fun onDailyAlarm()
-    fun onWeeklyReportAlarm() {}
     fun onPeriodicTick()
     fun refreshUsageOverview(nowMs: Long): UsageOverview
     fun activePendingTodos(): List<Todo>

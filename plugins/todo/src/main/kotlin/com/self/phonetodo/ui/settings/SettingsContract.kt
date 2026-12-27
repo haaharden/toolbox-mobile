@@ -17,9 +17,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.model.AppSettings
-import com.self.phonetodo.model.FitnessExerciseType
-import com.self.phonetodo.model.FitnessGoalSettings
-import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.TodoData
 
 /** Immutable UI state contract for [SettingsScreen]. */
@@ -28,8 +25,6 @@ data class SettingsUiState(
     val todoData: TodoData,
     val isMonitorRunning: Boolean,
     val reflectionReminderTime: String?,
-    val mealReward: MealRewardSettings = MealRewardSettings(),
-    val fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
 )
 
 /** Explicit action contract for [SettingsScreen] — keeps `ui` completely decoupled from `reminder`. */
@@ -37,14 +32,6 @@ data class SettingsActions(
     val onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     val onToggleKeepAlive: (Boolean) -> Unit,
     val onSetReflectionTime: (String?) -> Unit,
-    val onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
-    val onSaveFitnessGoal: (
-        exerciseType: FitnessExerciseType,
-        weeklyAerobicMinutes: Int,
-        weeklyStrengthSessions: Int,
-        weeklyRewardEnabled: Boolean,
-        weeklyRewardPoints: Int,
-    ) -> Unit = { _, _, _, _, _ -> },
     val onManageHabits: () -> Unit,
     val onPreviewUnlockBanner: () -> Unit,
     val onSendTestNotification: (strong: Boolean) -> Unit,

@@ -126,7 +126,6 @@ internal class GuardOverlay(
                     finish()
                     repo.decision(pkg, false)
                     repo.end(round.id)
-                    repo.recordFocusReturn()
                 }
             } else {
                 actions.button("暂停应用保护 30 分钟") {

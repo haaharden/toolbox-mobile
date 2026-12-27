@@ -17,6 +17,8 @@ class DotReplicaTest {
     private var inboxReads = 0
     private var receiptChecks = 0
     private var failExport = false
+    private var hasPlanExport = false
+    private var planChecks = 0
     private var failInbox = false
     private var onRead: () -> Unit = {}
     private var expected = ""
@@ -32,6 +34,9 @@ class DotReplicaTest {
         override fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?) =
             restore ?: local
         override fun dotEnabled() = enabled
+        override val dotDetailKeys get() = if (hasPlanExport) setOf("todo.plans") else emptySet()
+        override fun details(data: JsonObject) = if (enabled && hasPlanExport)
+            listOf(CloudDetail(listOf("待办"), "todo.plans", "规划.txt", "synthetic plans")) else emptyList()
         override fun receiveDot(data: JsonObject, text: String, known: Set<String>): DotBatch {
             assertEquals("synthetic", text)
             knownIds.add(known.toSet())
@@ -62,6 +67,24 @@ class DotReplicaTest {
                 onRead()
                 if (failInbox) status = 403
                 "synthetic"
+            }
+            "'todo.plans'" in query -> {
+                planChecks++
+                val parent = cloud.folders.single { it.name == "待办" }.id
+                assertTrue("'$parent' in parents and name = '规划.txt'" in query)
+                val digest = cloudHash("synthetic plans".toByteArray())
+                buildJsonObject {
+                    putJsonArray("files") {
+                        addJsonObject {
+                            put("id", "plans"); put("mimeType", "text/plain")
+                            put("ownedByMe", true); put("shared", false); put("trashed", false)
+                            putJsonArray("parents") { add(parent) }
+                            putJsonObject("capabilities") { put("canEdit", true) }
+                            putJsonObject("appProperties") { put("tb", "todo.plans"); put("digest", digest) }
+                            put("sha256Checksum", digest)
+                        }
+                    }
+                }.toString()
             }
             "'dot.receipts.todo'" in query -> {
                 receiptChecks++
@@ -190,6 +213,31 @@ class DotReplicaTest {
         replica().run(drive)
         replica().exportDetails(drive)
         assertEquals(1, receiptChecks)
+        assertEquals(1, cloud.revisions.size)
+    }
+
+    @Test fun cleanReplicaPublishesNewDetailOnceOnUpgradeAndChecksGrantAgainBeforeExport() {
+        replica().run(drive)
+        replica().exportDetails(drive)
+        assertFalse(replica().status().detailsPending)
+        hasPlanExport = true
+        repeat(2) {
+            replica().run(drive)
+            replica().exportDetails(drive)
+            assertEquals(1, planChecks)
+        }
+        enabled = false
+        replica().run(drive)
+        enabled = true
+        replica().run(drive)
+        assertTrue(replica().status().detailsPending)
+        enabled = false
+        replica().exportDetails(drive)
+        assertEquals(1, planChecks)
+        enabled = true
+        replica().run(drive)
+        replica().exportDetails(drive)
+        assertEquals(2, planChecks)
         assertEquals(1, cloud.revisions.size)
     }
 

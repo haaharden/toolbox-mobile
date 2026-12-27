@@ -17,7 +17,6 @@ import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
-import com.self.phonetodo.domain.WeeklyReport
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.permission.XiaomiPermissionHelper.CHANNEL_REMINDER
 import com.self.phonetodo.permission.XiaomiPermissionHelper.CHANNEL_STRONG_ALERT
@@ -35,7 +34,6 @@ object NotificationHelper {
     private const val REFLECTION_TEST_ID = 9994
     private const val REFLECTION_SNOOZE_REQ_CODE = 9995
     const val NOTIFICATION_ID_MEMO_TIDY = 1004
-    private const val NOTIFICATION_ID_WEEKLY_REPORT = 1005
     internal const val NOTIFICATION_ID_STARTUP_CHOICE = 1006
     private const val NOTIFICATION_ID_MEAL_BASE = 1100
     private const val BRAND_COLOR = 0xFF0F6B5B.toInt()
@@ -267,50 +265,13 @@ object NotificationHelper {
     internal fun showReflection(context: Context, day: java.time.LocalDate, test: Boolean = false): Boolean =
         postDaily(
             context,
-            if (test) "今日反思 · 测试" else "今日反思",
+            if (test) "今日回顾 · 测试" else "今日回顾",
             "想记点什么吗？可以写一条随记，或看看最近的记录。",
             if (test) REFLECTION_TEST_ID else REFLECTION_ID,
             "reflections",
             day,
             addReflectionSnooze = !test,
         )
-
-    /** Posts one Sunday report per ISO week. The preference is only a delivery
-     * receipt, so no weeklyReport object is added to the shared contract. */
-    internal fun showWeeklyReport(context: Context, report: WeeklyReport): Boolean {
-        val appCtx = context.applicationContext
-        val weekKey = report.current.weekKey
-        val prefs = appCtx.getSharedPreferences("weekly-report-notifications", Context.MODE_PRIVATE)
-        if (prefs.getBoolean(weekKey, false)) return false
-        val current = report.current
-        val delta = report.delta.change
-        val body = buildString {
-            append("专注 ${current.focusMinutes} 分钟/${current.focusSessions} 次 · ")
-            append("反思 ${current.reflectionCount} 次 · 运动 ${current.exerciseMinutes} 分钟")
-            append(" · 启动 ${current.procrastinationStarts} 次")
-            append(" · 手机解锁 ${current.phoneUnlocks} 次")
-            append(" · X ${current.xOpens} 次/${current.xMinutes} 分 · 哔哩 ${current.bilibiliOpens} 次/${current.bilibiliMinutes} 分")
-            append(" · 跨端合计 ${current.crossDeviceMinutes} 分")
-            append(" · 较上周专注 ${signed(delta.focusMinutes)} 分")
-            append(" · 反思 ${signed(delta.reflectionCount)} 次")
-            append(" · 运动 ${signed(delta.exerciseMinutes)} 分")
-            append(" · 启动 ${signed(delta.procrastinationStarts)} 次")
-            append(" · 手机解锁 ${signed(delta.phoneUnlocks)} 次")
-            append(" · X ${signed(delta.xOpens)} 次/${signed(delta.xMinutes)} 分 · 哔哩 ${signed(delta.bilibiliOpens)} 次/${signed(delta.bilibiliMinutes)} 分")
-            append(" · 跨端合计 ${signed(delta.crossDeviceMinutes)} 分")
-        }
-        val posted = postDaily(
-            appCtx,
-            "本周周报",
-            body,
-            NOTIFICATION_ID_WEEKLY_REPORT,
-            "reflections",
-        )
-        if (posted) prefs.edit().putBoolean(weekKey, true).apply()
-        return posted
-    }
-
-    private fun signed(value: Int): String = if (value >= 0) "+$value" else value.toString()
 
     internal fun showFiveMinuteStartupChoice(
         context: Context,
@@ -323,8 +284,8 @@ object NotificationHelper {
         if (prefs.getBoolean(key, false)) return false
         val posted = postDaily(
             appCtx,
-            "5 分钟启动完成",
-            "打开待办页，选择进入正式专注或先结束并保留启动记录",
+            "已专注 5 分钟",
+            "可在待办页把这次计时记入专注历史。",
             NOTIFICATION_ID_STARTUP_CHOICE,
             "today",
         )

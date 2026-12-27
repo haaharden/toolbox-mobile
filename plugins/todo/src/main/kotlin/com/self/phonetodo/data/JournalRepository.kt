@@ -211,7 +211,6 @@ class JournalRepository internal constructor(private val dataDir: File) {
         topicId: String,
         day: String,
         content: String,
-        rewards: RewardRepository,
         now: Long = System.currentTimeMillis(),
         markDraftCheckin: Boolean = false,
     ): Boolean {
@@ -220,7 +219,6 @@ class JournalRepository internal constructor(private val dataDir: File) {
             val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
             if (parsedDay.isAfter(today)) return false
         }
-        var wasFilled = false
         val next =
             synchronized(lock) {
                 val cur = _data.value
@@ -232,7 +230,6 @@ class JournalRepository internal constructor(private val dataDir: File) {
                     cur.activeEntries()
                         .filter { it.dateKey == day && it.topicId == topicId }
                         .maxByOrNull { it.updatedAt } ?: cur.entries.firstOrNull { it.id == id }
-                wasFilled = old?.deletedAt == null && !old?.content.isNullOrBlank()
                 val base = old ?: JournalEntry(id = id, dateKey = day, createdAt = now)
                 val entry =
                     base.copy(
@@ -272,22 +269,11 @@ class JournalRepository internal constructor(private val dataDir: File) {
                         ),
                     )
                 }
-                rewards.commitWith(store, updated, emptyList(), now)
+                if (updated == cur) return true
+                writeAtomically(updated)
                 _data.value = updated
                 updated
             }
-        if (content.isNotBlank()) {
-            val source = com.self.phonetodo.domain.PointsRuleKeys.reflection(day)
-            if (!wasFilled || rewards.data.value.ledger.none { it.sourceKey == source }) {
-                rewards.awardReflection(day, now)
-            }
-        } else {
-            val stillHasContent = next.entries.any { it.deletedAt == null && it.dateKey == day && it.topicId != null && it.content.isNotBlank() }
-            val completed = next.activeDailyCheckin(day)?.completedAt != null
-            if (!stillHasContent && !completed) {
-                rewards.revokePointsSource(com.self.phonetodo.domain.PointsRuleKeys.reflection(day), now)
-            }
-        }
         onDataMutated?.invoke(next, true)
         return true
     }
@@ -297,7 +283,6 @@ class JournalRepository internal constructor(private val dataDir: File) {
         day: String,
         question: String,
         answer: String,
-        rewards: RewardRepository,
         now: Long = System.currentTimeMillis(),
     ): JournalEntry? {
         val parsedDay = runCatching { LocalDate.parse(day) }.getOrNull() ?: return null
@@ -324,16 +309,13 @@ class JournalRepository internal constructor(private val dataDir: File) {
             if (previous == next) cur
             else cur.copy(entries = JournalEngine.sortEntries(cur.entries.filterNot { it.id == id } + next))
         }
-        if (cleanAnswer == "yes") rewards.awardDailyThought(day, affirmed = true, nowMs = now)
-        else rewards.awardDailyThought(day, affirmed = false, nowMs = now)
         return saved
     }
 
-    /** Store the one-line tomorrow plan in the synced journal and award it once. */
+    /** Store the one-line tomorrow plan in the synced journal. */
     fun saveTomorrowPlan(
         day: String,
         text: String,
-        rewards: RewardRepository,
         now: Long = System.currentTimeMillis(),
     ): JournalEntry? {
         val parsedDay = runCatching { LocalDate.parse(day) }.getOrNull() ?: return null
@@ -364,7 +346,6 @@ class JournalRepository internal constructor(private val dataDir: File) {
             if (previous == next) cur
             else cur.copy(entries = JournalEngine.sortEntries(cur.entries.filterNot { it.id == base.id } + next))
         }
-        rewards.awardTomorrowPlan(day, now)
         return saved
     }
 
@@ -545,14 +526,16 @@ class JournalRepository internal constructor(private val dataDir: File) {
     internal fun updateEntry(
         entryId: String,
         nowMs: Long = System.currentTimeMillis(),
+        expected: JournalEntry? = null,
         edit: (JournalEntry) -> JournalEntry,
     ): JournalEntry? {
         var updatedItem: JournalEntry? = null
         mutate { cur ->
             val nextList = cur.entries.map { existing ->
                 if (existing.id != entryId || existing.deletedAt != null) return@map existing
+                if (expected != null && existing != expected) return@map existing
                 val draft = edit(existing)
-                if (draft.title.isBlank() && draft.content.isBlank()) return@map existing
+                if (draft.title.isBlank() && draft.content.isBlank() && draft.tomorrowOneThing.isBlank()) return@map existing
                 val updated = if (draft == existing) existing
                 else draft.copy(updatedAt = monotonicTs(nowMs, existing.effectiveTs()))
                 updated.also { updatedItem = it }

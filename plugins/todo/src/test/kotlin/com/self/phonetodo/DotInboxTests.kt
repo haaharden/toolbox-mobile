@@ -33,6 +33,77 @@ class DotInboxTests {
         assertEquals("applied", cloud.receiveDot(data, input, emptySet()).receipts.single().status)
     }
 
+    @Test fun planAndThoughtRevisionsLeaveTasksAndSourceTextUntouchedAndCanBeRestored() {
+        val topic = Thought("t", "主题", "原稿", createdAt = 6, ideas = listOf(
+            ThoughtIdea("first", "保留", 7), ThoughtIdea("old", "已删", 8, deletedAt = 10),
+        ))
+        val data = JsonObject(projection(Todo("task", "待办", createdAt = 1)) +
+            ("thoughts" to todoCodec.encodeToJsonElement(ThoughtData(thoughts = listOf(topic)))))
+        val commands = """
+            {"action":"plan_create","requestId":"plan-001","title":"读书","summary":" 读三本 ","detail":"一\r\n二","next":"借书","links":["task"]}
+            {"action":"plan_update","requestId":"plan-002","id":"dot-plan:plan-001","expected":$now,"summary":"读两本"}
+            {"action":"reading_restore","requestId":"plan-003","kind":"plan","id":"dot-plan:plan-001","expected":${now + 1},"revision":"plan-001"}
+            {"action":"thought_update","requestId":"note-001","id":"t","expected":8,"summary":"旧版本"}
+            {"action":"thought_update","requestId":"note-002","id":"t","expected":10,"summary":"结论","links":["task"]}
+            {"action":"reading_restore","requestId":"note-003","kind":"thought","id":"t","expected":$now,"revision":"@original"}
+        """.trimIndent()
+        val batch = read(data, commands)
+        assertEquals(listOf(null, null, null, "conflict", null, null), batch.receipts.map { it.code })
+        val tasks = batch.data.getValue("todos").jsonObject
+        assertSame(data.getValue("todos").jsonObject["todos"], tasks["todos"])
+        assertSame(data.getValue("todos").jsonObject["completions"], tasks["completions"])
+        assertEquals(data["rewards"], batch.data["rewards"])
+        val plan = todoCodec.decodeFromJsonElement<TodoData>(tasks).plans.single()
+        assertEquals(Plan("dot-plan:plan-001", "读书", createdAt = now, stage = "now", planGroup = "personal"),
+            plan.copy(readings = emptyList()))
+        val first = ReadingRevision("plan-001", now, "读三本", "一\n二", "借书", listOf("task"))
+        assertEquals(listOf(first.copy(id = "plan-003", at = now + 2, restoreOf = "plan-001"),
+            ReadingRevision("plan-002", now + 1, "读两本", links = listOf("task")), first), plan.readings)
+        val edited = todoCodec.decodeFromJsonElement<ThoughtData>(batch.data.getValue("thoughts")).thoughts.single()
+        assertEquals(topic, edited.copy(readings = emptyList()))
+        assertNull(edited.currentReading)
+        assertEquals(now + 1, edited.readingVersion)
+        assertEquals(listOf("task"), edited.readings.first().links)
+        assertEquals("@original", edited.readings.first().restoreOf)
+        assertSame(batch.data, read(batch.data, commands, batch.receipts.map { it.requestId }.toSet()).data)
+        assertTrue(read(batch.data, commands).receipts.all { it.code == "conflict" })
+        assertTrue(applyDotInbox(data, true, commands, emptySet(), now).receipts.isEmpty())
+
+        val granted = TodoCloud({ error("unused") }, false, dotEnabled = { true })
+        val details = granted.details(batch.data)
+        fun row(key: String) = Json.parseToJsonElement(details.single { it.key == key }.content.lines()[1]).jsonObject
+        assertEquals(JsonPrimitive(now + 2), row("todo.plans")["readingVersion"])
+        assertEquals(JsonPrimitive(now + 1), row("todo.ideas")["readingVersion"])
+        assertEquals(1, row("todo.ideas").getValue("ideas").jsonArray.size)
+        assertEquals("规划.txt", details.single { it.key == "todo.plans" }.title)
+        val ungranted = TodoCloud({ error("unused") }, false)
+        assertTrue(ungranted.details(batch.data).none { it.key == "todo.plans" })
+        val hidden = TodoCloud({ error("unused") }, false, dotEnabled = { true }, historyVisible = { false })
+        assertTrue(hidden.details(batch.data).none { it.key in setOf("todo.ideas", "todo.plans") })
+    }
+
+    @Test fun invalidReadingsAreRejectedWithoutPartialWritesOrStaleLinks() {
+        val data = projection(Todo("x", "旧", createdAt = 1, deletedAt = 2), Todo("y", "新", createdAt = 1))
+        val commands = """
+            {"action":"plan_create","requestId":"edit-001","title":"读书","summary":"摘要","links":["x"]}
+            {"action":"plan_create","requestId":"edit-002","title":"读书","summary":"摘要","links":["y","y"]}
+            {"action":"plan_create","requestId":"edit-003","title":"读书","summary":"摘要","links":[1]}
+            {"action":"plan_create","requestId":"edit-004","title":"读书","summary":"摘要","detail":"${"z".repeat(12001)}"}
+            {"action":"plan_create","requestId":"edit-005","title":"读书","summary":"摘要","next":null}
+            {"action":"plan_create","requestId":"edit-006","title":"读书","summary":"摘要","note":"禁止"}
+            {"action":"plan_create","requestId":"edit-007","title":"读书","summary":"摘要","links":["y"]}
+            {"action":"reading_restore","requestId":"edit-008","kind":"plan","id":"dot-plan:edit-007","expected":$now,"revision":"missing"}
+            {"action":"plan_update","requestId":"edit-009","id":"dot-plan:edit-007","expected":$now,"summary":"清空","links":[]}
+            {"action":"plan_update","requestId":"edit-010","id":"dot-plan:edit-007","expected":$now,"summary":"已过期"}
+        """.trimIndent()
+        val batch = read(data, commands)
+        assertEquals(listOf("conflict") + List(5) { "invalid" } + listOf(null, "conflict", null, "conflict"),
+            batch.receipts.map { it.code })
+        val plan = todoCodec.decodeFromJsonElement<TodoData>(batch.data.getValue("todos")).plans.single()
+        assertEquals(listOf("edit-009", "edit-007"), plan.readings.map { it.id })
+        assertEquals(emptyList<String>(), plan.currentReading!!.links)
+    }
+
     @Test fun orderedCommandsLinkIdeasAndReplayWithoutRewritingTheDocument() {
         val data = projection(Todo("计划: A+B!~()", "手写", createdAt = 7))
         val commands = "\uFEFF" + """

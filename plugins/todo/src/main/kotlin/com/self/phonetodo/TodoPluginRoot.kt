@@ -42,18 +42,15 @@ import com.self.phonetodo.coordinators.ReminderPort
 import com.self.phonetodo.coordinators.TodoCoordinator
 import com.self.phonetodo.domain.MealRequest
 import com.self.phonetodo.domain.PlannerEngine
-import com.self.phonetodo.domain.computeReflectionSnoozeUntil
 import com.self.phonetodo.domain.textCards
 import com.self.phonetodo.model.MainTab
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanScope
-import com.self.phonetodo.model.PlanStatus
-import com.self.phonetodo.model.RewardItem
-import com.self.phonetodo.model.RewardRule
-import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.model.Thought
+import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.Todo
+import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.reminder.Interruptions
 import com.self.phonetodo.reminder.NotificationHelper
 import com.self.phonetodo.ui.article.ArticleScreen
@@ -61,6 +58,7 @@ import com.self.phonetodo.ui.components.EditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.focus.FocusCard
+import com.self.phonetodo.ui.focus.FocusPage
 import com.self.phonetodo.ui.focus.FocusSummary
 import com.self.phonetodo.ui.journal.ReflectionsScreen
 import com.self.phonetodo.ui.meals.CaptureReview
@@ -69,11 +67,9 @@ import com.self.phonetodo.ui.meals.MealPage
 import com.self.phonetodo.ui.meals.MealsScreenContent
 import com.self.phonetodo.ui.meals.ReviewPhoto
 import com.self.phonetodo.ui.plan.PlanScreen
-import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
-import com.self.phonetodo.ui.reward.LocalScoreMotion
-import com.self.phonetodo.ui.reward.RewardScreen
 import com.self.phonetodo.ui.shell.AppleFloatingDock
-import com.self.phonetodo.ui.shell.MoreScreen
+import com.self.phonetodo.ui.shell.LibraryPanel
+import com.self.phonetodo.ui.shell.LibraryDialog
 import com.self.phonetodo.ui.shell.TodoMainTopBar
 import com.self.phonetodo.ui.shell.TopBarState
 import com.self.phonetodo.ui.thought.ThoughtScreen
@@ -84,15 +80,14 @@ import com.self.toolbox.coreui.LocalToolboxPluginMenu
 import com.self.toolbox.pluginapi.CloudOwner
 import com.self.toolbox.pluginapi.HostComponentBridge
 import com.self.toolbox.pluginapi.ToolboxHostContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.lang.ref.WeakReference
 import java.time.DayOfWeek
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
@@ -119,10 +114,6 @@ internal fun TodoPluginRoot(
     val rewardData by plugin.rewardRepository.data.collectAsState()
     val startupSession by plugin.fiveMinuteStartupRepository.session.collectAsState()
     val focusBook by plugin.focus.state.collectAsState()
-    var localScore by remember { mutableStateOf(WeakReference(rewardData)) }
-    fun noteScoreChange() {
-        localScore = WeakReference(plugin.rewardRepository.data.value)
-    }
     val thoughtData by plugin.thoughtRepository.data.collectAsState()
     val drive = (host.application as? CloudOwner)?.cloud
     val mealData by plugin.mealRepository.data.collectAsState()
@@ -136,16 +127,48 @@ internal fun TodoPluginRoot(
     val isMonitorRunning = HostComponentBridge.getOrNull()?.todoServiceRunning?.collectAsState()?.value ?: false
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    var syncingDot by remember { mutableStateOf(false) }
+    fun lastDotSync(): Long {
+        if (drive == null) return 0L
+        return listOf("todo", "habits").filter(drive::active).minOfOrNull(drive::lastSync) ?: 0L
+    }
+    fun syncDot() {
+        if (drive == null || syncingDot) return
+        val before = lastDotSync()
+        syncingDot = true
+        scope.launch {
+            try {
+                drive.sync()
+                if (lastDotSync() <= before) {
+                    Toast.makeText(activity, "暂未确认同步完成，可到云同步设置查看", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(activity, "同步失败，请检查云同步设置", Toast.LENGTH_SHORT).show()
+            } finally {
+                syncingDot = false
+            }
+        }
+    }
 
     val view = LocalView.current
     val editorFlushRegistry = remember { EditorDraftFlushRegistry() }
     var currentTab by rememberSaveable { mutableStateOf(MainTab.TODOS) }
-    var returnToMore by rememberSaveable { mutableStateOf(false) }
-    fun switchTab(next: MainTab, fromMore: Boolean = false) {
+    var articleReturnTab by rememberSaveable { mutableStateOf(MainTab.TODOS) }
+    var libraryPanel by rememberSaveable { mutableStateOf<LibraryPanel?>(null) }
+    var openEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openEntryQuery by rememberSaveable { mutableStateOf("") }
+    fun switchTab(next: MainTab, entryId: String? = null, query: String = "") {
+        if (next == MainTab.ARTICLES && currentTab != next) articleReturnTab = currentTab
         currentTab = next
-        returnToMore = fromMore
+        openEntryId = entryId
+        openEntryQuery = query
     }
-    val quickDraft = remember { mutableStateOf("") }
+    fun entryOpened() {
+        openEntryId = null
+        openEntryQuery = ""
+    }
     var privacyPeek by rememberSaveable { mutableStateOf(false) }
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
     var todoPagerProgress by remember { mutableFloatStateOf(todoRange.toFloat()) }
@@ -161,7 +184,6 @@ internal fun TodoPluginRoot(
     var measuredDockHeightDp by remember { mutableStateOf(80.dp) }
     var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
     var habitsReturnPage by remember { mutableStateOf(OverlayPage.NONE) }
-    var pendingRuleCreateKind by remember { mutableStateOf<RewardTriggerKind?>(null) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var actionBanner by remember { mutableStateOf<ActionBannerState?>(null) }
 
@@ -174,11 +196,6 @@ internal fun TodoPluginRoot(
     var showThoughtEditor by remember { mutableStateOf(false) }
     var editingThought by remember { mutableStateOf<Thought?>(null) }
 
-    var showRewardEditor by remember { mutableStateOf(false) }
-    var editingRewardItem by remember { mutableStateOf<RewardItem?>(null) }
-
-    var selectedPlanCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedPlanColumn by rememberSaveable { mutableStateOf("now") }
     var editingPlanDraft by remember { mutableStateOf<Plan?>(null) }
     var editingPlanColumn by remember { mutableStateOf("now") }
     var pendingDeletePlan by remember { mutableStateOf<Plan?>(null) }
@@ -203,7 +220,6 @@ internal fun TodoPluginRoot(
         TodoCoordinator(
             todoRepository = plugin.todoRepository,
             journalRepository = plugin.journalRepository,
-            rewardRepository = plugin.rewardRepository,
             settingsRepository = plugin.settingsRepository,
             reminderScheduler = object : ReminderPort {
                 override fun refreshDaily() = plugin.reminderScheduler.refreshDaily()
@@ -214,8 +230,8 @@ internal fun TodoPluginRoot(
         )
     }
 
-    fun handleSendPlanToToday(plan: Plan) {
-        Toast.makeText(activity, coordinator.sendPlanToToday(plan), Toast.LENGTH_SHORT).show()
+    fun handleSendPlanToToday(plan: Plan, next: String) {
+        Toast.makeText(activity, coordinator.sendPlanToToday(plan, nextStep = next), Toast.LENGTH_SHORT).show()
     }
 
     fun openHabits(from: OverlayPage = OverlayPage.NONE) {
@@ -230,7 +246,6 @@ internal fun TodoPluginRoot(
 
     fun handleToggleTodo(id: String) {
         val outcome = coordinator.toggleTodo(id)
-        noteScoreChange()
         if (outcome == null) return
         actionBanner = ActionBannerState(
             id = System.nanoTime(),
@@ -243,21 +258,6 @@ internal fun TodoPluginRoot(
 
     fun handleToggleHabit(id: String, day: String) {
         coordinator.toggleHabit(id, day)
-        noteScoreChange()
-    }
-
-    fun addCustomEntry(title: String, pts: Int, detail: String) {
-        coordinator.addCustomBonus(title, pts, detail, todayKey).onSuccess { outcome ->
-            noteScoreChange()
-            actionBanner = ActionBannerState(
-                id = System.nanoTime(),
-                message = outcome.message,
-                actionLabel = outcome.actionLabel,
-                onAction = outcome.onAction,
-            )
-        }.onFailure { err ->
-            Toast.makeText(activity, err.message ?: "记录失败", Toast.LENGTH_SHORT).show()
-        }
     }
 
     fun saveIdea(write: () -> Thought?): Boolean {
@@ -266,40 +266,11 @@ internal fun TodoPluginRoot(
             Toast.makeText(activity, "未能保存，请检查内容是否已变更后重试", Toast.LENGTH_SHORT).show()
             return false
         }
-        // Once the idea is durable, a separate points write must not ask the user to submit it again.
-        runCatching {
-            plugin.reflectionCoordinator.saveDailyThought(todayKey, "推进《${topic.title.trim().take(24)}》", "yes")
-            noteScoreChange()
-        }.onFailure { Toast.makeText(activity, "想法已保存，暂时无法记分", Toast.LENGTH_SHORT).show() }
         return true
-    }
-
-    fun triggerManualRule(rule: RewardRule) {
-        coordinator.triggerManualRule(rule, todayKey).onSuccess { outcome ->
-            noteScoreChange()
-            actionBanner = ActionBannerState(
-                id = System.nanoTime(),
-                message = outcome.message,
-                actionLabel = outcome.actionLabel,
-                onAction = outcome.onAction,
-            )
-        }.onFailure { err ->
-            Toast.makeText(activity, err.message ?: "暂时无法记分", Toast.LENGTH_SHORT).show()
-        }
     }
 
     fun setReflectionTime(time: String?) {
         coordinator.setReflectionTime(time)
-    }
-
-    fun handleSnoozeReflection() {
-        val now = System.currentTimeMillis()
-        val zone = ZoneId.systemDefault()
-        val endOfDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val target = computeReflectionSnoozeUntil(now, zone = zone)
-        coordinator.snoozeReflectionReminder(nowMs = now)
-        val msg = if (target < endOfDay) "已延后 30 分钟提醒" else "今晚不再提醒"
-        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
     }
 
     fun setMealReminderTime(mealType: MealType, time: String?) {
@@ -478,8 +449,7 @@ internal fun TodoPluginRoot(
         review = null
         showThoughtEditor = false
         editingThought = null
-        showRewardEditor = false
-        editingRewardItem = null
+        libraryPanel = null
         editingPlanDraft = null
         pendingDeletePlan = null
         showMealSettingsSheet = false
@@ -540,12 +510,22 @@ internal fun TodoPluginRoot(
         }
     }
 
+    fun openRewardHistory() {
+        // Older ledger descriptions can include full task names and notes.
+        if (privacyPeek) Toast.makeText(activity, "请先在待办恢复完整显示，再查看积分历史", Toast.LENGTH_SHORT).show()
+        else overlayPage = OverlayPage.REWARD_LEDGER
+    }
+
     LaunchedEffect(requestedOverlay) {
         if (requestedOverlay != null) {
             if (!flushAndDismissEditors()) return@LaunchedEffect
             when (requestedOverlay) {
                 OverlayPage.HABITS -> openHabits()
-                OverlayPage.FOCUS -> overlayPage = OverlayPage.FOCUS
+                OverlayPage.FOCUS -> {
+                    switchTab(MainTab.FOCUS)
+                    overlayPage = OverlayPage.NONE
+                }
+                OverlayPage.REWARD_LEDGER -> openRewardHistory()
                 else -> openStatsOverlay()
             }
             onRequestedOverlayConsumed()
@@ -578,9 +558,9 @@ internal fun TodoPluginRoot(
         }
     }
 
-    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showBotCommandSheet || editingPlanDraft != null
+    val anyEditorOpen = showTodoEditor || showThoughtEditor || showMealSettingsSheet || showBotCommandSheet || editingPlanDraft != null
     BackHandler(enabled = overlayPage == OverlayPage.NONE && !anyEditorOpen && currentTab != MainTab.TODOS) {
-        switchTab(if (returnToMore) MainTab.MORE else MainTab.TODOS)
+        switchTab(if (currentTab == MainTab.ARTICLES) articleReturnTab else MainTab.TODOS)
     }
 
     val currentLocalDate = remember(nowMillis) {
@@ -608,8 +588,6 @@ internal fun TodoPluginRoot(
 
     CompositionLocalProvider(
         LocalEditorDraftFlushRegistry provides editorFlushRegistry,
-        LocalAutoPointsEnabled provides rewardData.autoPointsEnabled,
-        LocalScoreMotion provides (localScore.get() === rewardData),
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -641,13 +619,6 @@ internal fun TodoPluginRoot(
                         mealData.recordsForDate(selectedMealDate).size +
                             symptomData.records.count { it.deletedAt == null && it.occurredAt.take(10) == selectedMealDate }
                     }
-                    val leafPlanCount = remember(activePlans) {
-                        activePlans.count {
-                            it.status != PlanStatus.ARCHIVED && (it.stage != null || it.weight != null && !it.pinned)
-                        }
-                    }
-                    val rewardBalance = remember(rewardData) { rewardData.availableBalance() }
-
                     TodoMainTopBar(
                         state = TopBarState(
                             currentTab = currentTab,
@@ -655,8 +626,6 @@ internal fun TodoPluginRoot(
                             thisWeekCount = thisWeekCount,
                             allPendingCount = allPendingCount,
                             todoPagerProgress = todoPagerProgress,
-                            leafPlanCount = leafPlanCount,
-                            canAddPlanLeaf = true,
                             mealCounts = remember(dietGuideData, selectedDayMealCount) {
                                 with(dietGuideData) {
                                     listOf(
@@ -670,25 +639,19 @@ internal fun TodoPluginRoot(
                                 }
                             },
                             mealsPagerProgress = mealsPagerProgress,
-                            todayFormatted = todayFormatted,
-                            rewardBalance = rewardBalance,
                             addingTodo = showTodoEditor && editingTodo == null,
                         ),
                         pluginMenu = { LocalToolboxPluginMenu.current.invoke() },
                         onOpenPluginSwitcher = { host.openPluginSwitcher() },
                         onSelectTodoRange = { todoRange = it },
                         onAddTodo = { newTodoForDay(todayKey) },
-                        onAddTheme = {
-                            editingPlanColumn = "now"
-                            editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
-                        },
                         onAddPlan = {
-                            val targetParent = selectedPlanCategoryId?.takeIf { id ->
-                                activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
-                            }
-                            editingPlanColumn = if (targetParent == null) "now" else selectedPlanColumn
-                            editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = editingPlanColumn, weight = "secondary")
+                            editingPlanColumn = "now"
+                            editingPlanDraft = Plan(id = "", title = "", stage = "now", weight = "secondary")
                         },
+                        onOpenSearch = { libraryPanel = LibraryPanel.SEARCH },
+                        onOpenArticles = { switchTab(MainTab.ARTICLES) },
+                        onOpenDot = { libraryPanel = LibraryPanel.DOT },
                         onSelectMealsTab = { mealsActiveTab = it },
                         onOpenStats = ::openStatsOverlay,
                         onOpenSettings = { overlayPage = OverlayPage.SETTINGS },
@@ -737,12 +700,13 @@ internal fun TodoPluginRoot(
                                         plugin.focus,
                                         settings.focusTracker,
                                         privacyPeek,
-                                        open = { overlayPage = OverlayPage.FOCUS },
+                                        taskTitle = focusBook.currentTaskId(System.currentTimeMillis())?.let { todosByIdForBar[it]?.text },
+                                        open = { switchTab(MainTab.FOCUS) },
                                     )
                                 },
                                 onAddTodoForDay = ::newTodoForDay,
                                 startupSession = startupSession,
-                                onStartFiveMinute = { todoId -> plugin.fiveMinuteStartupRepository.start(todoId) },
+                                onStartFiveMinute = { todoId -> plugin.focus.startForTask(todoId) },
                                 onTickFiveMinute = { plugin.fiveMinuteStartupRepository.tick(todayKey) },
                                 onChooseFiveMinuteFormal = { enterFormal ->
                                     val startup = plugin.fiveMinuteStartupRepository.chooseFormalFocus(enterFormal)
@@ -752,10 +716,8 @@ internal fun TodoPluginRoot(
                                             startedAt = startup.startedAt,
                                             endedAt = startup.endsAt,
                                         )
-                                        val minutes = plugin.focus.state.value.prefs.minutes ?: 25
-                                        plugin.focus.start(minutes, plugin.focus.state.value.prefs.restrict)
-                                        overlayPage = OverlayPage.FOCUS
                                     }
+                                    NotificationHelper.cancelFiveMinuteStartupChoice(activity)
                                 },
                                 onStopFiveMinute = {
                                     plugin.fiveMinuteStartupRepository.cancel()
@@ -766,12 +728,11 @@ internal fun TodoPluginRoot(
                             MainTab.PLANS -> PlanScreen(
                                 actions = plugin.planCoordinator,
                                 data = todoData,
-                                quickDraft = quickDraft,
-                                expandSubplansByDefault = settings.plansExpandSubplansByDefault,
-                                openCreateTrigger = 0,
+                                privacyPeek = privacyPeek,
                                 bottomPadding = pageBottomPadding,
-                                selectedCategoryId = selectedPlanCategoryId,
-                                onSelectCategory = { selectedPlanCategoryId = it },
+                                openEntryId = openEntryId,
+                                onEntryOpened = ::entryOpened,
+                                openTodo = { editingTodo = it; returnToParentTodoId = null; showTodoEditor = true },
                                 onOpenPlanEditor = { plan, column ->
                                     editingPlanColumn = column
                                     editingPlanDraft = plan
@@ -835,29 +796,6 @@ internal fun TodoPluginRoot(
                             )
 
                             MainTab.REFLECTIONS -> {
-                                val todayThoughtTitles = remember(activeThoughts, todoData.memos, todayKey) {
-                                    val fromThoughts = activeThoughts.filter {
-                                        PlannerEngine.todayDayKey(it.updatedAt) == todayKey ||
-                                            PlannerEngine.todayDayKey(it.createdAt) == todayKey ||
-                                            it.ideas.any { idea ->
-                                                idea.deletedAt == null && (PlannerEngine.todayDayKey(idea.createdAt) == todayKey ||
-                                                    PlannerEngine.todayDayKey(idea.updatedAt) == todayKey)
-                                            }
-                                    }.mapNotNull { it.title.trim().takeIf(String::isNotEmpty) }
-                                    val fromMemos = todoData.memos.filter { memo ->
-                                        memo.deletedAt == null && (
-                                            PlannerEngine.todayDayKey(memo.updatedAt) == todayKey ||
-                                                PlannerEngine.todayDayKey(memo.createdAt) == todayKey ||
-                                                (memo.archivedAt != null && PlannerEngine.todayDayKey(memo.archivedAt) == todayKey)
-                                            )
-                                    }.mapNotNull { it.content.trim().lineSequence().firstOrNull()?.take(24)?.takeIf(String::isNotEmpty) }
-                                    (fromThoughts + fromMemos).distinct()
-                                }
-                                val todayThoughtSummary = when (todayThoughtTitles.size) {
-                                    0 -> "推进思考栏内容"
-                                    1 -> "推进《${todayThoughtTitles.first()}》"
-                                    else -> "推进《${todayThoughtTitles.first()}》等 ${todayThoughtTitles.size} 项"
-                                }
                                 ReflectionsScreen(
                                     actions = plugin.reflectionCoordinator,
                                     todayKey = todayKey,
@@ -869,12 +807,9 @@ internal fun TodoPluginRoot(
                                             requestedReflectionDay?.let(onReflectionDayConsumed)
                                         }
                                     },
-                                    schedule = plugin.reminderScheduler.dailySchedule.collectAsState().value,
-                                    retrySchedule = plugin.reminderScheduler::refreshDaily,
-                                    testReminder = {
-                                        val posted = NotificationHelper.showReflection(activity, LocalDate.now(), test = true)
-                                        host.showToast(if (posted) "已提交通知，请查看通知栏" else "未能提交通知，请检查通知设置")
-                                    },
+                                    onOpenHistory = { openRewardHistory() },
+                                    todoData = if (privacyPeek) TodoData() else todoData,
+                                    thoughtData = if (privacyPeek) ThoughtData() else thoughtData,
                                     bottomPadding = pageBottomPadding,
                                     drafts = plugin.reflectionDrafts,
                                     checkinDrafts = plugin.checkinDrafts,
@@ -888,9 +823,8 @@ internal fun TodoPluginRoot(
                                             )
                                         }
                                     },
-                                    setTime = ::setReflectionTime,
                                     onSaveDailyCheckin = { day, breath, aerobic, anaerobic, exerciseItems, strength, markCompleted ->
-                                        val outcome = plugin.reflectionCoordinator.saveDailyCheckinAndSettle(
+                                        plugin.reflectionCoordinator.saveDailyCheckin(
                                             day = day,
                                             breathSeverity = breath,
                                             aerobicMinutes = aerobic,
@@ -899,39 +833,17 @@ internal fun TodoPluginRoot(
                                             strengthDone = strength,
                                             markCompleted = markCompleted,
                                         )
-                                        val msg = when {
-                                            markCompleted && !outcome.wasCompleted -> "已完成今日反思"
-                                            markCompleted -> "已更新今日反思"
-                                            day == todayKey -> "已保存状态与运动记录"
-                                            else -> "已保存当日记录"
-                                        }
-                                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(activity, "已保存健康记录", Toast.LENGTH_SHORT).show()
                                     },
-                                    onSnoozeReminder = ::handleSnoozeReflection,
-                                    thoughtProgressedToday = todayThoughtTitles.isNotEmpty(),
-                                    thoughtProgressSummary = todayThoughtSummary,
                                     onOpenThoughts = {
                                         switchTab(MainTab.THOUGHTS)
                                     },
                                 )
                             }
 
-                            MainTab.MORE -> MoreScreen(
-                                bottomPadding = pageBottomPadding,
-                                dotEnabled = settings.dotInboxEnabled,
-                                todoSync = drive?.active("todo") == true,
-                                habitsSync = drive?.active("habits") == true,
-                                onDotEnabled = { enabled ->
-                                    runCatching { plugin.settingsRepository.update { it.copy(dotInboxEnabled = enabled) } }
-                                        .onSuccess { if (enabled && drive != null) scope.launch { drive.sync() } }
-                                        .onFailure { Toast.makeText(activity, "未能保存收件箱设置，请重试", Toast.LENGTH_SHORT).show() }
-                                },
-                                onOpenCloud = host::openToolboxSettings,
-                                onOpenTab = { switchTab(it, fromMore = true) },
-                                onOpenFocus = { overlayPage = OverlayPage.FOCUS },
-                                onOpenHabits = { openHabits() },
-                                onOpenStats = ::openStatsOverlay,
-                            )
+                            MainTab.FOCUS -> Box(Modifier.fillMaxSize().padding(bottom = measuredDockHeightDp)) {
+                                FocusPage(plugin.focus, embedded = true, privacyPeek = privacyPeek) { switchTab(MainTab.TODOS) }
+                            }
 
                             MainTab.THOUGHTS -> {
                                 ThoughtScreen(
@@ -948,9 +860,10 @@ internal fun TodoPluginRoot(
                                             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
                                         },
                                     ),
-                                    creating = showThoughtEditor && editingThought == null,
-                                    nowMillis = nowMillis,
-                                    expandByDefault = settings.thoughtsExpandByDefault,
+                                    openEntryId = openEntryId,
+                                    openEntryQuery = openEntryQuery,
+                                    onEntryOpened = ::entryOpened,
+                                    onSaveReading = plugin.thoughtRepository::updateReading,
                                     bottomPadding = pageBottomPadding,
                                     onEditThought = { editingThought = it; showThoughtEditor = true },
                                     onSaveIdea = { topicId, idea, content ->
@@ -967,35 +880,16 @@ internal fun TodoPluginRoot(
                                         saveIdea {
                                             plugin.thoughtRepository.transferQuestion(plugin.todoRepository, question, topicId)
                                         }.also { ok ->
-                                            if (ok) Toast.makeText(activity, "已转入主题，原问题已归档", Toast.LENGTH_SHORT).show()
+                                            if (ok) Toast.makeText(activity, "已转为思考，短记已归档", Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    onTogglePin = { item ->
-                                        plugin.thoughtRepository.togglePinned(item.id)
-                                        plugin.reflectionCoordinator.saveDailyThought(
-                                            todayKey,
-                                            "推进《${item.title.trim().ifEmpty { "思考主题" }.take(24)}》",
-                                            "yes",
-                                        )
-                                    },
+                                    onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
                                     onCreateNew = { editingThought = null; showThoughtEditor = true },
                                     pendingQuestions = todoData.activeMemos(),
                                     archivedQuestions = todoData.archivedMemos(),
-                                    onAddQuestion = { content ->
-                                        plugin.todoRepository.addMemo(content)?.let {
-                                            plugin.reflectionCoordinator.saveDailyThought(todayKey, "推进《${content.trim().take(24)}》", "yes")
-                                        }
-                                    },
-                                    onUpdateQuestion = { id, content ->
-                                        plugin.todoRepository.updateMemo(id, content)
-                                        plugin.reflectionCoordinator.saveDailyThought(todayKey, "推进《${content.trim().take(24)}》", "yes")
-                                    },
-                                    onArchiveQuestion = { id ->
-                                        val title = todoData.activeMemos().firstOrNull { it.id == id }?.content?.trim()?.take(24)
-                                            ?.takeIf { it.isNotEmpty() }?.let { "推进《$it》" } ?: "推进思考栏内容"
-                                        plugin.todoRepository.archiveMemo(id)
-                                        plugin.reflectionCoordinator.saveDailyThought(todayKey, title, "yes")
-                                    },
+                                    onAddQuestion = { plugin.todoRepository.addMemo(it) },
+                                    onUpdateQuestion = { id, content -> plugin.todoRepository.updateMemo(id, content) },
+                                    onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
                                     onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
                                     onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
                                 )
@@ -1007,6 +901,8 @@ internal fun TodoPluginRoot(
                                 }
                                 ArticleScreen(
                                     articles = activeArticles,
+                                    openEntryId = openEntryId,
+                                    onEntryOpened = ::entryOpened,
                                     progresses = articleProgressMap,
                                     pendingCommandCount = pendingBotCommandCount,
                                     bottomPadding = pageBottomPadding,
@@ -1016,37 +912,6 @@ internal fun TodoPluginRoot(
                                     onDeleteArticle = { plugin.articleCoordinator.deleteArticle(it.id) },
                                     onCreateArticle = plugin.articleCoordinator::addArticle,
                                     onOpenBotCommandSheet = { showBotCommandSheet = true },
-                                )
-                            }
-
-                            MainTab.REWARDS -> {
-                                RewardScreen(
-                                    rewardData = rewardData,
-                                    legacyEntertainmentBankMs = focusBook.data.settings.entertainmentBankMs ?: 0L,
-                                    todayKey = todayKey,
-                                    bottomPadding = pageBottomPadding,
-                                    onRevoke = { entryId ->
-                                        if (plugin.rewardCoordinator.revokeEntry(entryId)) {
-                                            noteScoreChange()
-                                            actionBanner = ActionBannerState(
-                                                id = System.nanoTime(),
-                                                message = "已撤销该笔积分记录",
-                                                actionLabel = "知道了",
-                                                onAction = {},
-                                            )
-                                        }
-                                    },
-                                    onAddCustomEntry = ::addCustomEntry,
-                                    onTriggerManualRule = ::triggerManualRule,
-                                    onOpenRules = {
-                                        pendingRuleCreateKind = null
-                                        overlayPage = OverlayPage.REWARD_RULES
-                                    },
-                                    onOpenAddManualRule = {
-                                        pendingRuleCreateKind = RewardTriggerKind.MANUAL_ACTION
-                                        overlayPage = OverlayPage.REWARD_RULES
-                                    },
-                                    onOpenLedger = { overlayPage = OverlayPage.REWARD_LEDGER },
                                 )
                             }
                         }
@@ -1101,14 +966,56 @@ internal fun TodoPluginRoot(
                         todayKey = todayKey,
                         yesterdayKey = yesterdayKey,
                         todayFormatted = todayFormatted,
-                        activePlans = activePlans,
-                        pendingRuleCreateKind = pendingRuleCreateKind,
-                        onPendingRuleCreateConsumed = { pendingRuleCreateKind = null },
                         onSetOverlayPage = { overlayPage = it },
                         onOpenHabits = ::openHabits,
                         onToggleHabit = ::handleToggleHabit,
                         onSetReflectionTime = ::setReflectionTime,
-                        onActionBanner = { actionBanner = it },
+                    )
+                }
+
+                libraryPanel?.let { panel ->
+                    LibraryDialog(
+                        panel = panel,
+                        todos = todoData,
+                        thoughts = thoughtData,
+                        journals = journalData,
+                        articles = articleData,
+                        privacyPeek = privacyPeek,
+                        dotEnabled = settings.dotInboxEnabled,
+                        todoSync = drive?.active("todo") == true,
+                        habitsSync = drive?.active("habits") == true,
+                        syncing = syncingDot,
+                        lastSync = lastDotSync(),
+                        onSync = ::syncDot,
+                        onDotEnabled = { enabled ->
+                            runCatching { plugin.settingsRepository.update { it.copy(dotInboxEnabled = enabled) } }
+                                .onSuccess { if (enabled) syncDot() }
+                                .onFailure { Toast.makeText(activity, "未能保存收件箱设置，请重试", Toast.LENGTH_SHORT).show() }
+                        },
+                        onOpenCloud = host::openToolboxSettings,
+                        dismiss = { libraryPanel = null },
+                        onOpen = { hit, query ->
+                            if (flushAndDismissEditors()) {
+                                when (hit.tab) {
+                                    MainTab.TODOS -> {
+                                        switchTab(MainTab.TODOS)
+                                        val task = plugin.todoRepository.data.value.activeTodos().find { it.id == hit.id }
+                                        if (task == null) {
+                                            Toast.makeText(activity, "待办已不存在", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            editingTodo = task
+                                            todoEditorDefaultPlanId = task.planId
+                                            showTodoEditor = true
+                                        }
+                                    }
+                                    MainTab.REFLECTIONS -> {
+                                        localRequestedReflectionDay = hit.id
+                                        switchTab(MainTab.REFLECTIONS)
+                                    }
+                                    else -> switchTab(hit.tab, hit.id, query)
+                                }
+                            }
+                        },
                     )
                 }
 
@@ -1119,7 +1026,6 @@ internal fun TodoPluginRoot(
                     measuredDockHeightDp = measuredDockHeightDp,
                     onActionTriggered = { active ->
                         active.onAction()
-                        noteScoreChange()
                         actionBanner = null
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -1131,7 +1037,6 @@ internal fun TodoPluginRoot(
                     activity = activity,
                     todoData = todoData,
                     thoughtData = thoughtData,
-                    rewardData = rewardData,
                     settings = settings,
                     activePlans = activePlans,
                     activeBotCommands = activeBotCommands,
@@ -1154,19 +1059,9 @@ internal fun TodoPluginRoot(
                         showThoughtEditor = show
                         editingThought = editing
                     },
-                    showRewardEditor = showRewardEditor,
-                    editingRewardItem = editingRewardItem,
-                    onUpdateRewardEditor = { show, editing ->
-                        showRewardEditor = show
-                        editingRewardItem = editing
-                    },
                     editingPlanDraft = editingPlanDraft,
                     editingPlanColumn = editingPlanColumn,
                     onDismissPlanEditor = { editingPlanDraft = null },
-                    onPlanCreatedRoot = { id, stage ->
-                        selectedPlanCategoryId = id
-                        selectedPlanColumn = stage
-                    },
                     onRequestDeletePlan = { pendingDeletePlan = it },
                     pendingDeletePlan = pendingDeletePlan,
                     onDismissDeletePlan = { pendingDeletePlan = null },

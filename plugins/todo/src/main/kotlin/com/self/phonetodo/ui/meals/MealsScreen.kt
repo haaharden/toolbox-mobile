@@ -785,8 +785,6 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
 @Composable
 internal fun MealSettingsSheet(
     settings: AppSettings,
-    mealReward: MealRewardSettings = MealRewardSettings(),
-    onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
     openCloud: () -> Unit,
     onSetMealReminder: (MealType, String?) -> Unit,
     onDismiss: () -> Unit,
@@ -824,16 +822,6 @@ internal fun MealSettingsSheet(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (com.self.phonetodo.ui.reward.LocalAutoPointsEnabled.current) {
-                    MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            com.self.phonetodo.ui.reward.MealAutoRewardEditorContent(
-                                mealReward = mealReward,
-                                onSave = onSaveMealReward,
-                            )
-                        }
-                    }
-                }
                 Text("三餐拍照提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                 MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

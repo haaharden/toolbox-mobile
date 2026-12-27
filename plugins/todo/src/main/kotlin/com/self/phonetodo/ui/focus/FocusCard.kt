@@ -5,19 +5,15 @@ import com.self.phonetodo.coordinators.FocusPort
 import android.app.NotificationManager
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.*
@@ -26,19 +22,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.ui.components.FocusGlyph
 import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.components.TodoHaptics
-import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
 import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
@@ -249,466 +244,216 @@ internal fun FocusBook.status(now: Long): String {
     }
 }
 
+private fun elapsedLabel(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1_000L
+    return if (seconds < 3600) String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+    else String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FocusCard(
     repo: FocusPort,
     legacy: FocusTracker?,
     private: Boolean = false,
     open: (() -> Unit)? = null,
-    startFiveMinute: (() -> Unit)? = null,
+    taskTitle: String? = null,
 ) {
     val b by repo.state.collectAsState()
-    DisposableEffect(repo, private) {
-        val unregister = repo.registerFocusSurface(canAct = !private)
-        onDispose { unregister() }
-    }
-    var dialog by remember { mutableStateOf(false) }
-    val rewardData by repo.rewardData.collectAsState()
     val permissions by repo.permissions.collectAsState()
     val view = LocalView.current
+    val studio = MaterialTheme.studioColors
+    val colors = MaterialTheme.colorScheme
     val latest = b.data.latest()
     var now by remember(latest) { mutableLongStateOf(System.currentTimeMillis()) }
     val r = b.current(now)
     val today = now.local(ZoneId.systemDefault()).toLocalDate().toString()
-    LaunchedEffect(latest, dialog) {
+    val total = b.today(now) + if (legacy?.dayKey == today) legacy.todaySeconds * 1000 else 0
+    val done = b.finish?.takeIf { !private && r == null && latest?.id == it.id && now - it.at < 300_000 }
+    val title = if (r?.resting == true) "休息中" else "专注中"
+    val accent = if (r?.resting == true) studio.success else studio.terracotta
+    val timer = r?.let { elapsedLabel(if (it.countingUp) now - it.startedAt else it.endsAt - now + 999) }
+    val summary = if (done != null && latest != null) {
+        "本次 " + duration((latest.endedAt ?: latest.endsAt) - latest.startedAt)
+    } else null
+    DisposableEffect(repo, private) {
+        val unregister = repo.registerFocusSurface(canAct = !private)
+        onDispose { unregister() }
+    }
+    LaunchedEffect(latest, b.released, b.finish) {
         do {
             now = System.currentTimeMillis()
             if (latest != null && latest.endedAt == null && latest.endsAt <= now &&
                 (!latest.countingUp || latest.id !in b.released)
             ) repo.tick()
-            delay(if (r == null) 5_000 else 1_000)
-        } while (dialog || latest?.active(now) == true)
+            delay(if (latest?.active(now) == true) 1_000L else 30_000L)
+        } while (true)
     }
-    val total = b.today(now) + if (legacy?.dayKey == today) legacy.todaySeconds * 1000 else 0
-    val month = remember(latest, today, now / MINUTE) {
-        b.data.intervals(now, ZoneId.systemDefault()).filterKeys { it.toString().startsWith(today.take(7)) }
-            .values.sumOf { it.millis() } + if (legacy?.monthKey == today.take(7)) legacy.monthSeconds * 1000 else 0
-    }
-    val title = when {
-        r == null -> "专注"
-        r.resting -> "休息中"
-        else -> "专注中"
-    }
-    val canOpen = open != null && !private
-    val studio = MaterialTheme.studioColors
-    val colors = MaterialTheme.colorScheme
-    val isFocusing = r != null && !r.resting
-    val isResting = r?.resting == true
-    val accent = when {
-        isResting -> studio.success
-        isFocusing -> studio.terracotta
-        else -> colors.onSurfaceVariant
-    }
-    val cardBorder = when {
-        isResting -> studio.success.copy(alpha = if (studio.isDark) 0.42f else 0.30f)
-        isFocusing -> studio.terracotta.copy(alpha = if (studio.isDark) 0.42f else 0.30f)
-        else -> colors.outlineVariant
-    }
-    val badgeBg = when {
-        isResting -> studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f)
-        isFocusing -> studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f)
-        else -> studio.surfaceSubtle
-    }
-    val actionBg = when {
-        isResting -> studio.success
-        isFocusing -> if (studio.isDark) studio.terracotta else lerp(studio.terracotta, colors.onSurface, 0.15f)
-        else -> studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.11f)
-    }
-    val actionFg = when {
-        r != null -> if (studio.isDark) Color(0xFF171715) else Color.White
-        else -> lerp(studio.terracotta, colors.onSurface, if (studio.isDark) 0.28f else 0.24f)
-    }
-    val actionBorder = if (r == null) {
-        BorderStroke(0.5.dp, studio.terracotta.copy(alpha = if (studio.isDark) 0.34f else 0.28f))
-    } else null
-    val statusText = when {
-        isResting -> if (total > 0) "今日 ${duration(total)}" else "未限应用"
-        r != null -> b.status(now)
-        total > 0 -> "今日 ${duration(total)}"
-        else -> "未开始"
-    }
-    val statusIsWarning = r != null && statusText in setOf("缺权限", "未开启或已暂停")
-    val progress = if (r != null && !r.countingUp && r.endsAt > r.startedAt) {
-        ((now - r.startedAt).toFloat() / (r.endsAt - r.startedAt).toFloat()).coerceIn(0f, 1f)
-    } else null
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    // Keep the task list usable during a round. The task title never reaches another device.
+    if (open != null) {
+        if (r == null && summary == null) return
+        Panel {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = canOpen, role = Role.Button, onClickLabel = "查看专注统计") { open?.invoke() },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier = Modifier.weight(1f).clickable(enabled = !private, role = Role.Button) { open() },
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(badgeBg),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isResting) Icons.Rounded.Coffee else Icons.Rounded.Timer,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (r != null) accent else colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!private) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = when {
-                                    statusIsWarning -> studio.warning
-                                    r != null -> colors.onSurfaceVariant
-                                    total > 0 -> colors.onSurfaceVariant
-                                    else -> colors.onSurfaceVariant.copy(alpha = 0.85f)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (canOpen) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "专注统计与规则",
-                            tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                if (canOpen) {
-                    Box(
-                        modifier = Modifier
-                            .width(0.5.dp)
-                            .height(22.dp)
-                            .background(colors.outlineVariant),
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = actionBg,
-                    contentColor = actionFg,
-                    border = actionBorder,
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { TodoHaptics.confirm(view); dialog = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        FocusGlyph(r != null, actionFg, size = 13.dp)
-                        Text(
-                            text = if (r == null) "开始" else countdown(if (r.minutes == null) now - r.startedAt else r.endsAt - now + 999),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = actionFg,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            if (progress != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(accent.copy(alpha = if (studio.isDark) 0.16f else 0.12f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .height(2.5.dp)
-                            .background(accent),
-                    )
-                }
-            }
-
-            if (!private && r == null) {
-                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("今日", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     Text(
-                        if (total > 0) duration(total) else "0分钟",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
+                        text = if (timer != null) "$title · $timer" else summary.orEmpty(),
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         color = accent,
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(0.5.dp)
-                            .height(16.dp)
-                            .background(colors.outlineVariant),
-                    )
-                    Text("本月", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    Text(
-                        if (month > 0) duration(month) else "0分钟",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (startFiveMinute != null) {
-                        TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                            Text("启动 5 分", style = MaterialTheme.typography.labelSmall)
-                        }
+                    if (r != null && !private && !taskTitle.isNullOrBlank()) {
+                        Text(taskTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-            }
-
-            val done = b.finish
-            AnimatedVisibility(!private && r == null && done != null && latest?.id == done.id) {
-                if (done != null && latest != null) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "本次 ${duration((latest.endedAt ?: latest.endsAt) - latest.startedAt)}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (rewardData.autoPointsEnabled && done.points > 0) {
-                                    StatusPill("+${done.points} 分", accent = studio.success)
-                                }
-                            }
-                            Actions {
-                                FocusActionChip("休息 5 分", tonal = true) { repo.start(5, false, true) }
-                                FocusActionChip("再来一轮", tonal = true) { repo.start(b.prefs.minutes, b.prefs.restrict) }
-                                FocusActionChip("收起", tonal = false) { repo.dismiss() }
-                            }
-                        }
-                    }
+                if (r != null) {
+                    OutlinedButton(onClick = { repo.end(r.id) }) { Text("结束") }
+                } else {
+                    TextButton(onClick = { repo.start(5, false, true) }) { Text("休息 5 分钟") }
+                    TextButton(onClick = { repo.dismiss() }) { Text("收起") }
                 }
             }
         }
+        return
     }
 
-    if (!dialog) return
-    var restrict by remember { mutableStateOf(b.prefs.restrict) }
-    var custom by remember { mutableStateOf(b.prefs.minutes?.toString().orEmpty()) }
-    fun start(length: Int?) {
-        dialog = false
-        repo.start(length, restrict)
+    var restrict by remember(b.prefs.restrict) { mutableStateOf(b.prefs.restrict) }
+    var choice by remember(b.prefs.minutes) {
+        mutableStateOf(when (b.prefs.minutes) { 5 -> 5; 25 -> 25; null -> 0; else -> -1 })
     }
-
-    WarmStudioAlertDialog(
-        onDismissRequest = { dialog = false },
-        title = { Text(if (r == null) "开始专注" else title, style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (r == null) {
-                    if (!private && (total > 0 || month > 0)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MetricTile("今日", duration(total), Modifier.weight(1f))
-                            MetricTile("本月", duration(month), Modifier.weight(1f))
-                        }
-                    }
-                    Toggle(
-                        if (b.prefs.guardAllApps) "本轮限制非必要应用" else "本轮限制所选应用",
-                        restrict,
-                        tooltip = "只在专注期间生效。正计时满 12 小时自动解除。通话和支付页始终放行。",
-                    ) { restrict = it }
-                    val needsSetup = restrict && (
-                        now < b.prefs.pausedUntil ||
-                            !permissions.ready ||
-                            (!b.prefs.guardAllApps && b.prefs.rules.none { it.value.entertainment && it.value.focus })
-                        )
-                    if (needsSetup) {
-                        Note(when {
-                            now < b.prefs.pausedUntil -> "应用保护已暂停，还剩 ${duration(b.prefs.pausedUntil - now)}。"
-                            !permissions.ready -> "可先计时。要限制应用，请在专注设置里授权。"
-                            else -> "可先计时。要限制应用，请在专注设置里选择应用。"
-                        })
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val chipColors = warmStudioFilterChipColors()
-                        listOf(10, 25, 45, 60).forEach { min ->
-                            val lastPicked = b.prefs.minutes == min
-                            FilterChip(
-                                selected = lastPicked,
-                                onClick = { start(min) },
-                                label = { Text("$min 分", maxLines = 1) },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(lastPicked),
-                            )
-                        }
+    var custom by remember(b.prefs.minutes) {
+        mutableStateOf(b.prefs.minutes?.takeUnless { it == 5 || it == 25 }?.toString().orEmpty())
+    }
+    val length = when (choice) { -1 -> custom.toIntOrNull(); 0 -> null; else -> choice }
+    val valid = choice == 0 || length in 1..720
+    Panel {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(if (r?.resting == true) Icons.Rounded.Coffee else Icons.Rounded.Timer, null, Modifier.size(17.dp), tint = accent)
+                Text(
+                    when {
+                        r != null -> title
+                        choice == 0 -> "正向计时"
+                        else -> "倒计时"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            val time = timer ?: if (valid) elapsedLabel((length ?: 0) * MINUTE) else "––:––"
+            Text(
+                time,
+                style = MaterialTheme.typography.displayMedium.copy(
+                    fontFeatureSettings = "tnum", fontSize = if (time.length > 5) 36.sp else 52.sp,
+                ),
+                fontWeight = FontWeight.Medium,
+                color = if (r != null) accent else colors.onSurface,
+            )
+            if (r == null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    val chipColors = warmStudioFilterChipColors()
+                    listOf(5 to "5 分钟", 25 to "25 分钟", 0 to "不限时", -1 to "自定义").forEach { (value, label) ->
                         FilterChip(
-                            selected = b.prefs.minutes == null,
-                            onClick = { start(null) },
-                            label = { Text("不限时", maxLines = 1) },
+                            selected = choice == value,
+                            onClick = { choice = value },
+                            label = { Text(label) },
                             colors = chipColors,
-                            border = warmStudioFilterChipBorder(b.prefs.minutes == null),
+                            border = warmStudioFilterChipBorder(choice == value),
                         )
                     }
-                    val min = custom.toIntOrNull()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        NumberField("自定义 (1–720)", custom, Modifier.weight(1f), suffix = "分") { custom = it }
-                        Button(
-                            onClick = { start(min) },
-                            enabled = min in 1..720,
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("开始") }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = studio.surfaceSubtle,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = countdown(now - r.startedAt),
-                                style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (r.resting) studio.success else studio.terracotta,
-                            )
-                            val meta = when {
-                                !r.countingUp -> "剩余 ${countdown(r.endsAt - now + 999)}"
-                                r.restrict && !r.protectionElapsed(now) && r.id !in b.released ->
-                                    "限制剩余 ${countdown(r.endsAt - now + 999)}"
-                                else -> "正计时进行中"
-                            }
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(b.status(now), accent = if (r.resting) studio.success else studio.terracotta)
-                        StatusPill(repo.syncLabel(now))
-                    }
-                    if (!r.resting && r.minutes != null) {
-                        Actions {
-                            listOf(5, 15, 30).forEach {
-                                OutlinedButton(
-                                    onClick = { repo.extend(r.id, r.opId, it) },
-                                    enabled = r.endsAt + it * MINUTE <= r.startedAt + LIMIT,
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                ) { Text("+$it 分") }
-                            }
-                        }
-                    }
-                    Button(
-                        onClick = { dialog = false; repo.end(r.id) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (r.countingUp) "结束专注" else "提前结束") }
                 }
-                if (!repo.app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                repo.app.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, repo.app.packageName)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }
-                        },
-                    ) { Text("通知未授权 · 去开启") }
+                if (choice == -1) {
+                    NumberField("自定义 1–720 分钟", custom, suffix = "分") { custom = it }
+                    if (custom.isNotEmpty() && !valid) Note("请输入 1 至 720 的整数分钟")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { TodoHaptics.confirm(view); repo.start(length, restrict) },
+                        enabled = valid,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        FocusGlyph(false, LocalContentColor.current, size = 15.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("开始专注")
+                    }
+                    TextButton(onClick = { repo.start(5, false, true) }) { Text("休息 5 分钟") }
+                }
+            } else {
+                if (!r.countingUp) {
+                    LinearProgressIndicator(
+                        progress = { ((now - r.startedAt).toFloat() / (r.endsAt - r.startedAt).coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = accent,
+                    )
+                }
+                if (r.restrict) {
+                    Note(b.status(now))
+                    if (r.countingUp && !r.protectionElapsed(now) && r.id !in b.released) {
+                        Note("手机保护剩余 " + countdown(r.endsAt - now + 999))
+                    }
+                }
+                if (!r.resting && !r.countingUp) {
+                    Actions {
+                        listOf(5, 15, 30).forEach { extra ->
+                            OutlinedButton(
+                                onClick = { repo.extend(r.id, r.opId, extra) },
+                                enabled = r.endsAt + extra * MINUTE <= r.startedAt + LIMIT,
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) { Text("+$extra 分") }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { repo.end(r.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (r.resting) "结束休息" else "结束专注") }
+            }
+            if (!private) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Note(listOfNotNull(summary, "今日 " + duration(total)).joinToString(" · "))
+                    if (done != null) TextButton(onClick = { repo.dismiss() }) { Text("收起") }
                 }
             }
-        },
-        confirmButton = { TextButton({ dialog = false }) { Text("收起") } },
-        dismissButton = { if (canOpen) TextButton({ dialog = false; open() }) { Text("统计与规则") } },
-    )
-}
-
-@Composable private fun FocusActionChip(
-    label: String,
-    tonal: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = if (tonal) studio.surfaceSubtle else Color.Transparent,
-        contentColor = if (tonal) colors.onSurface else colors.onSurfaceVariant,
-        border = if (tonal) BorderStroke(0.5.dp, colors.outlineVariant) else null,
-        modifier = Modifier
-            .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (tonal) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-            )
+        }
+        if (r == null) {
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+            Toggle(
+                label = if (b.prefs.guardAllApps) "专注时限制非必要应用" else "专注时限制所选应用",
+                checked = restrict,
+                tooltip = "只在专注期间生效。正计时满 12 小时自动解除。通话和支付页始终放行。",
+            ) { restrict = it }
+            if (restrict) {
+                val hint = when {
+                    now < b.prefs.pausedUntil -> "应用保护已暂停，还剩 " + duration(b.prefs.pausedUntil - now) + "。"
+                    !permissions.ready -> "可先计时。要限制应用，请在专注设置里授权。"
+                    !b.prefs.guardAllApps && b.prefs.rules.none { it.value.entertainment && it.value.focus } ->
+                        "可先计时。要限制应用，请在专注设置里选择应用。"
+                    else -> null
+                }
+                if (hint != null) Note(hint)
+            }
+        }
+        if (!repo.app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            TextButton(onClick = {
+                runCatching {
+                    repo.app.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, repo.app.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }) { Text("通知未授权 · 去开启") }
         }
     }
 }

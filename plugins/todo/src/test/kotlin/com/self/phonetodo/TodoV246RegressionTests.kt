@@ -1,7 +1,7 @@
 package com.self.phonetodo
 
 import com.self.phonetodo.data.JournalRepository
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.FocusClock
 import com.self.phonetodo.domain.PlannerEngine
@@ -248,7 +248,7 @@ class TodoV246RegressionTests {
         val dir = Files.createTempDirectory("reflection_v246").toFile()
         try {
             val journals = JournalRepository(dir)
-            val rewards = RewardRepository(dir)
+            val rewards = LegacyRewardReplay(dir)
             rewards.setAutoPointsEnabled(true, 1L)
             val zone = ZoneId.systemDefault()
             val today = LocalDate.of(2026, 6, 10)
@@ -266,12 +266,14 @@ class TodoV246RegressionTests {
             journals.saveTopic(topic, now)
 
             // Future date is rejected
-            assertFalse(journals.saveReflection("topic_1", today.plusDays(1).toString(), "未来内容", rewards, now + 1))
+            assertFalse(journals.saveReflection("topic_1", today.plusDays(1).toString(), "未来内容", now + 1))
             assertTrue(journals.data.value.entries.isEmpty())
 
-            // Today succeeds and awards points
-            assertTrue(journals.saveReflection("topic_1", today.toString(), "今天专注完成了任务", rewards, now + 2))
+            // Today succeeds without paying out, even with legacy points enabled.
+            assertTrue(journals.saveReflection("topic_1", today.toString(), "今天专注完成了任务", now + 2))
             assertEquals(1, journals.data.value.activeEntries().size)
+
+            assertTrue(rewards.data.value.ledger.isEmpty())
 
             // Field-patching update preserves prompt when only renaming
             assertTrue(journals.updateTopic("topic_1", now + 3) { it.copy(name = "每日复盘") })
@@ -293,7 +295,7 @@ class TodoV246RegressionTests {
     fun phoneUsageSettlementSkipsWhenNoDataAndRejectsNonPositiveUsageRules() {
         val dir = Files.createTempDirectory("reward_v246").toFile()
         try {
-            val rewards = RewardRepository(dir)
+            val rewards = LegacyRewardReplay(dir)
             rewards.setAutoPointsEnabled(true, 1L)
             val yesterday = "2026-06-09"
             val now = Instant.parse("2026-06-10T08:00:00Z").toEpochMilli()

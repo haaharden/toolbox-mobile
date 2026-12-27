@@ -2,7 +2,7 @@ package com.self.phonetodo
 
 import com.self.phonetodo.data.FiveMinuteStartupRepository
 import com.self.phonetodo.data.PointEvent
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.model.DailyReflectionCheckin
@@ -32,14 +32,14 @@ class AutoPointsTests {
     private val now = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     @Test
-    fun defaultsAllowOnlyManualChangesAndKeepPairedTodoWrites() {
+    fun historicalDefaultsAllowOnlyManualChangesDuringReplay() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
-        val todos = TodoRepository(dir, rewards)
+        val rewards = LegacyRewardReplay(dir)
+        val todos = TodoRepository(dir)
         rewards.saveMealRewardSettings(true, 7, now)
         assertFalse(rewards.data.value.autoPointsEnabled)
         val task = todos.addTodo("task", rewardPoints = -5)!!
-        assertFalse(todos.toggleTodoDone(task.id, now)!!.award.awarded)
+        assertFalse(rewards.applyTodoToggle(todos.toggleTodoDone(task.id, now)!!, day, now).awarded)
         assertTrue(TodoRepository(dir).data.value.todos.single().done)
         assertFalse(rewards.awardForHabitChecked(Habit("h", "habit", rewardPoints = 3), day, now).awarded)
         assertFalse(rewards.awardForPlanCompleted(Plan("p", "plan", rewardPoints = -5), day, now).awarded)
@@ -62,7 +62,7 @@ class AutoPointsTests {
     @Test
     fun reactivationSkipsPriorDaysWeeksAndExpiredTimers() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         val old = "2026-12-20"
         rewards.setAutoPointsEnabled(true, now - 172_800_000L)
         rewards.setAutoPointsEnabled(false, now - 86_400_000L)
@@ -72,7 +72,7 @@ class AutoPointsTests {
         )
         val checkins = listOf(DailyReflectionCheckin("old", old, aerobicMinutes = 90, completedAt = now - 86_400_000L))
         assertTrue(rewards.settleCompletedFitnessWeeks(checkins, day, now).newEntries.isEmpty())
-        val timer = FiveMinuteStartupRepository(dir, rewards)
+        val timer = FiveMinuteStartupRepository(dir)
         timer.start("a", now - 600_000L)
         timer.tick(day, now - 1)
         rewards.setAutoPointsEnabled(true, now)
@@ -88,12 +88,12 @@ class AutoPointsTests {
         val history = rewards.data.value.ledger
         rewards.setAutoPointsEnabled(false, now + 2)
         rewards.awardDailyThought(day, false, now + 3)
-        assertEquals(history, RewardRepository(dir).data.value.ledger)
+        assertEquals(history, LegacyRewardReplay(dir).data.value.ledger)
     }
 
     @Test
     fun oldMealDeletesAndPastDayEditsDoNotRevokeOrGrantAfterReactivation() {
-        val rewards = RewardRepository(temp.newFolder())
+        val rewards = LegacyRewardReplay(temp.newFolder())
         val previousDay = "2026-12-20"
         val previousTime = now - 86_400_000L
         rewards.saveMealRewardSettings(true, 8, previousTime)
@@ -114,7 +114,7 @@ class AutoPointsTests {
 
     @Test
     fun disablingSurvivesSyncAndKeepsCustomSettingsAndCatalog() {
-        val rewards = RewardRepository(temp.newFolder())
+        val rewards = LegacyRewardReplay(temp.newFolder())
         val initial = rewards.data.value.pointsRules
         rewards.savePointsRules(initial.copy(reflection = initial.reflection.copy(points = 27)), now)
         rewards.setAutoPointsEnabled(true, now)

@@ -42,6 +42,8 @@ internal fun Exception.stopsExportBatch() = this is LoginRequired || this is jav
     var dot: List<DotCloudReceipt> = emptyList(),
     // null means disabled. First enable publishes an empty acknowledgement file if needed.
     var dotPending: Boolean? = null,
+    // Persist the previous grant's projection so upgrades also refresh clean replicas once.
+    var dotDetailKeys: Set<String> = emptySet(),
 )
 
 internal fun DotCloudReceipt.line() = JsonObject(wire.encodeToJsonElement(this).jsonObject.toSortedMap()).toString()
@@ -213,8 +215,11 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         val saved = scope.apply(local, result, ::checkActive)
         if (saved != scope.snapshot()) throw LocalEdit()
         files.checkActive()
+        val dotActive = dotEnabled && scope.dotEnabled()
         if (dirty || changed || previous != null) state.pendingDetails = null
-        state.dotPending = if (dotEnabled && scope.dotEnabled()) state.dotPending != false || state.dot != dot else null
+        if (!dotActive) state.dotDetailKeys = emptySet()
+        else state.pendingDetails = state.pendingDetails?.plus(scope.dotDetailKeys - state.dotDetailKeys)
+        state.dotPending = if (dotActive) state.dotPending != false || state.dot != dot else null
         state.dot = dot
         state.fingerprint = cloudHash(saved.toString().toByteArray())
         state.epoch = epoch
@@ -233,6 +238,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (pending?.isEmpty() == true && state.dotPending != true) return
         val saved = scope.snapshot()
         if (cloudHash(saved.toString().toByteArray()) != state.fingerprint) throw LocalEdit()
+        val historyVisible = scope.showHistoryDetail()
         val docs = buildList {
             if (state.dotPending == true) {
                 val content = state.dot.joinToString("") { it.line() + "\n" }
@@ -244,15 +250,18 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         verify(remaining.size == docs.size)
         var failure: Exception? = null
         for (doc in docs) {
-            if (hasEdits()) throw LocalEdit()
+            if (hasEdits() || scope.showHistoryDetail() != historyVisible) throw LocalEdit()
             try {
-                if (doc.key == dotKey && !scope.dotEnabled()) {
+                val dotDetail = doc.key in scope.dotDetailKeys
+                if (!scope.dotEnabled() && (doc.key == dotKey || dotDetail && scope.details(saved).none { it.key == doc.key })) {
                     state.dotPending = null
+                    remaining.remove(doc.key)
                     continue
                 }
                 drive.detail(state.index, doc.path, doc.key, doc.title, doc.content)
                 remaining.remove(doc.key)
                 if (doc.key == dotKey) state.dotPending = false
+                if (dotDetail && scope.dotEnabled()) state.dotDetailKeys += doc.key
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 // A conflict affects one file. Connection and authorization failures affect the whole batch.
@@ -264,6 +273,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
             }
         }
         state.pendingDetails = remaining - dotKey
+        if (!scope.dotEnabled()) state.dotDetailKeys = emptySet()
         checkpoint.atomic(wire.encodeToString(state))
         failure?.let { throw it }
     }

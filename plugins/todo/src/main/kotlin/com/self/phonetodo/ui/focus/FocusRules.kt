@@ -32,7 +32,6 @@ import kotlinx.coroutines.withContext
 
 @Composable internal fun Rules(repo: FocusPort, b: FocusBook, perm: Permissions, now: Long) {
     val app = repo.app
-    val rewards by repo.rewardData.collectAsState()
     val p = b.prefs
     val studio = MaterialTheme.studioColors
     var picker by remember { mutableStateOf(false) }
@@ -168,7 +167,6 @@ import kotlinx.coroutines.withContext
                 StatusPill(repo.syncLabel(now))
             }
         }
-        if (rewards.autoPointsEnabled) item { GoalPanel(repo, b) }
         item { Spacer(Modifier.height(12.dp)) }
     }
     target?.let { pkg ->
@@ -324,62 +322,4 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
         },
         dismissButton = { TextButton(close) { Text("取消") } },
     )
-}
-
-@Composable private fun GoalPanel(repo: FocusPort, book: FocusBook) {
-    val goals = book.data.settings
-    val days = book.phoneDays()
-        .filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }
-        .sortedBy { it.day }
-        .takeLast(7)
-    var cap by remember(goals.cap) { mutableStateOf(goals.cap.toString()) }
-    var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
-    var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }
-    Panel("积分与目标") {
-        Toggle(
-            "启用专注积分",
-            goals.enabled,
-            tooltip = "每 25 分钟 +3，满 2 小时 +5、4 小时 +10；各目标 +5。",
-        ) { value -> repo.goals { it.copy(enabled = value) } }
-        NumberField("每日上限 (0–500)", cap, suffix = "分") { cap = it }
-        if (days.size < 7) {
-            StatusPill("观察基准 ${days.size}/7 天")
-        } else {
-            val baseU = days.sumOf { it.unlocks!! } / 7
-            val baseF = days.sumOf { it.funSec!! } / 420
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Note("日均解锁 $baseU 次 · 娱乐 $baseF 分", Modifier.weight(1f))
-                TextButton({ unlock = (baseU * 9 / 10).toString(); funMin = (baseF * 9 / 10).toString() }) { Text("减 10%") }
-            }
-            NumberField(
-                "解锁目标（次）",
-                unlock,
-                tooltip = "启用后不再叠加原两档默认解锁奖。",
-            ) { unlock = it }
-            NumberField("娱乐目标（分钟）", funMin) { funMin = it }
-            Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
-        }
-        val valid = cap.toIntOrNull() in 0..500 &&
-            (funMin.isEmpty() || funMin.toIntOrNull() in 0..1440)
-        Button(
-            onClick = {
-                repo.goals {
-                    it.copy(
-                        cap = cap.toInt(),
-                        unlockGoal = unlock.toIntOrNull(),
-                        funGoalMin = funMin.toIntOrNull(),
-                    )
-                }
-            },
-            enabled = valid && (
-                cap.toIntOrNull() != goals.cap ||
-                    unlock.toIntOrNull() != goals.unlockGoal ||
-                    funMin.toIntOrNull() != goals.funGoalMin
-                ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("保存设置")
-        }
-    }
 }

@@ -1,13 +1,12 @@
 package com.self.phonetodo.coordinators
 
 import com.self.phonetodo.data.JournalRepository
-import com.self.phonetodo.data.RewardRepository
 import com.self.phonetodo.data.SettingsRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.nextAction
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.Plan
-import com.self.phonetodo.model.RewardRule
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -26,27 +25,27 @@ data class BannerOutcome(
 
 /**
  * Cross-domain coordinator keeping Compose UI decoupled from multi-repository orchestration
- * (todo <-> rewards <-> reminders <-> journals <-> settings).
+ * (todo <-> reminders <-> journals <-> settings).
  */
 class TodoCoordinator(
     private val todoRepository: TodoRepository,
     private val journalRepository: JournalRepository,
-    private val rewardRepository: RewardRepository,
     private val settingsRepository: SettingsRepository,
     private val reminderScheduler: ReminderPort,
 ) {
-    fun sendPlanToToday(plan: Plan, now: Long = System.currentTimeMillis()): String {
+    fun sendPlanToToday(plan: Plan, now: Long = System.currentTimeMillis(), nextStep: String = plan.nextAction): String {
         val timeZone = settingsRepository.settings.value.defaultTimeZone
         val res = todoRepository.sendPlanToTodayTodo(
             planId = plan.id,
             todayKey = PlannerEngine.todayDayKey(now),
             timeZone = timeZone,
             nowMs = now,
+            nextStep = nextStep,
         )
         return when {
-            res.alreadyExists -> "今日待办中已有此项"
-            res.todo != null -> "已发到今日待办（普通提醒 · ${res.reminderSummary ?: "19:00"}）"
-            else -> "操作失败"
+            res.alreadyExists -> "已有关联待办"
+            res.todo != null -> "已放到今天"
+            else -> "规划已变化，请重新打开"
         }
     }
 
@@ -64,26 +63,6 @@ class TodoCoordinator(
         todoRepository.toggleHabitCheck(id, day)
     }
 
-    fun addCustomBonus(title: String, pts: Int, detail: String, todayKey: String): Result<BannerOutcome> =
-        rewardRepository.addCustomBonus(title, pts, detail, todayKey).map { entry ->
-            val sign = if (pts > 0) "+" else ""
-            BannerOutcome(
-                message = "已记录「$title」$sign$pts 分",
-                actionLabel = "撤销",
-                onAction = { rewardRepository.revokeEntry(entry.id) },
-            )
-        }
-
-    fun triggerManualRule(rule: RewardRule, todayKey: String): Result<BannerOutcome> =
-        rewardRepository.triggerManualRule(rule.id, todayKey).map { entry ->
-            val sign = if (entry.pointsDelta > 0) "+" else ""
-            BannerOutcome(
-                message = "「${rule.name}」$sign${entry.pointsDelta} 分",
-                actionLabel = "撤销",
-                onAction = { rewardRepository.revokeEntry(entry.id) },
-            )
-        }
-
     fun setReflectionTime(time: String?) {
         // The journal mutation callback rearms locally edited and synced times alike.
         journalRepository.setReflectionReminder(time)
@@ -95,30 +74,6 @@ class TodoCoordinator(
         nowMs: Long = System.currentTimeMillis(),
     ) {
         reminderScheduler.snoozeReflection(minutes, nowMs)
-    }
-
-    fun saveDailyReflectionCheckin(
-        dateKey: String,
-        breathSeverity: Int?,
-        aerobicMinutes: Int?,
-        anaerobicMinutes: Int? = null,
-        exerciseItems: String = "",
-        strengthDone: Boolean?,
-        markCompleted: Boolean,
-        nowMs: Long = System.currentTimeMillis(),
-    ): com.self.phonetodo.model.DailyReflectionCheckin? {
-        val saved = journalRepository.saveDailyCheckinWithExercise(
-            dateKey = dateKey,
-            breathSeverity = breathSeverity,
-            aerobicMinutes = aerobicMinutes,
-            anaerobicMinutes = anaerobicMinutes,
-            exerciseItems = exerciseItems,
-            strengthDone = strengthDone,
-            markCompleted = markCompleted,
-            now = nowMs,
-        )
-        // Local writes and remote applies share the journal's daily scheduling callback.
-        return saved
     }
 
     fun setMealReminderTime(mealType: MealType, time: String?) {

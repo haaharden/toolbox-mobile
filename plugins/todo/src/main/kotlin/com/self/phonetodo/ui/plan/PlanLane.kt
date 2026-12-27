@@ -183,3 +183,42 @@ internal fun PlanLane.rowDrop(
     if (parent == source.id || before?.id == source.id) return null
     return PlanDrop(move.copy(parentId = parent, beforeId = before?.id), DropKind.GAP, depth)
 }
+
+private fun period(stage: String?) = if (stage == "next") "later" else stage
+
+/** Legacy callers can still query a complete tree or a single ordered column. */
+internal class PlanTreeHelper(private val plans: List<Plan>) {
+    private val children = plans.groupBy(Plan::parentId)
+
+    fun currentPeriod() = PlanTreeHelper(laneOf(plans, LaneId("now")).plans)
+
+    fun directSubThemes(parentId: String) = children[parentId].orEmpty().filter { it.isTheme }
+
+    fun directTasks(parentId: String, stage: String?) = children[parentId].orEmpty().filter {
+        !it.isTheme && (stage == null || period(it.stage) == stage)
+    }
+
+    fun subtreeTasks(parentId: String, stage: String?): List<Plan> {
+        val descendants = collectDescendantIds(parentId)
+        return plans.filter { it.id in descendants && !it.isTheme && (stage == null || period(it.stage) == stage) }
+    }
+
+    fun collectDescendantIds(parentId: String): Set<String> {
+        val seen = mutableSetOf(parentId)
+        val pending = ArrayDeque(listOf(parentId))
+        while (pending.isNotEmpty()) {
+            for (child in children[pending.removeLast()].orEmpty()) if (seen.add(child.id)) pending.add(child.id)
+        }
+        return seen - parentId
+    }
+}
+
+internal fun edgeScroll(x: Float, y: Float, width: Int, height: Int, density: Float): Float {
+    if (x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) return 0f
+    val edge = minOf(48 * density, height / 4f)
+    return when {
+        y < edge -> y - edge
+        y > height - edge -> y - height + edge
+        else -> 0f
+    } * .16f
+}

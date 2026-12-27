@@ -3,8 +3,10 @@ package com.self.phonetodo.coordinators
 import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.PlanMoveUndo
 import com.self.phonetodo.model.Plan
+import com.self.phonetodo.model.ReadingRevision
 
 interface PlanActions {
+    fun updateReading(id: String, expected: Long, reading: ReadingRevision): Boolean
     fun togglePlanDone(planId: String)
     fun movePlan(move: PlanMove): PlanMoveUndo?
     fun undoPlanMove(undo: PlanMoveUndo): Boolean

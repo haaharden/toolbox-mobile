@@ -6,7 +6,7 @@ import com.self.phonetodo.ui.focus.status
 
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.data.PointEvent
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.data.LegacyRewardReplay
 import com.self.phonetodo.domain.RewardEngine
 import java.io.File
 import java.time.LocalDate
@@ -216,7 +216,7 @@ class GuardPolicyTest {
         assertTrue(complete.canSettleUsage)
         assertFalse(complete.copy(unlockEvidence = false).canSettleUsage)
         assertFalse(complete.copy(complete = false).canSettleUsage)
-        val rewards = RewardRepository(temp.newFolder()).apply { setAutoPointsEnabled(true, 1L) }
+        val rewards = LegacyRewardReplay(temp.newFolder()).apply { setAutoPointsEnabled(true, 1L) }
         assertEquals(0, rewards.settlePhoneUsageForDay(date.toString(), 0, partial.screen,
             hasData = partial.canSettleUsage).totalPoints)
         assertTrue(rewards.data.value.ledger.isEmpty())
@@ -229,16 +229,16 @@ class GuardPolicyTest {
         val path = temp.newFolder()
         val key = "focus-v1:2026-12-14:m1"
         val events = listOf(PointEvent("", date.toString(), "专注", 3, true, source = key, onceIncludingRevoked = true, stableId = key))
-        val repo = RewardRepository(path).apply { setAutoPointsEnabled(true, 1L) }
+        val repo = LegacyRewardReplay(path).apply { setAutoPointsEnabled(true, 1L) }
         assertEquals(3, repo.applyEvents(events, base).totalPoints)
-        assertEquals(0, RewardRepository(path).applyEvents(events, base + 1).totalPoints)
+        assertEquals(0, LegacyRewardReplay(path).applyEvents(events, base + 1).totalPoints)
         val rows = repo.data.value.ledger
         assertEquals(1, RewardEngine.normalizeLedger(rows + rows).count { it.id == key })
     }
 
     @Test fun legacyLedgerRecordsRemainReadable() {
         val path = temp.newFolder()
-        val rewards = RewardRepository(path).apply { setAutoPointsEnabled(true, 1L) }
+        val rewards = LegacyRewardReplay(path).apply { setAutoPointsEnabled(true, 1L) }
         // Insufficient balance must be rejected without writing ledger.
         assertTrue(rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base).isFailure)
         assertTrue(rewards.data.value.ledger.isEmpty())

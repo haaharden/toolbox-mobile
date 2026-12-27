@@ -87,7 +87,6 @@ import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.theme.contrastForegroundOn
 import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
-import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -134,7 +133,7 @@ private fun todoOccursOnDay(task: Todo, dayKey: String, byId: Map<String, Todo>)
     return PlannerEngine.effectiveTodoDay(task, byId) == dayKey
 }
 
-private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
+internal fun maskTodoPreview(text: String, keepChars: Int = 4): String {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return ""
     val cps = trimmed.codePoints().toArray()
@@ -1075,10 +1074,8 @@ private fun TodoPaperRow(
             }
 
             val visiblePlanTitle = if (privacyPeek) null else planTitle
-            val showTaskPoints = LocalAutoPointsEnabled.current && task.rewardPoints != 0
             val hasMeta = overdueText != null ||
                 reminderInfo != null ||
-                showTaskPoints ||
                 !visiblePlanTitle.isNullOrBlank()
 
             if (hasMeta) {
@@ -1096,15 +1093,6 @@ private fun TodoPaperRow(
                     }
                     if (reminderInfo != null) {
                         ReminderBadge(task, reminderInfo, onClick = onReschedule)
-                    }
-                    if (showTaskPoints) {
-                        val pos = task.rewardPoints > 0
-                        val accent = if (pos) studio.success else studio.danger
-                        MetaPill(
-                            text = (if (pos) "+" else "") + "${task.rewardPoints} 分",
-                            fgColor = accent,
-                            bgColor = accent.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
-                        )
                     }
                     if (!visiblePlanTitle.isNullOrBlank()) {
                         MetaPill(
@@ -1130,7 +1118,7 @@ private fun TodoPaperRow(
                     ) {
                         Icon(
                             Icons.Rounded.PlayArrow,
-                            contentDescription = "开始 5 分钟专注",
+                            contentDescription = "专注 5 分钟",
                             tint = colors.primary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -1464,8 +1452,7 @@ private fun DailyHabitsCard(
                                         color = if (checked) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
                                         done = checked,
                                     )
-                                    val showHabitPoints = LocalAutoPointsEnabled.current && habit.rewardPoints != 0
-                                    val hasBadges = streak > 0 || showHabitPoints || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
+                                    val hasBadges = streak > 0 || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
                                     if (hasBadges) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1484,15 +1471,6 @@ private fun DailyHabitsCard(
                                                     fgColor = studio.terracotta,
                                                     bgColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
                                                     leadingIcon = Icons.Rounded.LocalFireDepartment,
-                                                )
-                                            }
-                                            if (showHabitPoints) {
-                                                val pos = habit.rewardPoints > 0
-                                                val ptColor = if (pos) studio.success else studio.danger
-                                                MetaPill(
-                                                    text = (if (pos) "+" else "") + "${habit.rewardPoints} 分",
-                                                    fgColor = ptColor,
-                                                    bgColor = ptColor.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
                                                 )
                                             }
                                         }

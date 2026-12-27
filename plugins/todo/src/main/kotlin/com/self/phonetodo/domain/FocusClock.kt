@@ -22,7 +22,7 @@ object FocusClock {
         initial: FocusTracker,
         now: Long,
         zone: ZoneId,
-        settle: (String, Int) -> Unit,
+        settle: ((String, Int) -> Unit)? = null,
     ): FocusTracker {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         var tracker = initial
@@ -49,7 +49,7 @@ object FocusClock {
                 tracker = stop(tracker, boundary).copy(runningStartedAt = maxOf(boundary, start))
             }
             val key = day.toString()
-            if (key !in tracker.settledDays && tracker.pointsPerMinute > 0) {
+            if (settle != null && key !in tracker.settledDays && tracker.pointsPerMinute > 0) {
                 val points =
                     (tracker.todaySeconds / 60).coerceAtMost(Int.MAX_VALUE.toLong()) *
                         tracker.pointsPerMinute

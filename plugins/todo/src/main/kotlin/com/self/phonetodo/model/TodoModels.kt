@@ -99,6 +99,8 @@ data class Plan(
     val movedAt: Long? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val contentAt: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val readings: List<ReadingRevision> = emptyList(),
 ) {
     init {
         require(planGroup == null || planGroup == "company" || planGroup == "personal")

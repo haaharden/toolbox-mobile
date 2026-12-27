@@ -183,7 +183,7 @@ object ThoughtEngine {
         // Resolve draft/metadata without letting a concurrent capture break a tie.
         val topics = (local.thoughts + remote.thoughts).groupBy { it.id }
         val merged = topics.values.mapNotNull { versions ->
-            val topic = versions.map { it.copy(ideas = emptyList()) }.maxWith(recordOrder)
+            val topic = versions.map { it.copy(ideas = emptyList(), readings = emptyList()) }.maxWith(recordOrder)
             if (topic.deletedAt != null && topic.deletedAt < cutoff) return@mapNotNull null
             val ideas = mergeSyncRecords(
                 versions.flatMap { it.ideas }, emptyList(), ThoughtIdea::id, ThoughtIdea::deletedAt, cutoff, ideaOrder,
@@ -191,7 +191,7 @@ object ThoughtEngine {
             val merged = versions.mergeText(topic, Thought::content, Thought::contentAt, Thought::updatedAt) { content, at ->
                 topic.copy(content = content, contentAt = at)
             }
-            merged.copy(ideas = ideas)
+            merged.copy(ideas = ideas, readings = mergeReadings(versions.flatMap { it.readings }))
         }
         return ThoughtData(version = THOUGHT_DATA_VERSION, thoughts = sortThoughts(merged))
     }

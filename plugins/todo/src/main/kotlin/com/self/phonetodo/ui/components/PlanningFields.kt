@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -27,7 +26,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,13 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.ui.theme.WarmStudioDialogShape
 import com.self.phonetodo.ui.theme.studioColors
-import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -65,72 +61,6 @@ internal fun parsePointsInput(raw: String, allowNegative: Boolean = true): Int? 
     if (trimmed == "-" || trimmed == "+") return null
     val parsed = trimmed.toIntOrNull() ?: return null
     return if (!allowNegative && parsed < 0) null else parsed
-}
-
-@Composable
-internal fun PointsField(
-    value: String,
-    onChange: (String) -> Unit,
-    label: String = "完成积分（可填负数扣分）",
-    allowNegative: Boolean = true,
-    modifier: Modifier = Modifier,
-) {
-    val isInvalid = value.isNotEmpty() && parsePointsInput(value, allowNegative) == null
-    OutlinedTextField(
-        value = value,
-        onValueChange = { raw ->
-            val ok = raw.isEmpty() ||
-                (allowNegative && raw == "-") ||
-                raw.toIntOrNull()?.let { allowNegative || it >= 0 } == true
-            if (ok && raw.length <= 6) onChange(raw)
-        },
-        label = { Text(label) },
-        singleLine = true,
-        isError = isInvalid,
-        supportingText = if (isInvalid) {
-            { Text(if (allowNegative) "请输入有效整数" else "请输入大于或等于 0 的整数") }
-        } else {
-            null
-        },
-        trailingIcon = if (allowNegative) {
-            {
-                val isNeg = value.startsWith("-")
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isNeg) {
-                        MaterialTheme.studioColors.danger.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            val next = when {
-                                value.startsWith("-") -> value.removePrefix("-")
-                                value == "0" || value.isEmpty() -> "-"
-                                else -> "-$value"
-                            }
-                            onChange(next)
-                        },
-                ) {
-                    Text(
-                        text = if (isNeg) "扣分" else "±",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isNeg) MaterialTheme.studioColors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        } else {
-            null
-        },
-        shape = RoundedCornerShape(14.dp),
-        colors = warmStudioTextFieldColors(),
-        modifier = modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

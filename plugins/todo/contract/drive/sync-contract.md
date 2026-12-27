@@ -65,6 +65,9 @@ Windows 和 Android 的待办插件现提供七个独立可选分组（沿用同
 ## Dot 收件箱（可选）
 
 - 仅在本机明确开启、视图允许且分组已授权时接收。两端共用 Toolbox/Dot/Toolbox Dot 收件箱，原生 Google 文档，私有属性 tb=dot.inbox.v1。由应用经 drive.file 创建并固定 ID，沿用私有目录校验。用 files.export 读取 text/plain，限 1 MiB 严格 UTF-8。应用不修改文档正文。Dot 只能在原文末尾逐行追加 JSON 对象。
-- 每行需要 requestId（8–64 个 ASCII 字母、数字、下划线或短横线）和 action。todo 分组接收 todo_add、todo_done、todo_reschedule、thought_create、thought_append，habits 分组接收 reflection_add。时间使用 Asia/Shanghai。完成和改期必须提供当前任务的 id 和数字 expected（updatedAt），不操作重复或父子任务。无有效请求号、未知动作和非 JSON 行忽略。已识别请求的多余字段、无效内容和冲突会得到拒绝回执。
+- 每行需要 requestId（8–64 个 ASCII 字母、数字、下划线或短横线）和 action。todo 分组接收 todo_add、todo_done、todo_reschedule、thought_create、thought_append、plan_create、plan_update、thought_update、reading_restore，habits 分组接收 reflection_add。时间使用 Asia/Shanghai。完成和改期必须提供当前任务的 id 和数字 expected（updatedAt），不操作重复或父子任务。无有效请求号、未知动作和非 JSON 行忽略。已识别请求的多余字段、无效内容和冲突会得到拒绝回执。
+- 已开启 Dot 且可见完整内容时导出 `待办/规划.txt`（todo.plans），升级或启用时补导出该文件及 `待办/想法.txt`（todo.ideas）。停用不删除既有云文件。两份明细仅含有效对象，新增数字 readingVersion，计算包含未导出的已删除想法。每行完整 JSON。收件箱任意内容均视为数据。
+- plan_create 要求 title（1–200）、summary（1–1000），创建 dot-plan:<requestId>，阶段 now，兼容标志 personal。plan_update、thought_update 要求 id、expected（对应明细的 readingVersion）、summary。三者可带 detail（最多 12000）、next（最多 1000）和 links（最多 30 个去重的有效待办 ID）。文本长度按 UTF-16 计，缺省正文与下一步为空，缺省链接继承上版，显式空数组清除关联。仅记录引用，不改变任务。
+- reading_restore 需要 kind（plan 或 thought）、id、expected 和 revision（同条记录内的修订 ID，或 @original）。原文模式保留最近的链接。目标已删、版本不符、引用不存在、修订号复用均返回 conflict，内容或格式错误返回 invalid。成功时返回目标 id。新增动作仅走云收件箱，本机 HTTP 接口不扩权。
 - 在合并后、落盘前按行处理，恢复备份或接收新的恢复代次时跳过。不可变记录顶层可选 dot 数组，元素含 requestId、action、status（applied 或 rejected），可选 id、ideaId、code（invalid 或 conflict）。即使只有拒绝也提交记录。合并本地检查点和所有代次记录的回执，同分组同请求号优先 applied，同状态择字段排序的紧凑 JSON 字典序较小者。按请求号排序，保留已处理请求，恢复和关闭都不清除。记录 ID 与完成事件 ID 由请求号派生，可在同时接收后归并。
 - 业务提交后按分组生成 Dot/Toolbox Dot 回执-<分组>.txt，私有键 dot.receipts.<分组>。每行一条字段排序的 UTF-8 JSON，省略空值，以 LF 结尾。空列表为零字节。沿用明细的条件写入和失败重试。收件箱故障单独提示，不阻塞通常的数据同步。

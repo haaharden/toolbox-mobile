@@ -55,14 +55,14 @@ internal fun ReflectionReminderRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "每日反思提醒",
+                text = "每日回顾提醒",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
             if (time != null) {
                 CompactTimePill(
-                    value = time, onChange = setTime, dialogTitle = "每日反思提醒",
+                    value = time, onChange = setTime, dialogTitle = "每日回顾提醒",
                     defaultMinute = 0, showClear = false,
                 )
             } else {
@@ -79,7 +79,7 @@ internal fun ReflectionReminderRow(
                     ring = it
                     setTime(if (it) lastTime else null)
                 },
-                modifier = Modifier.semantics { contentDescription = "每日反思提醒" },
+                modifier = Modifier.semantics { contentDescription = "每日回顾提醒" },
             )
         }
         if (time == null || testReminder == null) return@Column
@@ -95,7 +95,7 @@ internal fun ReflectionReminderRow(
             failed -> "系统未能安排提醒"
             access == ReminderAccess.QUIET -> access.message
             schedule == AlarmDelivery.APPROXIMATE -> "非精确定时，可能延迟"
-            else -> "当天写完后不再提醒"
+            else -> "每天提醒一次"
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(

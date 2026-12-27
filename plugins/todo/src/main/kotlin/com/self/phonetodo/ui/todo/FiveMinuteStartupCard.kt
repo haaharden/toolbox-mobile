@@ -62,10 +62,10 @@ internal fun FiveMinuteStartupCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!running) {
-                    Button(onClick = onEnterFormalFocus) { Text("继续专注") }
+                    Button(onClick = onEnterFormalFocus) { Text("记入历史") }
                 }
             }
-            OutlinedButton(onClick = if (running) onStop else onFinishOnly) { Text("结束") }
+            OutlinedButton(onClick = if (running) onStop else onFinishOnly) { Text(if (running) "结束" else "跳过") }
         }
     }
 }

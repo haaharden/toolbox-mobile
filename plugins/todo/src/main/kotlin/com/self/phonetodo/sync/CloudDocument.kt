@@ -51,7 +51,8 @@ internal fun <T> decodeRemote(raw: JsonObject, serializer: KSerializer<T>, empty
 private val knownOptionalFields: Map<String, Set<String>> = mapOf(
     "todos[]" to setOf("hideable", "sortOrder"),
     "habits[]" to setOf("sortOrder"),
-    "plans[]" to setOf("planGroup", "nowPlacement", "laterPlacement", "movedAt", "contentAt", "sortOrder"),
+    "plans[]" to setOf("planGroup", "nowPlacement", "laterPlacement", "movedAt", "contentAt", "sortOrder", "readings"),
+    "thoughts[]" to setOf("readings"),
     "fitnessGoal" to setOf(
         "dailyTiers",
         "dailyRateEnabled",

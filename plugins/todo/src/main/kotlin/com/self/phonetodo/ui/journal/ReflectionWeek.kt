@@ -92,7 +92,7 @@ internal fun ReflectionWeekNavigation(day: LocalDate, today: LocalDate, onSelect
 }
 
 @Composable
-internal fun ReflectionWeekOverview(days: Map<String, ReflectionDay>, selectedDay: String, today: String, onSelect: (String) -> Unit) {
+internal fun ReflectionWeekOverview(days: Map<String, ReflectionDay>, selectedDay: String, today: String, activityDays: Set<String> = emptySet(), onSelect: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     Surface(shape = RoundedCornerShape(16.dp), color = colors.surface, border = BorderStroke(0.5.dp, colors.outlineVariant)) {
@@ -100,7 +100,7 @@ internal fun ReflectionWeekOverview(days: Map<String, ReflectionDay>, selectedDa
             days.entries.forEachIndexed { index, (key, day) ->
                 val isSelected = key == selectedDay
                 val isFuture = key > today
-                val recorded = day.records.isNotEmpty() || day.checkin != null
+                val recorded = day.records.isNotEmpty() || day.checkin != null || key in activityDays
                 Column(
                     Modifier.weight(1f)
                         .clip(RoundedCornerShape(12.dp))

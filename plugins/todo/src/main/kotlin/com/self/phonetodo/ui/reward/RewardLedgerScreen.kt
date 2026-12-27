@@ -10,45 +10,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.model.RewardLedgerEntry
-import com.self.phonetodo.ui.components.PointsField
-import com.self.phonetodo.ui.components.parsePointsInput
-import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
-import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -59,18 +43,9 @@ fun RewardLedgerScreen(
     entries: List<RewardLedgerEntry>,
     todayKey: String,
     yesterdayKey: String,
-    onAddCustomBonus: (title: String, points: Int, detail: String) -> Unit,
-    canRecalculateUsage: Boolean,
-    onRecalculateYesterdayUsage: () -> Unit,
-    onRevokeEntry: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val studio = MaterialTheme.studioColors
-    var showCustomDialog by remember { mutableStateOf(false) }
-    var bonusTitle by remember { mutableStateOf("") }
-    var bonusPoints by remember { mutableStateOf("20") }
-    var bonusDetail by remember { mutableStateOf("") }
-
     val grouped = remember(entries) {
         entries.filter { it.revokedAt == null }.groupBy { it.dayKey }.entries.sortedByDescending { it.key }
     }
@@ -81,20 +56,10 @@ fun RewardLedgerScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                title = { Text("积分明细", fontWeight = FontWeight.SemiBold) },
+                title = { Text("积分历史", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    if (canRecalculateUsage) IconButton(onClick = onRecalculateYesterdayUsage) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "重算昨日用机积分")
-                    }
-                    TextButton(onClick = { showCustomDialog = true }) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("记一笔")
                     }
                 },
             )
@@ -110,7 +75,7 @@ fun RewardLedgerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "还没有积分记录",
+                    text = "没有历史积分记录",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
@@ -123,6 +88,13 @@ fun RewardLedgerScreen(
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                item {
+                    Text(
+                        "仅供查阅，计分和兑换已停止。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 grouped.forEach { (dayKey, dayEntries) ->
                     item(key = "day_$dayKey") {
                         val dayNet = dayEntries.sumOf { it.pointsDelta }
@@ -182,8 +154,6 @@ fun RewardLedgerScreen(
                                                     text = entry.title,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                                 val formattedDetail = com.self.phonetodo.domain.LedgerDisplay.formatDetail(entry.detail)
                                                 val sub = buildString {
@@ -197,8 +167,6 @@ fun RewardLedgerScreen(
                                                     text = sub,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                             Spacer(Modifier.width(8.dp))
@@ -208,16 +176,6 @@ fun RewardLedgerScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (entry.pointsDelta >= 0) studio.success else studio.warning,
                                             )
-                                            TextButton(
-                                                onClick = { onRevokeEntry(entry.id) },
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                            ) {
-                                                Text(
-                                                    text = "撤销",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -228,60 +186,5 @@ fun RewardLedgerScreen(
                 item { Spacer(Modifier.height(20.dp)) }
             }
         }
-    }
-
-    if (showCustomDialog) {
-        val pts = parsePointsInput(bonusPoints) ?: 0
-        WarmStudioAlertDialog(
-            onDismissRequest = { showCustomDialog = false },
-            title = { Text("手动记分") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = bonusTitle,
-                        onValueChange = { bonusTitle = it },
-                        label = { Text("名称") },
-                        placeholder = { Text("例如：一口气搞定难缠的文档") },
-                        singleLine = true,
-                        colors = warmStudioTextFieldColors(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    PointsField(
-                        value = bonusPoints,
-                        onChange = { bonusPoints = it },
-                        label = "积分（可填负数扣分）",
-                    )
-                    OutlinedTextField(
-                        value = bonusDetail,
-                        onValueChange = { bonusDetail = it },
-                        label = { Text("备注（可选）") },
-                        singleLine = true,
-                        colors = warmStudioTextFieldColors(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = bonusTitle.isNotBlank() && pts != 0,
-                    onClick = {
-                        onAddCustomBonus(bonusTitle.trim(), pts, bonusDetail.trim())
-                        bonusTitle = ""
-                        bonusDetail = ""
-                        bonusPoints = "20"
-                        showCustomDialog = false
-                    },
-                ) {
-                    Text("保存", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomDialog = false }) {
-                    Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-        )
     }
 }

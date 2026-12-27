@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,12 +23,10 @@ import com.self.phonetodo.coordinators.ArticleCoordinator
 import com.self.phonetodo.coordinators.HealthCoordinator
 import com.self.phonetodo.coordinators.PlanCoordinator
 import com.self.phonetodo.coordinators.ReflectionCoordinator
-import com.self.phonetodo.coordinators.RewardCoordinator
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.data.FiveMinuteStartupRepository
 import com.self.phonetodo.data.JournalRepository
-import com.self.phonetodo.data.MealLifecycleEvent
 import com.self.phonetodo.data.MealRepository
 import com.self.phonetodo.data.RewardRepository
 import com.self.phonetodo.data.SettingsRepository
@@ -42,7 +39,6 @@ import com.self.phonetodo.domain.MealRequest
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.TodoRuntimeGate
-import com.self.phonetodo.domain.WeeklyReportEngine
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.reflectionPending
 import com.self.phonetodo.focus.*
@@ -96,9 +92,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     override fun validateLocalBackup(root: File, reportSqlite: ((Int?) -> Unit)?) = validateTodoBackup(root, reportSqlite)
@@ -186,20 +180,11 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         ),
         PluginShortcut(
             id = "open_todo_journals",
-            shortLabel = "每日反思",
-            longLabel = "查看和填写每日反思",
+            shortLabel = "回顾",
+            longLabel = "查看记录与随记",
             extras = mapOf(
                 "toolbox_plugin" to PLUGIN_ID,
                 PhoneTodoComponentNames.EXTRA_OPEN_TAB to "journals",
-            ),
-        ),
-        PluginShortcut(
-            id = "open_todo_rewards",
-            shortLabel = "我的积分",
-            longLabel = "查看积分、快捷加分与兑换",
-            extras = mapOf(
-                "toolbox_plugin" to PLUGIN_ID,
-                PhoneTodoComponentNames.EXTRA_OPEN_TAB to "rewards",
             ),
         ),
     )
@@ -259,18 +244,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         HealthCoordinator(dietGuideRepository, mealRepository, symptomRepository, pluginScope)
     }
 
-    internal val rewardCoordinator: RewardCoordinator by lazy {
-        RewardCoordinator(
-            rewardRepository = rewardRepository,
-            journalRepository = journalRepository,
-            usageRepository = usageRepository,
-            settingsRepository = settingsRepository,
-            focusUnlockGoalEnabled = {
-                this@TodoPlugin::focus.isInitialized && focus.state.value.data.settings.let { it.enabled && it.unlockGoal != null }
-            },
-        )
-    }
-
     internal val articleCoordinator: ArticleCoordinator by lazy {
         ArticleCoordinator(articleRepository)
     }
@@ -295,18 +268,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         return todoRepository
     }
 
-    internal fun requireRewardRepository(): RewardRepository {
-        val app = appRef ?: error("TodoPlugin has no Application bound")
-        onActivate(app)
-        return rewardRepository
-    }
-
-    internal fun requireFocusRepository(): FocusRepository {
-        val app = appRef ?: error("TodoPlugin has no Application bound")
-        onActivate(app)
-        return focus
-    }
-
     internal fun requireThoughtRepository(): ThoughtRepository {
         val app = appRef ?: error("TodoPlugin has no Application bound")
         onActivate(app)
@@ -317,12 +278,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         val app = appRef ?: error("TodoPlugin has no Application bound")
         onActivate(app)
         return journalRepository
-    }
-
-    internal fun requireUsageRepository(): UsageRepository {
-        val app = appRef ?: error("TodoPlugin has no Application bound")
-        onActivate(app)
-        return usageRepository
     }
 
     internal fun requireSettingsRepository(): SettingsRepository {
@@ -374,11 +329,11 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
         if (!::settingsRepository.isInitialized) settingsRepository = SettingsRepository(app)
         rewardRepository = RewardRepository(app)
-        fiveMinuteStartupRepository = FiveMinuteStartupRepository(app, rewardRepository)
+        fiveMinuteStartupRepository = FiveMinuteStartupRepository(app)
         fiveMinuteStartupRepository.onAwaitingChoice = { session ->
             NotificationHelper.showFiveMinuteStartupChoice(app, session.todoId, session.startedAt)
         }
-        todoRepository = TodoRepository(app, rewardRepository)
+        todoRepository = TodoRepository(app)
         thoughtRepository = ThoughtRepository(app)
         journalRepository = JournalRepository(app)
         symptomRepository = SymptomRepository(File(app.filesDir, "phone-todo-data/symptoms")).also {
@@ -388,7 +343,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         articleRepository = ArticleRepository(app)
         dietGuideRepository = DietGuideRepository(app)
         usageRepository = UsageRepository(app)
-        focus = FocusRepository(app, rewardRepository, usageRepository, settingsRepository)
+        focus = FocusRepository(app, usageRepository, settingsRepository)
         reminderScheduler = ReminderScheduler(
             app,
             todoRepository,
@@ -419,7 +374,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         }
         var lastKnownReflectionTime = effectiveReflectionReminderTime(journalRepository.data.value, settingsRepository.settings.value)
         var lastPendingDay: Pair<String, Boolean>? = null
-        var lastCheckinsSnapshot = journalRepository.data.value.dailyCheckins
         journalRepository.onDataMutated = changed@{ updatedJournal, triggerSync ->
             if (!runtime.active) return@changed
             val prevReflectionTime = lastKnownReflectionTime
@@ -433,38 +387,12 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 reminderScheduler.rescheduleDaily()
             }
             lastPendingDay = day to pending
-            if (updatedJournal.dailyCheckins != lastCheckinsSnapshot) {
-                lastCheckinsSnapshot = updatedJournal.dailyCheckins
-                settleCompletedFitnessWeeks()
-            }
             if (triggerSync) cloud?.edited("habits")
         }
         mealRepository.onDataMutated = changed@{ record, _ ->
             if (record != null) cloud?.edited("meals")
             if (!runtime.active) return@changed
             reminderScheduler.syncAll(fireMissed = false)
-        }
-        mealRepository.onMealEvent = event@{ event ->
-            if (!runtime.active) return@event
-            when (event) {
-                is MealLifecycleEvent.Created -> {
-                    val grant = rewardRepository.awardForMealCreated(event.record)
-                    if (grant.awarded && grant.totalPoints > 0) {
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            Toast.makeText(app, "已记餐 +${grant.totalPoints} 分", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-                is MealLifecycleEvent.Deleted -> {
-                    rewardRepository.revokeForMealDeleted(event.record.id)
-                }
-            }
-        }
-        mealRepository.onMealsSynced = synced@{ records ->
-            if (!runtime.active) return@synced
-            records.filter { it.deletedAt != null }.forEach { deleted ->
-                rewardRepository.revokeForMealDeleted(deleted.id)
-            }
         }
         articleRepository.onDataMutated = changed@{ triggerSync ->
             if (!runtime.active) return@changed
@@ -479,6 +407,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         usageRepository.refresh()
         runtime.activate()
         NotificationHelper.retireDietNotices(app)
+        reminderScheduler.retireWeeklyReport()
         deleteJob = pluginScope.launch(Dispatchers.IO) { dietGuideRepository.runDeleteQueue() }
         val legacyReflectionTime = settingsRepository.settings.value.reflectionReminderTime
         if (journalRepository.data.value.reflectionReminderUpdatedAt == 0L && legacyReflectionTime != null) {
@@ -489,8 +418,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         focus.reminders = ReminderCoordinator(focus, settingsRepository, reminderScheduler, unlockBannerController, this).also { it.start() }
         focus.activate()
         syncIfStale(minIntervalMs = 0L)
-        settleYesterdayPhoneRewards(force = false)
-        settleCompletedFitnessWeeks()
+        settingsRepository.updateFocus()
     }
 
     @Synchronized
@@ -553,7 +481,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         fiveMinuteStartupRepository.tick(LocalDate.now().toString())
         usageRepository.refresh()
         syncIfStale(minIntervalMs = 10_000L)
-        settleYesterdayPhoneRewards(force = false)
+        settingsRepository.updateFocus()
         ensureMonitorServiceRunning(activity)
     }
 
@@ -611,7 +539,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 matched = true
             }
             "rewards" -> {
-                requestedTabState = MainTab.REWARDS
+                requestedTabState = MainTab.REFLECTIONS
+                requestedOverlayState = OverlayPage.REWARD_LEDGER
                 matched = true
             }
             "today", "todos" -> {
@@ -711,25 +640,9 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     override fun onDailyAlarm() {
         if (!runtime.active) return
         focus.refresh(true)
-        settingsRepository.updateFocus(rewardRepository)
-        settleCompletedFitnessWeeks()
+        settingsRepository.updateFocus()
         reminderScheduler.syncAll(fireMissed = true)
         if (driveTodo) syncIfStale(minIntervalMs = 10_000L)
-    }
-
-    override fun onWeeklyReportAlarm() {
-        if (!runtime.active) return
-        val now = System.currentTimeMillis()
-        val zone = ZoneId.systemDefault()
-        if (!WeeklyReportEngine.shouldGenerateAt(now, zone)) return
-        val weekKey = PlannerEngine.weekKeyOfDay(Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString())
-        val report = WeeklyReportEngine.report(
-            currentWeekKey = weekKey,
-            journal = journalRepository.data.value,
-            focus = focus.state.value.data,
-            rewards = rewardRepository.data.value,
-        )
-        NotificationHelper.showWeeklyReport(appRef ?: return, report)
     }
 
     override fun onPeriodicTick() {
@@ -737,18 +650,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         focus.refresh(System.currentTimeMillis() - focus.state.value.lastCheck > 15 * 60_000)
         usageRepository.refresh()
         syncReminders(fireMissed = true)
-        settleYesterdayPhoneRewards(force = false)
-        settleCompletedFitnessWeeks()
-    }
-
-    fun settleCompletedFitnessWeeks(nowMs: Long = System.currentTimeMillis()): Int {
-        if (!activatedFlag || !enabledFlag) return 0
-        return rewardCoordinator.settleCompletedFitnessWeeks(nowMs)
-    }
-
-    fun settleYesterdayPhoneRewards(force: Boolean = false, nowMs: Long = System.currentTimeMillis()): Int {
-        if (!activatedFlag || !enabledFlag) return 0
-        return rewardCoordinator.settleYesterdayPhoneRewards(force = force, nowMs = nowMs)
+        settingsRepository.updateFocus()
     }
 
     override fun refreshUsageOverview(nowMs: Long): UsageOverview =
@@ -799,7 +701,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     override fun rememberSummary(): PluginSummary {
         if (!activatedFlag) return PluginSummary(statusText = subtitle)
         val data by todoRepository.data.collectAsState()
-        val rewardData by rewardRepository.data.collectAsState()
         val nowMs = System.currentTimeMillis()
         val todayKey = PlannerEngine.todayDayKey(nowMs)
         val todayPending = remember(data, todayKey) {
@@ -810,11 +711,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         val activePlansCount = remember(data) {
             data.activePlans().count { it.parentId == null && it.status != PlanStatus.ARCHIVED && !it.isCompleted() }
         }
-        val balance = remember(rewardData) { rewardData.availableBalance() }
         val statusText = when {
-            todayPending > 0 -> "今日 $todayPending 项待办 · 可用 $balance 积分"
-            activePlansCount > 0 -> "今日待办已清零 · 可用 $balance 积分"
-            else -> "可用 $balance 积分 · 轻松状态"
+            todayPending > 0 -> "今日 $todayPending 项待办"
+            activePlansCount > 0 -> "今日待办已清零 · $activePlansCount 项规划"
+            else -> "今日待办已清零"
         }
         return PluginSummary(
             statusText = statusText,

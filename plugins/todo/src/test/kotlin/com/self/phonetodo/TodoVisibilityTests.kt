@@ -113,16 +113,15 @@ class TodoVisibilityTests {
             assertEquals(expected, settings.settings.value)
             settings.update { it.copy(habitRemindedOn = mapOf("h" to "2026-12-16")) }
             assertEquals(expected.copy(habitRemindedOn = mapOf("h" to "2026-12-16")), SettingsRepository(dir).settings.value)
-            assertEquals(setOf(MainTab.TODOS, MainTab.PLANS, MainTab.MEALS, MainTab.REWARDS,
-                MainTab.REFLECTIONS, MainTab.THOUGHTS, MainTab.ARTICLES, MainTab.MORE), MainTab.entries.toSet())
         }
     }
 
-    @Test fun secondaryPagesStayReachableUnderMoreWithThreeDockTabs() {
-        val primary = setOf(MainTab.TODOS, MainTab.THOUGHTS, MainTab.MORE)
-        assertEquals(primary, MainTab.entries.map { it.dockTab }.toSet())
-        primary.forEach { assertEquals(it, it.dockTab) }
-        (MainTab.entries - primary).forEach { assertEquals(MainTab.MORE, it.dockTab) }
+    @Test fun primaryTabsHaveStableDirectDestinationsAndArticlesUseTheHeader() {
+        assertEquals(
+            listOf(MainTab.TODOS, MainTab.PLANS, MainTab.THOUGHTS, MainTab.FOCUS, MainTab.REFLECTIONS, MainTab.MEALS),
+            MainTab.dockTabs,
+        )
+        assertEquals(listOf(MainTab.ARTICLES), MainTab.entries - MainTab.dockTabs.toSet())
     }
 
     @Test fun dotInboxRequiresDeviceOptInAndCanBeDisabledAgain() {

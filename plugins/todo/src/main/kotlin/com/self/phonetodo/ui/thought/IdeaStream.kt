@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,44 +60,35 @@ internal class IdeaTasks(
 )
 
 @Composable
-internal fun IdeaComposer(text: String, change: (String) -> Unit, save: () -> Boolean) {
-    val focus = LocalFocusManager.current
-    OutlinedTextField(
-        value = text,
-        onValueChange = change,
-        placeholder = { Text("关于这个主题，你有什么新想法？", style = MaterialTheme.typography.bodyMedium) },
-        maxLines = 6,
-        colors = warmStudioTextFieldColors(),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth(),
-        trailingIcon = {
-            Button(
-                enabled = text.isNotBlank(),
-                onClick = { if (save()) focus.clearFocus() },
-                modifier = Modifier.padding(end = 8.dp),
-            ) { Text("记下") }
-        },
-    )
-}
-
-@Composable
-internal fun IdeaDialog(title: String, text: String, change: (String) -> Unit, close: () -> Unit, save: () -> Unit, editing: Boolean = false) {
+internal fun IdeaDialog(
+    title: String,
+    text: String,
+    change: (String) -> Unit,
+    close: () -> Unit,
+    save: () -> Unit,
+    editing: Boolean = false,
+    stale: Boolean = false,
+) {
     val focus = remember { FocusRequester() }
     WarmStudioAlertDialog(
         onDismissRequest = close,
         title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            OutlinedTextField(
-                value = text, onValueChange = change,
-                placeholder = { Text("写下新想法…") },
-                minLines = 3, maxLines = 8,
-                colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text, onValueChange = change,
+                    placeholder = { Text("写下新想法…") },
+                    isError = stale,
+                    minLines = 3, maxLines = 8,
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                if (stale) Text("内容已更新，请复制草稿后重新打开。", color = MaterialTheme.colorScheme.error)
+            }
             LaunchedEffect(Unit) { focus.requestFocus() }
         },
-        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = save) { Text(if (editing) "保存" else "记下") } },
+        confirmButton = { TextButton(enabled = text.isNotBlank() && !stale, onClick = save) { Text(if (editing) "保存" else "记下") } },
         dismissButton = { TextButton(onClick = close) { Text("取消") } },
     )
 }
@@ -107,76 +97,67 @@ internal fun IdeaDialog(title: String, text: String, change: (String) -> Unit, c
 internal fun IdeaStream(
     ideas: List<ThoughtIdea>,
     topicId: String,
-    current: ThoughtIdea?,
     tasks: IdeaTasks,
     onEdit: (ThoughtIdea, String) -> Boolean,
     onDelete: (ThoughtIdea) -> Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     var limit by rememberSaveable { mutableIntStateOf(6) }
-    if (ideas.isEmpty()) {
-        Text("可以手写想法，也可以让 Dot 把结论记到这个主题。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-    }
     ideas.take(limit).forEach { idea ->
         key(idea.id) {
-            var edit by rememberSaveable { mutableStateOf<String?>(null) }
-            var original by rememberSaveable { mutableStateOf(idea.content) }
-            var revision by rememberSaveable { mutableStateOf(idea.updatedAt) }
-            var deleting by rememberSaveable(idea) { mutableStateOf(false) }
             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val time = thoughtTime(idea.createdAt)
-                    val source = ThoughtEngine.source(idea.id)
-                    if (idea == current) {
-                        Text("当前认识", style = MaterialTheme.typography.labelLarge, color = colors.primary, modifier = Modifier.padding(end = 8.dp))
-                    }
-                    Text(
-                        text = "$source · $time" + if (idea.updatedAt > idea.createdAt) " · 已编辑" else "",
-                        modifier = Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
-                    )
-                    IconButton(onClick = { original = idea.content; revision = idea.updatedAt; edit = idea.content }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Edit, "编辑想法", Modifier.size(16.dp), colors.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { deleting = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, "删除想法", Modifier.size(17.dp), colors.onSurfaceVariant)
-                    }
-                }
-                SelectionContainer {
-                    Text(idea.content, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp), color = colors.onSurface)
-                }
-                val link = ThoughtEngine.ideaTask(topicId, idea.id)
-                val task = tasks.byId[link.id]
-                when {
-                    task?.deletedAt != null || (task == null && link.external) ->
-                        Text(
-                            if (task != null) "关联待办已删除" else "关联待办尚未同步或已删除",
-                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
-                        )
-                    task != null -> TextButton(onClick = { tasks.open(task) }) {
-                        val title = if (tasks.privacyPeek) "查看关联待办" else task.text
-                        Text((if (task.done) "已完成" else "待办") + " · " + title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    else -> TextButton(onClick = { tasks.create(topicId, idea) }) { Text("转为今日待办") }
-                }
-            }
-            edit?.let { text ->
-                IdeaDialog("编辑想法", text, { edit = it }, { edit = null }, {
-                    if (onEdit(idea.copy(updatedAt = revision, content = original), text)) edit = null
-                }, editing = true)
-            }
-            if (deleting) WarmStudioAlertDialog(
-                onDismissRequest = { deleting = false },
-                title = { Text("删除这条想法？") },
-                text = { Text("整理稿、其他想法和关联待办都会保留。") },
-                confirmButton = {
-                    TextButton(onClick = { if (onDelete(idea)) deleting = false }) { Text("删除", color = colors.error) }
-                },
-                dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
+            val source = idea.sourceLabel()
+            val time = thoughtTime(idea.createdAt)
+            Text(
+                text = "$source · $time" + if (idea.updatedAt > idea.createdAt) " · 已编辑" else "",
+                modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
             )
+            SelectionContainer {
+                Text(idea.content, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), color = colors.onSurface)
+            }
+            IdeaActions(topicId, idea, tasks, onEdit, onDelete)
         }
     }
     if (ideas.size > limit) TextButton(onClick = { limit += 6 }) { Text("显示更早的想法") }
+}
+
+@Composable
+internal fun IdeaActions(
+    topicId: String,
+    idea: ThoughtIdea,
+    tasks: IdeaTasks,
+    onEdit: (ThoughtIdea, String) -> Boolean,
+    onDelete: (ThoughtIdea) -> Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    var edit by rememberSaveable { mutableStateOf<String?>(null) }
+    var original by rememberSaveable { mutableStateOf("") }
+    var revision by rememberSaveable { mutableStateOf(0L) }
+    var deleting by rememberSaveable(idea) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { IdeaTask(topicId, idea, tasks) }
+        IconButton(onClick = { original = idea.content; revision = idea.updatedAt; edit = idea.content }) {
+            Icon(Icons.Rounded.Edit, "编辑想法", Modifier.size(17.dp), colors.onSurfaceVariant)
+        }
+        IconButton(onClick = { deleting = true }) {
+            Icon(Icons.Rounded.DeleteOutline, "删除想法", Modifier.size(19.dp), colors.onSurfaceVariant)
+        }
+    }
+    edit?.let { text ->
+        IdeaDialog("编辑想法", text, { edit = it }, { edit = null }, {
+            if (onEdit(idea.copy(updatedAt = revision, content = original), text)) edit = null
+        }, editing = true, stale = idea.updatedAt != revision || idea.content != original)
+    }
+    if (deleting) WarmStudioAlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("删除这条想法？") },
+        text = { Text("其他想法、整理历史和关联待办都会保留。") },
+        confirmButton = {
+            TextButton(onClick = { if (onDelete(idea)) deleting = false }) { Text("删除", color = colors.error) }
+        },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
+    )
 }
 
 @Composable
@@ -184,14 +165,14 @@ internal fun TransferQuestionDialog(question: Memo, topics: List<Thought>, close
     fun choose(id: String?) { if (transfer(id)) close() }
     WarmStudioAlertDialog(
         onDismissRequest = close,
-        title = { Text("转入主题") },
+        title = { Text("转为思考") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(question.content, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text("转入后会作为一条想法保存，原问题自动归档。", style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { choose(null) }, modifier = Modifier.fillMaxWidth()) { Text("转为新主题") }
+                Text("原文会保留在思考中，这条短记会自动归档。", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { choose(null) }, modifier = Modifier.fillMaxWidth()) { Text("新建思考") }
                 if (topics.isNotEmpty()) {
-                    Text("归入已有主题", style = MaterialTheme.typography.labelMedium)
+                    Text("补充到已有思考", style = MaterialTheme.typography.labelMedium)
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                         items(topics, key = { it.id }) { topic ->
                             TextButton(onClick = { choose(topic.id) }, modifier = Modifier.fillMaxWidth()) {
@@ -204,4 +185,30 @@ internal fun TransferQuestionDialog(question: Memo, topics: List<Thought>, close
         },
         confirmButton = { TextButton(onClick = close) { Text("取消") } },
     )
+}
+
+@Composable
+private fun IdeaTask(topicId: String, idea: ThoughtIdea, tasks: IdeaTasks) {
+    val link = ThoughtEngine.ideaTask(topicId, idea.id)
+    if (link.external || link.id in tasks.byId) {
+        TaskLink(link.id, tasks)
+    } else {
+        TextButton(onClick = { tasks.create(topicId, idea) }) { Text("转为今日待办") }
+    }
+}
+
+@Composable
+internal fun TaskLink(id: String, tasks: IdeaTasks) {
+    val task = tasks.byId[id]
+    if (task == null || task.deletedAt != null) {
+        Text(
+            if (task != null) "关联待办已删除" else "关联待办尚未同步或已删除",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        TextButton(onClick = { tasks.open(task) }) {
+            val title = if (tasks.privacyPeek) "查看关联待办" else task.text
+            Text((if (task.done) "已完成" else "待办") + " · " + title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

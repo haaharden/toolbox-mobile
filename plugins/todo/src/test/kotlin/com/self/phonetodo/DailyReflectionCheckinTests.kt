@@ -140,16 +140,14 @@ class DailyReflectionCheckinTests {
     }
 
     @Test
-    fun draftingTopicOnTodayDoesNotCompleteUntilExplicitSubmitAndDoesNotDoubleAwardPoints() {
+    fun draftingTopicDoesNotCompleteOrPayPointsEvenWithLegacyRulesEnabled() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
-        rewards.setAutoPointsEnabled(true, 1L)
+        com.self.phonetodo.data.LegacyRewardReplay(dir).setAutoPointsEnabled(true, 1L)
         val journals = JournalRepository(dir)
         journals.saveTopic(ReflectionTopic("t1", "每日复盘", points = 10), now = at(day, 9, 0))
 
-        // Auto-save topic text from new UI (markDraftCheckin = true) -> awards unified reflection points once, stays pending!
-        assertTrue(journals.saveReflection("t1", key, "完成了核心工作", rewards, now = at(day, 20, 30), markDraftCheckin = true))
-        assertEquals(15, rewards.data.value.availableBalance())
+        assertTrue(journals.saveReflection("t1", key, "完成了核心工作", now = at(day, 20, 30), markDraftCheckin = true))
+        assertEquals(0, RewardRepository(dir).data.value.availableBalance())
         assertTrue(reflectionPending(journals.data.value, key))
         assertFalse(isReflectionCompleted(journals.data.value, key))
 
@@ -165,7 +163,7 @@ class DailyReflectionCheckinTests {
         assertNotNull(completed.completedAt)
         assertFalse(reflectionPending(journals.data.value, key))
         assertTrue(isReflectionCompleted(journals.data.value, key))
-        assertEquals(15, rewards.data.value.availableBalance())
+        assertEquals(0, RewardRepository(dir).data.value.availableBalance())
 
         // Reopen & edit after completion keeps completedAt and monotonically bumps updatedAt
         val edited = journals.saveDailyCheckin(
@@ -180,7 +178,7 @@ class DailyReflectionCheckinTests {
         assertTrue(edited.updatedAt > completed.updatedAt)
         assertEquals(0, edited.breathSeverity)
         assertEquals(55, edited.aerobicMinutes)
-        assertEquals(15, rewards.data.value.availableBalance())
+        assertEquals(0, RewardRepository(dir).data.value.availableBalance())
     }
 
     @Test
@@ -391,16 +389,15 @@ class DailyReflectionCheckinTests {
         val dir = temp.newFolder()
         val journals = JournalRepository(dir)
         val now = at(day, 20, 0)
-        val rewards = RewardRepository(dir)
         val dot = JournalEntry("dot:one", key, title = "Dot 整理", content = "整理的内容", createdAt = now)
         journals.mergeFromSync(JournalData(entries = listOf(dot)), nowMs = now)
         assertFalse(isReflectionCompleted(journals.data.value, key))
-        val plan = checkNotNull(journals.saveTomorrowPlan(key, "整理行李", rewards, now = now + 1))
+        val plan = checkNotNull(journals.saveTomorrowPlan(key, "整理行李", now = now + 1))
         assertEquals(dot, journals.data.value.activeEntries().single { it.id == dot.id })
         val note = checkNotNull(journals.addEntry(dateKey = key, content = "随记", nowMs = now + 2))
         assertEquals("随记", note.content)
         assertNull(note.topicId)
-        assertEquals(plan.id, journals.saveTomorrowPlan(key, "整理书桌", rewards, now = now + 3)?.id)
+        assertEquals(plan.id, journals.saveTomorrowPlan(key, "整理书桌", now = now + 3)?.id)
         assertEquals(note, journals.data.value.activeEntries().single { it.id == note.id })
         assertTrue(journals.data.value.dailyCheckins.isEmpty())
         journals.saveTopic(ReflectionTopic("a", "复盘 A"), now = now + 4)
@@ -416,7 +413,7 @@ class DailyReflectionCheckinTests {
             val dir = temp.newFolder()
             val rewards = RewardRepository(dir)
             return com.self.phonetodo.sync.TodoStores(
-                com.self.phonetodo.data.TodoRepository(dir, rewards), JournalRepository(dir),
+                com.self.phonetodo.data.TodoRepository(dir), JournalRepository(dir),
                 com.self.phonetodo.data.ThoughtRepository(dir), rewards,
             )
         }
@@ -453,7 +450,7 @@ class DailyReflectionCheckinTests {
     fun productionSerializerRoundTripAndOptionalBridgeExport() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)
-        val todos = com.self.phonetodo.data.TodoRepository(dir, rewards)
+        val todos = com.self.phonetodo.data.TodoRepository(dir)
         val thoughts = com.self.phonetodo.data.ThoughtRepository(dir)
         val journals = JournalRepository(dir)
 
@@ -466,9 +463,9 @@ class DailyReflectionCheckinTests {
             now = at(LocalDate.parse("2026-12-14"), 20, 0),
         )
         journals.setReflectionReminder("21:00", now = at(LocalDate.parse("2026-12-14"), 20, 5))
-        journals.saveReflection("topic-daily", "2026-12-15", "稳步推进", rewards, now = at(LocalDate.parse("2026-12-15"), 21, 0), markDraftCheckin = true)
+        journals.saveReflection("topic-daily", "2026-12-15", "稳步推进", now = at(LocalDate.parse("2026-12-15"), 21, 0), markDraftCheckin = true)
         journals.saveDailyCheckin("2026-12-15", breathSeverity = 0, aerobicMinutes = 0, strengthDone = false, markCompleted = true, now = at(LocalDate.parse("2026-12-15"), 21, 5))
-        journals.saveReflection("topic-daily", "2026-12-16", "完成有氧与力量", rewards, now = at(LocalDate.parse("2026-12-16"), 21, 0), markDraftCheckin = true)
+        journals.saveReflection("topic-daily", "2026-12-16", "完成有氧与力量", now = at(LocalDate.parse("2026-12-16"), 21, 0), markDraftCheckin = true)
         journals.saveDailyCheckin("2026-12-16", breathSeverity = 1, aerobicMinutes = 110, strengthDone = true, markCompleted = true, now = at(LocalDate.parse("2026-12-16"), 21, 5))
         journals.saveDailyCheckin("2026-12-17", breathSeverity = null, aerobicMinutes = null, strengthDone = null, markCompleted = false, now = at(LocalDate.parse("2026-12-17"), 20, 30))
 

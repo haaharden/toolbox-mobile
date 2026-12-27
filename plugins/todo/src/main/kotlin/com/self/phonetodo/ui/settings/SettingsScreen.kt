@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,13 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.self.phonetodo.model.FitnessExerciseType
-import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.ui.journal.ReflectionReminderRow
-import com.self.phonetodo.ui.reward.FitnessGoalEditorDialog
-import com.self.phonetodo.ui.reward.LocalAutoPointsEnabled
-import com.self.phonetodo.ui.reward.MealAutoRewardEditorContent
 import com.self.phonetodo.ui.theme.studioColors
 import kotlin.math.roundToInt
 
@@ -77,7 +70,6 @@ fun SettingsScreen(
     val settings = state.settings
 
     var checkList by remember { mutableStateOf(XiaomiPermissionHelper.getCheckList(context)) }
-    var showFitnessDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -114,29 +106,6 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val autoPointsEnabled = LocalAutoPointsEnabled.current
-            SettingsGroup(title = if (autoPointsEnabled) "饮食与运动积分" else "运动") {
-                if (autoPointsEnabled) {
-                    MealAutoRewardEditorContent(
-                        mealReward = state.mealReward,
-                        onSave = actions.onSaveMealReward,
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                }
-                val goal = state.fitnessGoal
-                val goalSummary = "${goal.weeklyAerobicMinutes} 分钟 / 周"
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("每周运动目标", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(goalSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = { showFitnessDialog = true }) { Text("设置") }
-                }
-            }
-
             SettingsGroup(title = "每日提醒") {
                 ReflectionReminderRow(state.reflectionReminderTime, actions.onSetReflectionTime)
                 Row(
@@ -153,26 +122,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 0. Plan Display Preference
-            SettingsGroup(title = "规划显示") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("子规划默认展开", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    }
-                    Switch(
-                        checked = settings.plansExpandSubplansByDefault,
-                        onCheckedChange = { enabled ->
-                            actions.onUpdateSettings { it.copy(plansExpandSubplansByDefault = enabled) }
-                        },
-                        colors = sleekSwitchColors(),
-                    )
-                }
-            }
-
-            // 1. Xiaomi HyperOS Keep-alive & Permissions
             SettingsGroup(
                 title = if (XiaomiPermissionHelper.isXiaomiDevice()) {
                     "小米设备保活与权限"
@@ -354,13 +303,5 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
         }
-    }
-
-    if (showFitnessDialog) {
-        FitnessGoalEditorDialog(
-            goal = state.fitnessGoal,
-            onSave = actions.onSaveFitnessGoal,
-            onDismiss = { showFitnessDialog = false },
-        )
     }
 }

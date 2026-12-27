@@ -59,7 +59,7 @@ class ParityAndDurabilityTests {
         )
         recovery(
             "rewards.json",
-            ::RewardRepository,
+            ::LegacyRewardReplay,
             { r, title ->
                 r.saveRule(RewardRule("test", title, 1, RewardTriggerKind.MANUAL_ACTION))
             },
@@ -82,9 +82,9 @@ class ParityAndDurabilityTests {
     @Test
     fun failedBackupBeforePairedCommitLeavesBothRepositoriesUntouched() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         rewards.setAutoPointsEnabled(true, 1L)
-        val tasks = TodoRepository(dir, rewards)
+        val tasks = TodoRepository(dir)
         val task = tasks.addTodo("Task", rewardPoints = 5)!!
         val blocked =
             File(dir, "rewards.json.bak").apply {
@@ -92,12 +92,22 @@ class ParityAndDurabilityTests {
                 mkdir()
                 resolve("keep").writeText("occupied")
             }
-        assertTrue(runCatching { tasks.toggleTodoDone(task.id) }.isFailure)
+        val todoFile = DurableJsonFile(File(dir, "data.json"), tasks.json, TodoData.serializer())
+        val rewardFile = DurableJsonFile(File(dir, "rewards.json"), tasks.json, RewardData.serializer())
+        val finished = tasks.data.value.copy(todos = listOf(task.copy(done = true)))
+        val earned = rewards.data.value.copy(ledger = listOf(
+            RewardLedgerEntry("old", RewardLedgerKind.EARN, 5, "Task", dayKey = "2026-12-05", createdAt = 5),
+        ))
+        assertTrue(runCatching { todoFile.writePair(finished, rewardFile, earned) }.isFailure)
         assertFalse(tasks.data.value.todos.single().done)
         assertFalse(TodoRepository(dir).data.value.todos.single().done)
         assertTrue(RewardRepository(dir).data.value.ledger.isEmpty())
-        blocked.deleteRecursively()
+        // The current version can finish work even if the retired ledger backup is unavailable.
         tasks.toggleTodoDone(task.id)
+        assertTrue(TodoRepository(dir).data.value.todos.single().done)
+        assertEquals(0, RewardRepository(dir).data.value.availableBalance())
+        blocked.deleteRecursively()
+        todoFile.writePair(finished, rewardFile, earned)
         assertTrue(TodoRepository(dir).data.value.todos.single().done)
         assertEquals(5, RewardRepository(dir).data.value.availableBalance())
     }
@@ -146,7 +156,7 @@ class ParityAndDurabilityTests {
     @Test
     fun defaultsAndSignedPointsAcrossParentsChildrenAndHabits() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         val expected = rewards.data.value
         assertEquals(expected, RewardRepository(dir).data.value)
         assertTrue(
@@ -162,7 +172,7 @@ class ParityAndDurabilityTests {
             assertEquals(-5, entry.pointsDelta)
             assertEquals(RewardLedgerKind.ADJUST, entry.kind)
         }
-        val tasks = TodoRepository(dir, rewards)
+        val tasks = TodoRepository(dir)
         rewards.setAutoPointsEnabled(true, 1L)
         val zero = tasks.addTodo("Zero")!!
         tasks.toggleTodoDone(zero.id)
@@ -172,6 +182,11 @@ class ParityAndDurabilityTests {
         val habit = tasks.addHabit("Read", rewardPoints = 3)!!
         tasks.togglePlanDone(sub.id)
         tasks.toggleHabitCheck(habit.id, "2026-12-05")
+        assertTrue(RewardRepository(dir).data.value.activeLedger().none { it.sourceKey != null })
+        // Replay the equivalent old client events explicitly to verify historical keys.
+        rewards.awardForPlanCompleted(plan, "2026-12-05")
+        rewards.awardForPlanCompleted(sub, "2026-12-05")
+        rewards.awardForHabitChecked(habit, "2026-12-05")
         val keys = rewards.data.value.activeLedger().mapNotNull { it.sourceKey }.toSet()
         assertEquals(
             setOf(
@@ -189,6 +204,10 @@ class ParityAndDurabilityTests {
         )
         tasks.togglePlanDone(sub.id)
         tasks.toggleHabitCheck(habit.id, "2026-12-05")
+        assertEquals(keys, RewardRepository(dir).data.value.activeLedger().mapNotNull { it.sourceKey }.toSet())
+        rewards.revokeForPlanUncompleted(plan.id)
+        rewards.revokeForPlanUncompleted(sub.id)
+        rewards.revokeForHabitUnchecked(habit.id, "2026-12-05")
         assertTrue(rewards.data.value.activeLedger().none { it.sourceKey in keys })
         assertEquals(
             3,
@@ -224,19 +243,20 @@ class ParityAndDurabilityTests {
     }
 
     @Test
-    fun undoCoupledCompletionOnlyRevokesEntriesCreatedByThatToggle() {
+    fun undoCoupledCompletionNeverRevokesHistoricalEntries() {
         val dir = temp.newFolder()
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         rewards.setAutoPointsEnabled(true, 1L)
-        val tasks = TodoRepository(dir, rewards)
+        val tasks = TodoRepository(dir)
         val parent = tasks.addTodo("parent", rewardPoints = 4)!!
         val child = tasks.addTodo("child", parentId = parent.id, rewardPoints = -2)!!
         val earlier = rewards.awardForTodoCompleted(parent, "2026-12-01", 1)
         val now = Instant.parse("2026-12-05T12:00:00Z").toEpochMilli()
         val result = tasks.toggleTodoDone(child.id, now)!!
-        assertEquals(2, result.award.entries.size)
+        assertEquals(earlier.entries, RewardRepository(dir).data.value.activeLedger())
+        assertEquals(2, result.changes.size)
         assertTrue(tasks.undoTodoToggle(result, now + 1))
-        assertEquals(earlier.entries, rewards.data.value.activeLedger())
+        assertEquals(earlier.entries, RewardRepository(dir).data.value.activeLedger())
         assertTrue(TodoRepository(dir).data.value.activeTodos().none { it.done })
     }
 
@@ -244,24 +264,25 @@ class ParityAndDurabilityTests {
     fun reflectionsKeepStableIdsAndRespectManualRevoke() {
         val dir = temp.newFolder()
         val journals = JournalRepository(dir)
-        val rewards = RewardRepository(dir)
+        val rewards = LegacyRewardReplay(dir)
         rewards.setAutoPointsEnabled(true, 1L)
         val day = "2026-12-05"
         val topic = ReflectionTopic("topic", "Review", points = -3)
         journals.saveTopic(topic, 1)
-        journals.saveReflection(topic.id, day, "First", rewards, 2)
-        journals.saveReflection(topic.id, day, "Second", rewards, 3)
+        rewards.awardReflection(day, 1)
+        journals.saveReflection(topic.id, day, "First", 2)
+        journals.saveReflection(topic.id, day, "Second", 3)
         val entry = rewards.data.value.activeLedger().single()
         assertEquals("reflection:$day", entry.sourceKey)
         assertEquals(15, entry.pointsDelta)
         rewards.revokeEntry(entry.id, 4)
-        journals.saveReflection(topic.id, day, "Third", rewards, 5)
-        assertTrue(rewards.data.value.activeLedger().isEmpty())
-        journals.saveReflection(topic.id, day, " ", rewards, 6)
-        journals.saveReflection(topic.id, day, "Again", rewards, 7)
-        assertEquals(1, rewards.data.value.activeLedger().size)
-        journals.saveReflection(topic.id, day, "", rewards, 8)
-        assertTrue(rewards.data.value.activeLedger().isEmpty())
+        journals.saveReflection(topic.id, day, "Third", 5)
+        assertTrue(RewardRepository(dir).data.value.activeLedger().isEmpty())
+        journals.saveReflection(topic.id, day, " ", 6)
+        journals.saveReflection(topic.id, day, "Again", 7)
+        assertEquals(rewards.data.value, RewardRepository(dir).data.value)
+        journals.saveReflection(topic.id, day, "", 8)
+        assertTrue(RewardRepository(dir).data.value.activeLedger().isEmpty())
         assertEquals("reflection:topic:$day", JournalRepository(dir).data.value.entries.single().id)
     }
 

@@ -3,7 +3,6 @@ package com.self.phonetodo.coordinators
 import android.app.Application
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.model.FocusTracker
-import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.UsageOverview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -12,7 +11,6 @@ internal interface FocusPort {
     val app: Application
     val state: StateFlow<FocusBook>
     val permissions: StateFlow<Permissions>
-    val rewardData: StateFlow<RewardData>
     val localOverview: StateFlow<UsageOverview>
     val legacy: FocusTracker
     fun syncLabel(now: Long): String
@@ -29,5 +27,4 @@ internal interface FocusPort {
     fun dismiss()
 
     fun preferences(edit: (Preferences) -> Preferences)
-    fun goals(edit: (Goals) -> Goals)
 }

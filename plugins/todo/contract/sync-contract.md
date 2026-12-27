@@ -163,3 +163,11 @@ Windows item 191 uses the existing `weeklyAerobicMinutes` field as the unified w
 ```json
 {"reflection":{"enabled":true,"points":15,"showInReflection":false},"dailyThought":{"enabled":true,"points":20,"showInReflection":true},"sedentaryRecovery":{"enabled":true,"points":5,"dailyLimit":2,"showInReflection":false},"activeStopScrolling":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"focusReturn":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"procrastinationStart5m":{"enabled":true,"points":5,"dailyLimit":3,"showInReflection":false},"tomorrowPlan":{"enabled":true,"points":3,"dailyLimit":1,"showInReflection":true}}
 ```
+
+## 阅读版与原始记录
+
+Windows 0.1.67、Android 0.2.40 起，Plan 与 Thought 可有 readings 数组，无内容时省略。旧数据无需重写。每项含 id（云端用 requestId，本机用 local- 加随机 UUID）、at、summary、detail、next、links、restoreOf（默认 null）。按 id 并集去重，同 id 取较早 at，再取补齐默认值后规范 JSON 字典序较小者；按 at 降序、id 降序展示。原文字段、位置、子项及归档仍按原规则独立合并，readings 不参与原文平局判定。
+
+readingVersion 取 createdAt、updatedAt、contentAt（空为 0）、各版 at 和思考下所有想法的 createdAt、updatedAt、deletedAt 的最大值。新建规划首版与创建同刻，后续修订 at 取当前时间与 readingVersion + 1 中较大者。修改或还原均追加新版，restoreOf 记目标版本或 @original。还原原文时三个文本字段为空。原文和历史保留，不改待办、提醒、完成记录、旧分组标志或旧内容时钟。隐藏视图不处理 Dot 命令。
+
+本版起旧积分规则、自动结算、兑换、计时消费与日常打分只供兼容历史和测试回放。历史账本原样保留同步，无新结算。日常回顾读取既有记录，提醒仅保留用户设置。

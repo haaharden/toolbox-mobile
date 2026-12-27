@@ -6,12 +6,9 @@ import android.provider.Settings
 import com.self.phonetodo.coordinators.FocusPort
 import com.self.phonetodo.data.*
 import com.self.phonetodo.domain.focus.*
-import com.self.phonetodo.model.RewardItem
-import com.self.phonetodo.model.RewardLedgerEntry
 import com.self.toolbox.pluginapi.*
 import java.io.File
 import java.time.ZoneId
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,7 +46,7 @@ internal fun FocusBook.resolveGuard(now: Long, perm: Permissions, hasTargets: Bo
 
 /** All local actions, alarms and Drive commits use the same mutation lock. No network inside it. */
 internal class FocusRepository(
-    override val app: Application, private val rewards: RewardRepository,
+    override val app: Application,
     private val usage: UsageRepository, private val settings: SettingsRepository,
 ) : FocusPort {
     private val store = DurableJsonFile(File(app.noBackupFilesDir, "focus.json"),
@@ -59,7 +56,6 @@ internal class FocusRepository(
     @Volatile var reminders: ReminderCoordinator? = null
     override val state = MutableStateFlow(store.load() ?: FocusBook())
     override val permissions = MutableStateFlow(readPermissions())
-    override val rewardData get() = rewards.data
     override val localOverview get() = usage.overview
     override val legacy get() = settings.settings.value.focusTracker
     val cloud get() = (app as? CloudOwner)?.cloud
@@ -111,7 +107,7 @@ internal class FocusRepository(
         mutate { book, _ -> book.retireDailyGuard() }
         // Preserve settled history and the previous day/month totals, without a second running clock.
         if (running != null) settings.update { it.copy(focusTracker = it.focusTracker.copy(runningStartedAt = null)) }
-        settings.updateFocus(rewards, now)
+        settings.updateFocus(now)
         refresh(true)
     }
 
@@ -134,10 +130,12 @@ internal class FocusRepository(
         if (publish && old.projection() != next.projection()) cloud?.edited("focus")
     }
 
+    fun startForTask(todoId: String) = mutate { book, now -> book.startForTask(todoId, now) }
+
     override fun start(minutes: Int?, restrict: Boolean, rest: Boolean) = mutate { b, now ->
         if (b.current(now) != null || (b.data.latest()?.startedAt ?: 0L) >= now) b else {
             val round = Round.start(now, minutes, restrict, rest)
-            b.copy(data = b.data.expire(now).update(round), finish = null,
+            b.copy(data = b.data.expire(now).update(round), finish = null, taskRoundId = null, taskId = null,
                 prefs = if (rest) b.prefs else b.prefs.copy(minutes = minutes, restrict = restrict))
         }
     }
@@ -155,7 +153,7 @@ internal class FocusRepository(
 
     /**
      * Persists the five-minute task-start block as a completed focus segment when
-     * the user explicitly chooses to continue into formal focus. The deterministic
+     * a user saves a pre-upgrade timer without starting another round. The deterministic
      * id makes retries, process recreation and sync replay harmless.
      */
     fun recordStartupFocus(todoId: String, startedAt: Long, endedAt: Long): Boolean {
@@ -189,33 +187,7 @@ internal class FocusRepository(
         if (r == null) b else b.copy(data = b.data.update(r.extend(minutes, now)))
     }
 
-    @Synchronized fun redeemCatalogReward(
-        item: RewardItem,
-        dayKey: String,
-        nowMs: Long = System.currentTimeMillis(),
-        redemptionId: String = UUID.randomUUID().toString(),
-    ): Result<RewardLedgerEntry> {
-        if (item.globalUnlock) return Result.failure(IllegalArgumentException("已取消娱乐时长兑换"))
-        return rewards.redeemReward(item.id, dayKey, nowMs, redemptionId = redemptionId)
-    }
-
-    fun redeemCustomReward(
-        title: String,
-        cost: Int,
-        globalUnlock: Boolean,
-        durationMinutes: Int,
-        idempotencyKey: String,
-        nowMs: Long = System.currentTimeMillis(),
-    ): Result<RewardLedgerEntry> {
-        if (globalUnlock) return Result.failure(IllegalArgumentException("已取消娱乐时长兑换"))
-        val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
-        return rewards.redeemCustomReward(title, cost, false, durationMinutes, dayKey, idempotencyKey, nowMs)
-    }
-
     override fun dismiss() = mutate { b, _ -> b.copy(finish = null) }
-    override fun goals(edit: (Goals) -> Goals) = mutate { b, now ->
-        b.copy(data = b.data.copy(settings = edit(b.data.settings).copy(updatedAt = maxOf(now, b.data.settings.updatedAt + 1))))
-    }
     override fun preferences(edit: (Preferences) -> Preferences) {
         mutate { b, now ->
             val p = edit(b.prefs)
@@ -243,16 +215,6 @@ internal class FocusRepository(
         b.copy(measured = b.measured + (key to updated),
             passes = if (giveUp) b.passes - pkg else b.passes,
             data = if (b.prefs.share) b.data.withDay(report(updated, b.prefs)) else b.data)
-    }.also {
-        val dayKey = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
-            .atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        if (giveUp) rewards.awardActiveStopScrolling(dayKey)
-    }
-
-    /** Explicit completion of a distraction recovery action. */
-    fun recordFocusReturn(nowMs: Long = System.currentTimeMillis()) {
-        val dayKey = java.time.Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        rewards.awardFocusReturn(dayKey, nowMs)
     }
 
     private fun FocusData.withDay(v: PhoneDay) = copy(days = (days.filterNot { it.day == v.day } + v).sortedBy { it.day })
@@ -292,21 +254,13 @@ internal class FocusRepository(
         val closed = r != null && r.endedAt != null && handled?.let {
             it.id == r.id && it.endedAt == null
         } == true
-        // Record the terminal state before any side effect. Paid IDs in the ledger cover crash recovery.
-        save(next)
-        val known = rewards.data.value.ledger.filter { it.id.startsWith("focus-v1:") }.associate { it.id to it.pointsDelta }
-        val paid = next.paid + known
-        val autoSince = rewards.data.value.pointsRules.autoSince
-        val grants = if (autoSince in 1L..now) next.localData().awards(now, paid, autoSince) else emptyMap()
-        val awarded = if (grants.isEmpty()) emptyMap() else rewards.applyEvents(grants.map { (key, value) ->
-            PointEvent("", key.split(':')[1], awardTitle(key), value, true, source = key,
-                onceIncludingRevoked = true, stableId = key)
-        }, now).entries.associate { it.id to it.pointsDelta }
-        val finish = if (closed && !r.resting && now - r.endedAt < 300_000) {
-            val earned = rewards.data.value.ledger.filter { it.revokedAt == null }.associate { it.id to it.pointsDelta }
-            Finish(r.id, data.earnedIn(r, earned), now)
-        } else next.finish
-        next = next.copy(paid = paid + awarded, finish = finish)
+        if (next.taskRoundId != null && next.taskRoundId != active?.id) {
+            next = next.copy(taskRoundId = null, taskId = null)
+        }
+        // Persist the terminal round and its neutral summary together, including after a restart.
+        if (closed && !r.resting && now - r.endedAt < 300_000) {
+            next = next.copy(finish = Finish(r.id, 0, now))
+        }
         save(next)
         cloud?.watchFocus(active != null)
         val newOperation = handled != r
