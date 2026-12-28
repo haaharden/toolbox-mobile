@@ -17,19 +17,23 @@ private const val BOOT = """
   window.addEventListener("DOMContentLoaded", () => {
     const retry = document.getElementById("retry")
     retry.onclick = () => location.reload()
-    setTimeout(() => { retry.hidden = false }, 20000)
+    setTimeout(() => {
+      if (!document.getElementById("startup").hidden) {
+        retry.hidden = false
+        const label = document.getElementById("loading")
+        if (!label.textContent) label.textContent = "启动时间较长，可重新载入"
+      }
+    }, 15000)
   })
   const pending = new Map()
-  window.toolbox = Object.freeze({
-    invoke(method, payload = {}) {
-      return new Promise((resolve, reject) => {
-        const id = ++counter
-        pending.set(id, {resolve, reject})
-        try { NativeWorkspace.invoke(id, method, JSON.stringify(method === "save" ? payload.state : payload)) }
-        catch (error) { pending.delete(id); reject(error) }
-      })
-    }
-  })
+  function invoke(method, payload = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++counter
+      pending.set(id, {resolve, reject})
+      try { NativeWorkspace.invoke(id, method, JSON.stringify(method === "save" ? payload.state : payload)) }
+      catch (error) { pending.delete(id); reject(error) }
+    })
+  }
   window.toolboxResult = (id, success) => {
     const callback = pending.get(id)
     if (!callback) return
@@ -40,12 +44,32 @@ private const val BOOT = """
       else callback.reject(new Error(value))
     } catch (error) { callback.reject(error) }
   }
+  // Begin the bridge transfer while the deferred bundles are still loading.
+  const initial = new Map(["load", "status"].map(method => {
+    const request = invoke(method)
+    request.catch(() => {})
+    return [method, request]
+  }))
+  window.toolbox = Object.freeze({
+    invoke(method, payload = {}) {
+      const early = initial.get(method)
+      if (!early) return invoke(method, payload)
+      initial.delete(method)
+      return early
+    }
+  })
 })()
 """
+
+private fun ToolboxApplication.loadWorkspacePage() = storage.loadForPage { state ->
+    runCatching { alarms.update(state, force = true) }
+        .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
+}
 
 /** Only IDs cross the JS evaluation boundary. Responses are data, never evaluated as code. */
 private class WorkspaceBridge(
     private val app: ToolboxApplication, private val activity: ToolboxActivity, private val view: WebView,
+    private var initial: Deferred<Result<String>>?,
 ) {
     private val responses = ConcurrentHashMap<Int, String>()
 
@@ -56,7 +80,11 @@ private class WorkspaceBridge(
         val local = method in setOf("load", "legacy", "legacyFile", "save")
         val work: suspend CoroutineScope.() -> Unit = {
             val result = runCatching {
-                if (method == "save") {
+                if (method == "load") {
+                    val request = initial
+                    initial = null
+                    request?.await()?.getOrThrow() ?: app.loadWorkspacePage()
+                } else if (method == "save") {
                     app.storage.saveFromPage(payload) { value ->
                         runCatching { app.alarms.update(value) }
                             .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
@@ -98,14 +126,11 @@ private class WorkspaceBridge(
     }
 
     private suspend fun execute(method: String, args: JsonObject): JsonElement = when (method) {
-        "load" -> app.storage.load()?.also { state ->
-            runCatching { app.alarms.update(state, force = true) }
-                .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
-        } ?: JsonNull
         "alarmAccess" -> JsonPrimitive(app.alarms.access())
         "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }
+        "startupError" -> withContext(Dispatchers.Main) { activity.presentWorkspace(view); JsonPrimitive(true) }
         "ready" -> {
-            withContext(Dispatchers.Main) { activity.pageVisible(); activity.sendBadge() }
+            withContext(Dispatchers.Main) { activity.presentWorkspace(view); activity.sendBadge() }
             val height = args["height"]?.jsonPrimitive?.intOrNull
             val content = args["content"]?.jsonPrimitive?.intOrNull
             android.util.Log.i("ToolboxBoot", "ready height=$height content=$content")
@@ -151,7 +176,13 @@ internal fun workspaceAsset(url: String): String? {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplication) = WebView(activity).apply {
+internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplication): WebView {
+    val initial = app.localIo.async { runCatching { app.loadWorkspacePage() } }
+    return buildWorkspaceView(activity, app, initial)
+}
+
+private fun buildWorkspaceView(activity: ToolboxActivity, app: ToolboxApplication, initial: Deferred<Result<String>>) = WebView(activity).apply {
+    setBackgroundColor(android.graphics.Color.TRANSPARENT)
     layoutParams = android.view.ViewGroup.LayoutParams(
         android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
     )
@@ -168,9 +199,6 @@ internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicat
         setSupportMultipleWindows(false)
     }
     webViewClient = object : WebViewClient() {
-        override fun onPageCommitVisible(view: WebView, url: String) {
-            if (url == ORIGIN + "index.html") activity.pageVisible()
-        }
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
             !request.isForMainFrame || request.url.toString() != ORIGIN + "index.html"
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
@@ -203,6 +231,6 @@ internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicat
         override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams) =
             activity.chooseFiles(callback, params)
     }
-    addJavascriptInterface(WorkspaceBridge(app, activity, this), "NativeWorkspace")
+    addJavascriptInterface(WorkspaceBridge(app, activity, this, initial), "NativeWorkspace")
     loadUrl(ORIGIN + "index.html")
 }

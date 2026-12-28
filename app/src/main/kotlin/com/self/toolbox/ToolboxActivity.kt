@@ -4,7 +4,10 @@ import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.ViewTreeObserver
+import androidx.lifecycle.lifecycleScope
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -17,8 +20,6 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,9 +39,52 @@ class ToolboxActivity : ComponentActivity() {
             else -> ToolboxThemeMode.SYSTEM
         }
     }
-    private var loading by mutableStateOf(true)
     private var newVersion = false
-    internal fun pageVisible() { loading = false }
+    private var waitingForFrame = true
+    private var releaseLaunch: (() -> Unit)? = null
+
+    // Keep Android's existing launch surface until WebView can draw actual content.
+    // Page commit alone only means that the empty HTML shell has arrived.
+    private fun holdLaunchSurface() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (!waitingForFrame) splash.remove()
+                else releaseLaunch = {
+                    if (isDestroyed || isFinishing) splash.remove()
+                    else splash.animate().alpha(0f).setDuration(100L).withEndAction { splash.remove() }.start()
+                }
+            }
+        } else {
+            val root = window.decorView
+            val gate = ViewTreeObserver.OnPreDrawListener { !waitingForFrame }
+            root.viewTreeObserver.addOnPreDrawListener(gate)
+            releaseLaunch = {
+                if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(gate)
+                root.invalidate()
+            }
+        }
+        // If the renderer fails before reporting ready, never trap the recovery UI.
+        lifecycleScope.launch { delay(10000); revealWorkspace() }
+    }
+
+    private fun revealWorkspace() {
+        if (!waitingForFrame) return
+        waitingForFrame = false
+        android.util.Log.i("ToolboxBoot", "launch surface released")
+        releaseLaunch?.invoke()
+        releaseLaunch = null
+    }
+
+    internal fun presentWorkspace(view: WebView) {
+        if (!waitingForFrame || view !== web || isDestroyed) return
+        // The page signals from requestAnimationFrame after restoring its content.
+        // An opaque system splash can suppress WebView visual-state callbacks.
+        // Hand over on the next window frame without waiting for an obscured draw.
+        window.decorView.postOnAnimation {
+            if (!isDestroyed && web === view) revealWorkspace()
+        }
+    }
+
     internal fun sendBadge() = updateBadge(newVersion)
     internal fun updateBadge(visible: Boolean) {
         newVersion = visible
@@ -141,22 +185,16 @@ class ToolboxActivity : ComponentActivity() {
             setContent { ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) { RecoveryScreen(this, app.recovery) } }
             return
         }
+        holdLaunchSurface()
+        val workspace = createWorkspaceView(this, app).also { web = it }
         setContent {
             ToolboxTheme(themeMode = workspaceTheme) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
-                            factory = { createWorkspaceView(this@ToolboxActivity, app).also { web = it } },
+                            factory = { workspace },
                         )
-                        if (loading) {
-                            Surface(Modifier.fillMaxSize()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                            }
-                            LaunchedEffect(Unit) { delay(8000); pageVisible() }
-                        }
                         BackHandler(enabled = !updates) {
                             val page = web ?: return@BackHandler
                             page.evaluateJavascript("Boolean(window.toolboxBack && window.toolboxBack())") { handled ->
@@ -181,6 +219,7 @@ class ToolboxActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        revealWorkspace()
         pendingIntentResult?.cancel()
         pendingFiles?.onReceiveValue(null)
         pendingFiles = null

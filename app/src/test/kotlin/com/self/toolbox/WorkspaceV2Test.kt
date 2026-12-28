@@ -10,6 +10,27 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class WorkspaceV2Test {
+    @Test fun startupReadsValidatedOriginalTextAndCanRetryAfterAnError() {
+        val files = temp.newFolder()
+        val store = WorkspaceStorage(files, temp.newFolder())
+        assertEquals("null", store.loadForPage { fail("unexpected initial data") })
+        val file = File(files, "phone-todo-data/workspace-v2/state.json")
+        file.parentFile!!.mkdirs()
+        for (bad in listOf("broken", """{"schema":2}""")) {
+            file.writeText(bad)
+            assertTrue(runCatching { store.loadForPage {} }.isFailure)
+            assertEquals(bad, file.readText())
+        }
+        val text = """{ "schema":2,"todos":[],"folders":[],"notes":[{"title":"测试"}],"cloud":{"account":"test","notes":true} }"""
+        file.writeText(text)
+        var count = 0
+        assertEquals(text, store.loadForPage { count = it.getValue("notes").jsonArray.size })
+        assertEquals(1, count)
+        assertTrue(store.permits("test","notes"))
+        file.writeText(text.replace("测试","第二次"))
+        assertTrue(store.loadForPage {}.contains("第二次"))
+    }
+
     @Test fun weeklySkipsSundayAndMonthlyKeepsItsAnchor() {
         fun dates(kind: String, day: String): List<String> {
             val doc = wire.parseToJsonElement("""{"todos":[{"id":"a","text":"t","day":"$day","time":"09:00","deleted":false,"done":false,"cycle":{"kind":"$kind","interval":1,"anchor":"$day","weekdays":[1,2,3,4,5,6]}}]}""").jsonObject

@@ -37,10 +37,24 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     @Volatile private var choice: JsonObject? = null
 
-    fun load(): JsonObject? {
-        val data = if (regular(state)) json(state.readBytes()).checkedWorkspace() else null
-        choice = data?.get("cloud") as? JsonObject
-        return data
+    private fun readWorkspace(): Pair<String, JsonObject>? {
+        if (!regular(state)) {
+            choice = null
+            return null
+        }
+        val text = state.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val data = Json.parseToJsonElement(text).jsonObject.checkedWorkspace()
+        choice = data["cloud"] as? JsonObject
+        return text to data
+    }
+
+    fun load(): JsonObject? = readWorkspace()?.second
+
+    // Forward the validated UTF-8 document without serializing the images a second time.
+    fun loadForPage(onLoaded: (JsonObject) -> Unit): String {
+        val (text, data) = readWorkspace() ?: return "null"
+        onLoaded(data)
+        return text
     }
 
     fun permits(account: String, scope: String): Boolean {

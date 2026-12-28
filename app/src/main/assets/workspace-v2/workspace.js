@@ -1397,6 +1397,7 @@
   }
   async function start() {
     const platform=window.NativeWorkspace?'android':'windows'
+    if(platform==='windows') stage('正在打开本机记录…')
     const [data,statusInfo]=await Promise.all([call('load'),call('status').catch(()=>({account:null,platform}))])
     host={platform,...statusInfo}
     db=M.open(data)
@@ -1434,5 +1435,6 @@
     startup.hidden=false
     stage(e?.message || '工作区未能载入，原有记录仍在本机')
     $('retry').hidden=false
+    if(window.NativeWorkspace) call('startupError').catch(()=>{})
   })
 })()
