@@ -77,7 +77,7 @@ private class WorkspaceBridge(
 
     @JavascriptInterface fun invoke(id: Int, method: String, payload: String) {
         if (id <= 0 || app.recovery.maintenance) return
-        val local = method in setOf("load", "legacy", "legacyFile", "save")
+        val local = method in setOf("load", "legacy", "legacyFile", "save", "beforeShare")
         val work: suspend CoroutineScope.() -> Unit = {
             val result = runCatching {
                 if (method == "load") {
@@ -134,6 +134,10 @@ private class WorkspaceBridge(
             val height = args["height"]?.jsonPrimitive?.intOrNull
             val content = args["content"]?.jsonPrimitive?.intOrNull
             android.util.Log.i("ToolboxBoot", "ready height=$height content=$content")
+            JsonPrimitive(true)
+        }
+        "beforeShare" -> {
+            app.storage.protectBeforeRestore()
             JsonPrimitive(true)
         }
         "legacy" -> {

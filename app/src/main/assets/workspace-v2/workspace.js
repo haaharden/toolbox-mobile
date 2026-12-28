@@ -73,7 +73,7 @@
     const b=$('cloud')
     b.title=syncLabel()
     b.setAttribute('aria-label','云同步 · '+b.title)
-    b.classList.toggle('badge',!!syncError || !!saveError)
+    b.classList.toggle('badge',!!syncError || !!saveError || (activeScope('todos') && db.todos.some(r=>r.local)))
     b.classList.toggle('spinning',syncBusy)
     b.innerHTML=icon(syncBusy?'rotate':'cloud',17)
   }
@@ -543,8 +543,10 @@
     if(syncError) return '部分内容未同步'
     if(!host.account) return '未连接 Google Drive'
     if(!scopes().length) return '未开启同步'
-    const times=scopes().map(s=>Number(db.cloud[s+'At'])||0)
-    return times.every(Boolean)?'上次同步 '+date(Math.min(...times)):'等待首次同步'
+    if(activeScope('todos') && db.todos.some(r=>r.local)) return '有待办仅在本机'
+    if(activeScope('notes') && (db.notes.some(r=>r.local)||db.folders.some(r=>r.local))) return '有笔记资料仅在本机'
+    const times=scopes().map(s=>Number(db.cloud[s+'VerifiedAt'])||0)
+    return times.every(Boolean)?'上次核对 '+date(Math.min(...times)):'等待云端核对'
   }
   function refreshPanel() {
     status()
@@ -572,10 +574,23 @@
     if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。未开启的内容只保存在本机。</p>'+
       command('login',serviceBusy?'连接中…':'连接 Google Drive',true,!!serviceBusy)+'</div>'
     const busy=syncBusy || !!serviceBusy
-    const line=(key,label)=>toggle(key,label,syncIssues[key] || (!activeScope(key)?'仅保存在本机':db.cloud[key+'At']?'上次成功 '+date(db.cloud[key+'At']):'等待首次同步'),activeScope(key),busy)
+    const line=(key,label)=>{
+      const on=activeScope(key), {local,shared,pending,privateFolders}=M.scopeStats(db,key)
+      const at=db.cloud[key+'VerifiedAt']
+      const counts=key==='todos'?shared+' 条参与同步'+(shared?'（未完成 '+pending+'）':''):shared+' 篇参与同步'
+      const excluded=local||privateFolders?' · 仅本机 '+local+(privateFolders?' 篇、'+privateFolders+' 个文件夹':''):''
+      const hint=!on?'仅保存在本机':counts+excluded
+      const result=on && (syncIssues[key] || (shared ? (at?'上次核对 '+date(at):'等待云端核对') : ''))
+      const include=key==='todos' && local && on
+      return '<div class="sync-scope">'+toggle(key,label,hint,on,busy)+
+        (result?'<small class="'+(syncIssues[key]?'danger':'')+'">'+esc(result)+'</small>':'')+
+        (include?'<div class="sync-import"><strong>'+local+' 条待办仅在此设备</strong>'+
+          '<small>允许后会将本机待办（含旧版遮挡内容）与当前账号的云端待办合并。笔记保持原设置。另一台设备若有此提示，也需点一次。</small>'+
+          command('includeTodos',serviceBusy==='share'?'正在备份…':'备份并同步这 '+local+' 条待办',true,busy)+'</div>':'')+'</div>'
+    }
     return '<div class="pref-list">'+item(esc(host.email||'Google Drive'),'账号核对码 '+host.account.slice(0,10),command('disconnect','断开',false,busy))+'</div>'+
       '<h3>同步内容</h3><div class="pref-list">'+line('todos','待办')+line('notes','笔记')+'</div>'+
-      '<p class="quiet">开启后会合并本机和云端内容。标为「仅留在本机」的记录不会上传。</p>'+
+      '<p class="quiet">两台设备的账号核对码应一致。仅本机记录不会自动上传。</p>'+
       '<div class="sync-footer"><span role="status">'+esc(syncLabel())+'</span>'+command('sync',syncBusy?'同步中…':syncError?'重试同步':'立即同步',true,busy||!scopes().length)+'</div>'
   }
   function storagePage() {
@@ -706,7 +721,7 @@
     clearTimeout(syncTimer)
     if(activeScope('todos') || activeScope('notes')) syncTimer=setTimeout(()=>run(()=>sync(false)),ms)
   }
-  async function sync(manual) {
+  async function sync(manual,only) {
     if(syncBusy || frozen || reading || installing || serviceBusy) {
       if(!manual) scheduleSync(3500)
       return
@@ -715,14 +730,13 @@
       if(!document.hidden) scheduleSync(8000)
       return
     }
-    const scopes=['todos','notes'].filter(activeScope)
+    const scopes=['todos','notes'].filter(key=>activeScope(key) && (!only || only===key))
     if(!scopes.length) {
       if(manual) toast('请先选择同步栏目')
       return
     }
     syncBusy=true
-    const errors=[]
-    syncIssues={}
+    for(const key of scopes) delete syncIssues[key]
     refreshPanel()
     try {
       for(const scope of scopes) {
@@ -734,7 +748,7 @@
           const heads=await call('pull',request)
           if(!activeScope(scope) || host.account!==request.account || frozen) return
           // Keep editing uninterrupted while the network is in flight.
-          if(dialog.open && !inPanel()) {scheduleSync(8000);return}
+          if(dialog.open && !inPanel()) {scheduleSync(8000);throw Error('操作结束后自动重试')}
           const before=M.project(db,scope)
           const next=M.merge(db,scope,heads)
           const projected=M.project(next,scope)
@@ -744,7 +758,7 @@
             // A purely local change can still be published with the caret in place.
             if(document.activeElement?.closest(scope==='notes'?'#page':'.task')) {
               scheduleSync(8000)
-              continue
+              throw Error('编辑结束后自动重试')
             }
             const top=$('paper').scrollTop
             db=next
@@ -757,20 +771,33 @@
             } else renderTasks()
             await flush()
           }
-          if((heads.length!==1 || JSON.stringify(heads[0])!==json) &&
-            (heads.length || (projected.todos?.length || projected.notes?.length || projected.folders?.length)))
+          if(!M.matchesRemote(projected,heads)) {
             await call('push',{...request,state:projected})
-          db.cloud[scope+'At']=Date.now()
+            syncStep=scope==='todos'?'正在核对云端待办…':'正在核对云端笔记…'
+            refreshPanel()
+            const confirmed=await call('pull',request)
+            if(!M.matchesRemote(projected,confirmed)) {
+              scheduleSync(8000)
+              throw Error('云端版本尚未一致，将自动重试')
+            }
+          }
+          if(!activeScope(scope) || host.account!==request.account || frozen) return
+          if(json!==JSON.stringify(M.project(db,scope))) {
+            scheduleSync(3500)
+            throw Error('本机有新修改，将自动重试')
+          }
+          db.cloud[scope+'VerifiedAt']=Date.now()
           change(false)
-        } catch(e) {syncIssues[scope]=e.message||String(e);errors.push((scope==='todos'?'待办':'笔记')+' · '+(e?.message || e))}
+          await flush()
+        } catch(e) {syncIssues[scope]=e?.message||String(e)}
       }
-      syncError=errors.join('。')
-      if(manual && !inPanel()) toast(syncError?'同步未完成，请查看云同步':'同步完成')
     } finally {
+      syncError=Object.values(syncIssues).join('。')
       syncBusy=false
       syncStep=''
       refreshPanel()
     }
+    if(manual && !inPanel()) toast(syncError?'同步未完成，请查看云同步':syncLabel())
   }
   const oldGroups={todo:'待办、规划与思考',habits:'习惯与回顾',articles:'文章',meals:'餐照',diet:'饮食手册',symptoms:'症状记录',focus:'专注历史'}
   function chooseCloud() {
@@ -905,6 +932,25 @@
       serviceError=e.message
     } finally {serviceBusy='';refreshPanel()}
   }
+  async function shareLocal(scope) {
+    if(syncBusy || serviceBusy || reading || frozen || installing) return
+    serviceBusy='share'
+    serviceError=feedback=''
+    refreshPanel()
+    try {
+      await flush()
+      if(await call('beforeShare')!==true) throw Error('未能创建本机备份')
+      M.includeLocal(db,scope)
+      change(false)
+      await flush()
+    } finally {
+      serviceBusy=''
+      refreshPanel()
+    }
+    if(!inPanel()) dialog.close()
+    if(activeScope(scope)) await sync(true,scope)
+    else toast('已更改同步范围')
+  }
   let restoreDraft=null
   async function action(act,value,target) {
     const n=current()
@@ -958,11 +1004,12 @@
         return
       case 'allow':
         ask('确认更改范围','已允许同步的记录在连接并启用对应栏目后会上传到 Google Drive。','allowConfirmed','允许同步',value);return
+      case 'includeTodos':
+        if(activeScope('todos') && db.todos.some(r=>r.local)) await shareLocal('todos')
+        return
       case 'allowConfirmed':
-        for(const row of (value==='todos'?db.todos:db.notes.concat(db.folders))) {
-          if(row.local) {row.local=false;touch(row)}
-        }
-        dialog.close();change();toast('已更改同步范围');return
+        await shareLocal(value)
+        return
       case 'undo': $('toast').hidden=true;undo?.();undo=null;return
       case 'taskMenu': pickDate(task); return
       case 'quickTime':
@@ -1278,6 +1325,7 @@
       if(['notes','todos'].includes(key)) {
         if(syncBusy || serviceBusy || !host.account) return
         if(db.cloud.account!==host.account) db.cloud={account:host.account}
+        delete db.cloud[key+'VerifiedAt']
         db.cloud[key]=e.target.checked
         change(false);await flush()
         if(db.cloud[key]) await sync(true)

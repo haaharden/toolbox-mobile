@@ -202,6 +202,11 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 .feature svg,.release-head>svg { color:var(--accent) }
 #control .feature h3 { font-size:20px; color:var(--text); margin-top:10px }
 #control .feature p { color:var(--muted); margin:12px auto 24px; max-width:280px }
+#control .sync-scope { padding-bottom:12px }
+#control .sync-scope+.sync-scope { border-top:1px solid var(--line) }
+#control .sync-scope .pref-line { padding-bottom:3px }
+#control .sync-import { background:var(--well); border-radius:10px; padding:12px 14px; margin-top:12px; font-size:14px }
+#control .sync-import small { display:block; line-height:1.6; margin:5px 0 10px }
 #control .sync-footer { margin-top:20px; font-size:13px; color:var(--muted) }
 #control .release-head { justify-content:flex-start; margin:14px 0 22px; font-size:18px }
 #control .release-head>svg { background:var(--tint); padding:11px; width:54px; height:54px; border-radius:14px }

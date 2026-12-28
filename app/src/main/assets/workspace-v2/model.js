@@ -277,6 +277,32 @@
     for (const k of keys(scope)) payload[k] = state[k].filter(r=>!r.local).map(r=>portable(k,r)).sort(byId)
     return payload
   }
+  function scopeStats(state,scope) {
+    let local=0, shared=0, pending=0
+    for(const r of state[scope]) {
+      if(r.local) local++
+      else if(!r.deleted) {
+        shared++
+        if(scope==='todos' && !r.done) pending++
+      }
+    }
+    const privateFolders=scope==='notes'?state.folders.filter(r=>r.local).length:0
+    return {local,shared,pending,privateFolders}
+  }
+  // Sharing a migration is a visibility decision, never a new edit. A stale
+  // copy must not win over a completion or deletion just because it joined last.
+  function includeLocal(state,scope) {
+    for(const k of keys(scope)) for(const row of state[k]) if(row.local) row.local=false
+    delete state.cloud[scope+'VerifiedAt']
+  }
+  function matchesRemote(payload,heads) {
+    const fields=keys(payload.scope)
+    if(!heads.length) return fields.every(k=>!payload[k].length)
+    if(heads.length!==1) return false
+    const [remote]=heads
+    check(remote?.schema===2 && remote.scope===payload.scope)
+    return fields.every(k=>JSON.stringify(payload[k])===JSON.stringify(records(k,remote[k],false).sort(byId)))
+  }
   const ahead = (a,b) => Object.keys(a).some(k=>a[k] > (b[k] || 0))
   const compare = (a,b) => Number(a.deleted)-Number(b.deleted) || a.updated-b.updated ||
     (JSON.stringify(a) > JSON.stringify(b) ? 1 : -1)
@@ -302,7 +328,9 @@
     const x = ahead(a.clock,b.clock), y = ahead(b.clock,a.clock)
     if (x !== y) return x ? a : b
     if (JSON.stringify(a) === JSON.stringify(b)) return a
-    const [winner,other] = compare(a,b)>0 ? [a,b] : [b,a]
+    const completed = type==='todos' && !Object.keys(a.clock).length && !Object.keys(b.clock).length &&
+      a.deleted===b.deleted ? Math.max(a.updated,a.doneAt||0)-Math.max(b.updated,b.doneAt||0) : 0
+    const [winner,other] = (completed || compare(a,b))>0 ? [a,b] : [b,a]
     for (const [actor,n] of Object.entries(other.clock)) winner.clock[actor] = Math.max(winner.clock[actor]||0,n)
     if (type === 'notes') {
       for (const r of [...other.history,other]) addHistory(winner,r)
@@ -321,7 +349,7 @@
         for (const r of records(type,remote[type],false)) {
           const mine = map.get(r.id)
           // A private legacy copy can only participate after explicit local release.
-          if (mine?.local) throw Error('云端存在同源的本机记录。请核对迁移范围后重试')
+          if (mine?.local) throw Error(type==='todos'?'云端有同一条待办，请先将本机待办纳入同步':'云端有同源笔记，请先在本机数据中核对同步范围')
           map.set(r.id,mine ? resolve(type,mine,r) : r)
         }
       }
@@ -453,5 +481,5 @@
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
     return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
 })()
