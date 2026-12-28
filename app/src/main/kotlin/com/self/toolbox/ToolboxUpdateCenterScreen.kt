@@ -94,7 +94,7 @@ fun ToolboxUpdateCenterScreen(
     var draft by rememberSaveable(repo) { mutableStateOf(repo) }
     val normalizedRepo = ToolboxUpdater.normalizeUpdateRepo(draft)
 
-    BackHandler(onBack = onBack)
+    BackHandler { if (!busy) onBack() else onToast("更新正在进行，请稍候") }
     Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
@@ -108,7 +108,7 @@ fun ToolboxUpdateCenterScreen(
                     ToolboxHeaderIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
-                        onClick = onBack,
+                        onClick = { if (!busy) onBack() else onToast("更新正在进行，请稍候") },
                     )
                     Text(
                         text = "应用更新",
@@ -158,7 +158,7 @@ fun ToolboxUpdateCenterScreen(
                                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                                 Text(
-                                    text = "更新应用时，所有内置插件会一起升级",
+                                    text = "安装前将校验安装包并备份本机资料",
                                     style = type.bodySmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -169,7 +169,7 @@ fun ToolboxUpdateCenterScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("版本说明", style = type.titleSmall, color = colors.onSurface)
                                     Text(
-                                        text = newer.releaseNotes.take(2_000),
+                                        text = newer.releaseNotes.replace(Regex("(?m)^#{1,6} +"), "").replace("**", "").take(4_000),
                                         style = type.bodyMedium,
                                         color = colors.onSurfaceVariant,
                                         maxLines = 10,

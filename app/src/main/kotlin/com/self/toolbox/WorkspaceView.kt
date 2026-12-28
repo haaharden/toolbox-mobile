@@ -105,6 +105,7 @@ private class WorkspaceBridge(
         "alarmAccess" -> JsonPrimitive(app.alarms.access())
         "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }
         "ready" -> {
+            withContext(Dispatchers.Main) { activity.pageVisible(); activity.sendBadge() }
             val height = args["height"]?.jsonPrimitive?.intOrNull
             val content = args["content"]?.jsonPrimitive?.intOrNull
             android.util.Log.i("ToolboxBoot", "ready height=$height content=$content")
@@ -138,6 +139,7 @@ private class WorkspaceBridge(
         "login" -> activity.connect()
         "logout" -> app.cloud.logout()
         "pull", "push" -> app.cloud.transfer(method, args)
+        "theme" -> withContext(Dispatchers.Main) { activity.applyTheme(args.str("mode")); JsonPrimitive(true) }
         "updates" -> withContext(Dispatchers.Main) { activity.showUpdates(); JsonPrimitive(true) }
         else -> throw IllegalArgumentException()
     }
@@ -166,6 +168,9 @@ internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicat
         setSupportMultipleWindows(false)
     }
     webViewClient = object : WebViewClient() {
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (url == ORIGIN + "index.html") activity.pageVisible()
+        }
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
             !request.isForMainFrame || request.url.toString() != ORIGIN + "index.html"
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {

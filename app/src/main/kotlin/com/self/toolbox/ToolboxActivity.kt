@@ -17,6 +17,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -28,6 +30,22 @@ import kotlinx.serialization.json.*
 class ToolboxActivity : ComponentActivity() {
     private val app get() = application as ToolboxApplication
     private var updates by mutableStateOf(false)
+    private var workspaceTheme by mutableStateOf(ToolboxThemeMode.SYSTEM)
+    internal fun applyTheme(mode: String) {
+        workspaceTheme = when (mode) {
+            "light" -> ToolboxThemeMode.LIGHT
+            "dark" -> ToolboxThemeMode.DARK
+            else -> ToolboxThemeMode.SYSTEM
+        }
+    }
+    private var loading by mutableStateOf(true)
+    private var newVersion = false
+    internal fun pageVisible() { loading = false }
+    internal fun sendBadge() = updateBadge(newVersion)
+    internal fun updateBadge(visible: Boolean) {
+        newVersion = visible
+        web?.evaluateJavascript("window.toolboxUpdateAvailable?.($visible)", null)
+    }
     private var web: WebView? = null
     private var pendingIntentResult: CompletableDeferred<Intent?>? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
@@ -124,20 +142,28 @@ class ToolboxActivity : ComponentActivity() {
             return
         }
         setContent {
-            ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) {
+            ToolboxTheme(themeMode = workspaceTheme) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
                             factory = { createWorkspaceView(this@ToolboxActivity, app).also { web = it } },
                         )
+                        if (loading) {
+                            Surface(Modifier.fillMaxSize()) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                            LaunchedEffect(Unit) { delay(8000); pageVisible() }
+                        }
                         BackHandler(enabled = !updates) {
                             val page = web ?: return@BackHandler
                             page.evaluateJavascript("Boolean(window.toolboxBack && window.toolboxBack())") { handled ->
                                 if (handled != "true" && !isFinishing) moveTaskToBack(true)
                             }
                         }
-                        if (updates) UpdateCenter(app) { updates = false }
+                        UpdateCenter(app, updates) { updates = false }
                     }
                 }
             }
@@ -164,23 +190,31 @@ class ToolboxActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun ToolboxActivity.UpdateCenter(app: ToolboxApplication, close: () -> Unit) {
+@Composable private fun ToolboxActivity.UpdateCenter(app: ToolboxApplication, visible: Boolean, close: () -> Unit) {
     val settings by app.settingsStore.settings.collectAsState()
     val repo = settings.githubUpdateRepo
     var latest by remember(repo) { mutableStateOf<ToolboxReleaseInfo?>(null) }
     var error by remember(repo) { mutableStateOf<String?>(null) }
-    var checking by remember(repo) { mutableStateOf(true) }
+    var checking by remember(repo) { mutableStateOf(false) }
     var request by remember(repo) { mutableIntStateOf(0) }
+    var checkedAt by remember(repo) { mutableLongStateOf(0L) }
+    LaunchedEffect(repo, visible) {
+        if (!visible) delay(4000)
+        if (!checking && (System.currentTimeMillis() - checkedAt > 900_000L || (visible && error != null))) request++
+    }
     LaunchedEffect(repo, request) {
+        if (request == 0) { updateBadge(false); return@LaunchedEffect }
         checking = true
         error = null
         try {
             ToolboxUpdater.checkLatestRelease(repo).fold(
-                onSuccess = { latest = it },
+                onSuccess = { latest = it; updateBadge(it?.isNewer == true) },
                 onFailure = { error = it.message ?: "无法检查更新" },
             )
+            checkedAt = System.currentTimeMillis()
         } finally { checking = false }
     }
+    if (!visible) return
     Surface(Modifier.fillMaxSize()) {
         ToolboxUpdateCenterScreen(
             services = app.services, repo = repo, release = latest, checking = checking, checkError = error,

@@ -6,6 +6,12 @@
   const actor = M.id()
   const call = (method,payload={}) => window.toolbox.invoke(method,payload)
   const paths = {
+    expand:'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
+    shrink:'M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6',
+    restore:'M8 8V4h12v12h-4M4 8h12v12H4z',
+    cloud:'M6 18a5 5 0 1 1 .5-10 6 6 0 0 1 11.5 2 4 4 0 0 1 0 8z',
+    box:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+    rotate:'M3 12a9 9 0 1 1 3 7M3 5v7h7',
     file:'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5',
     book:'M12 6Q6 3 2 5v14q5-2 10 1 5-3 10-1V5q-4-2-10 1v14',
     folderOpen:'M3 18V5h7l2 2h8v3M3 19l2-9h17l-3 9z',
@@ -64,6 +70,12 @@
   function status() {
     $('status').textContent=saveError?'保存失败':syncError?'同步暂停':persisted<version?'保存中…':syncBusy?'正在同步…':''
     $('status').title=saveError || syncError
+    const b=$('cloud')
+    b.title=syncLabel()
+    b.setAttribute('aria-label','云同步 · '+b.title)
+    b.classList.toggle('badge',!!syncError || !!saveError)
+    b.classList.toggle('spinning',syncBusy)
+    b.innerHTML=icon(syncBusy?'rotate':'cloud',17)
   }
   function change(data=true) {
     version++
@@ -95,6 +107,7 @@
   function theme() {
     const p=db.prefs, root=document.documentElement
     root.dataset.theme=p.theme==='dark' || (p.theme!=='light' && systemDark.matches)?'dark':'light'
+    if(window.NativeWorkspace) call('theme',{mode:p.theme||'system'}).catch(()=>{})
     root.style.setProperty('--body-size',([15,17,19,21].includes(p.size)?p.size:17)+'px')
     root.style.setProperty('--body-font',p.serif?'var(--serif)':'var(--sans)')
     root.style.setProperty('--measure',p.wide?'940px':'720px')
@@ -123,10 +136,12 @@
   }
   function updateAccess() {
     if(!window.NativeWorkspace) return
-    call('alarmAccess').then(access=>{
+    call('alarmAccess').then(value=>{
+      access=value || ''
       const btn=$('permission')
       btn.textContent=access==='notifications'?'开启通知，接收待办提醒':access==='exact'?'允许准时提醒，避免通知延迟':''
       btn.hidden=!btn.textContent
+      if(inPanel() && section==='general') settings(section,true)
     }).catch(()=>{})
   }
   function persistSchedule() {
@@ -506,27 +521,193 @@
   function checkbox(key,text,value,disabled=false) {
     return '<label>'+esc(text)+'<input type="checkbox" data-option="'+key+'" '+(value?'checked':'')+(disabled?' disabled':'')+'></label>'
   }
-  function settings() {
-    const account=host.account
-    modal('设置','<h3>外观</h3><div class="row">'+['system','light','dark'].map((k,i)=>
-      btn('theme',['跟随系统','浅色','深色'][i],'',k,(db.prefs.theme||'system')===k?'primary':'')).join('')+'</div>'+
-      '<h3>Google Drive</h3>'+(account?
-        '<p class="quiet">'+esc(host.email || '已连接')+'　核对码 '+esc(account.slice(0,10))+'</p>'+
-        checkbox('todos','同步待办',activeScope('todos'),syncBusy)+checkbox('notes','同步笔记',activeScope('notes'),syncBusy)+
-        '<p class="quiet">只合并已开启的栏目。迁入的旧记录默认仅留在本机。</p>'+
-        (syncError?'<p class="danger">'+esc(syncError)+'</p>':'')+
-        '<div class="row">'+btn('sync',syncBusy?'同步中…':'立即同步')+btn('logout','断开账号')+'</div>':
-        choice('login','连接 Google Drive'))+
-      '<h3>本机数据</h3>'+(saveError?'<p class="danger">'+esc(saveError)+'</p>':'')+
-      choice('migration','整理旧版记录','folder')+choice('backup','导出完整备份','import')+choice('restore','从备份恢复','history')+
-      '<h3>Toolbox '+esc(host.version)+'</h3>'+choice('updates','检查更新'))
+  let prefs={}, section='', update={}, checking=false, installing=false, hasUpdate=false
+  let serviceBusy='', feedback='', serviceError='', syncStep='', syncIssues={}, access=''
+  const groups={general:['通用','settings'],cloud:['云同步','cloud'],storage:['本机数据','folder'],updates:['应用更新','box']}
+  const isWin=()=>host.platform==='windows'
+  const inPanel=()=>dialog.open && !!$('control')
+  const scopes=()=>['todos','notes'].filter(activeScope)
+  const checkingLabel=()=>checking?'正在检查…':hasUpdate?'有新版本':'当前版本 '+(host.version||'')
+  function badge(value) {
+    hasUpdate=!!value
+    const b=$('updates')
+    b.classList.toggle('badge',hasUpdate)
+    b.title=hasUpdate?'应用更新 · 发现新版本':'应用更新'
+    b.setAttribute('aria-label',b.title)
+    dialog.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate)
+  }
+  window.toolboxUpdateAvailable=badge
+  function syncLabel() {
+    if(saveError) return '本机保存失败'
+    if(syncBusy) return syncStep||'正在同步…'
+    if(syncError) return '部分内容未同步'
+    if(!host.account) return '未连接 Google Drive'
+    if(!scopes().length) return '未开启同步'
+    const times=scopes().map(s=>Number(db.cloud[s+'At'])||0)
+    return times.every(Boolean)?'上次同步 '+date(Math.min(...times)):'等待首次同步'
+  }
+  function refreshPanel() {
+    status()
+    if(inPanel()) settings(section,true)
+  }
+  function groupButton(key) {
+    const [label,i]=groups[key]
+    return '<button data-act="panel" data-value="'+key+'" class="section'+(key==='updates' && hasUpdate?' badge':'')+'" aria-current="'+(key===section)+'">'+icon(i,17)+label+
+      '<span class="fill"></span><small>'+esc(({general:({dark:'深色',light:'浅色'})[db.prefs.theme]||'跟随系统',cloud:syncLabel(),storage:'备份与恢复',updates:checkingLabel()})[key])+'</small>'+icon('next',15)+'</button>'
+  }
+  const item=(label,hint,control)=>'<div class="pref-line"><div><strong>'+label+'</strong>'+(hint?'<small>'+esc(hint)+'</small>':'')+'</div>'+control+'</div>'
+  const toggle=(key,title,hint,on,disabled)=>'<label class="pref-line"><span><strong>'+title+'</strong><small>'+esc(hint)+'</small></span><input role="switch" type="checkbox" data-option="'+key+'" '+(on?'checked ':'')+(disabled?'disabled':'')+'></label>'
+  const command=(act,label,primary=false,disabled=false)=>'<button data-act="'+act+'" class="'+(primary?'primary':'secondary')+'" '+(disabled?'disabled':'')+'>'+label+'</button>'
+  function generalPage() {
+    const themePicker='<div class="appearance">'+['system','light','dark'].map((key,i)=>
+      '<button data-act="theme" data-value="'+key+'" aria-pressed="'+((db.prefs.theme||'system')===key)+'">'+
+      '<i class="theme-sample '+key+'"><i></i></i>'+['跟随系统','浅色','深色'][i]+'</button>').join('')+'</div>'
+    return '<h3>外观</h3>'+themePicker+(isWin()?
+      '<h3>启动与快捷键</h3><div class="pref-list">'+toggle('auto','开机自启','登录 Windows 后启动 Toolbox',prefs.startOnLogin,!!serviceBusy)+
+      item('全局唤起',prefs.registered===false?'快捷键已被占用，请重新设置':'点击右侧后按下新的组合键','<button id="shortcut" class="secondary" aria-label="录制唤起快捷键">'+esc(prefs.accelerator||'设置快捷键')+'</button>')+
+      item('全屏','切换窗口与全屏模式','<kbd>F11</kbd>')+'</div>':
+      '<h3>待办提醒</h3><div class="pref-list">'+item('通知与闹钟',$('permission').textContent|| (access==='ready'?'已允许通知与准时提醒':'正在检查权限'),access==='ready'?icon('tick'):command('permission','去设置'))+'</div>')
+  }
+  function cloudPage() {
+    if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。未开启的内容只保存在本机。</p>'+
+      command('login',serviceBusy?'连接中…':'连接 Google Drive',true,!!serviceBusy)+'</div>'
+    const busy=syncBusy || !!serviceBusy
+    const line=(key,label)=>toggle(key,label,syncIssues[key] || (!activeScope(key)?'仅保存在本机':db.cloud[key+'At']?'上次成功 '+date(db.cloud[key+'At']):'等待首次同步'),activeScope(key),busy)
+    return '<div class="pref-list">'+item(esc(host.email||'Google Drive'),'账号核对码 '+host.account.slice(0,10),command('disconnect','断开',false,busy))+'</div>'+
+      '<h3>同步内容</h3><div class="pref-list">'+line('todos','待办')+line('notes','笔记')+'</div>'+
+      '<p class="quiet">开启后会合并本机和云端内容。标为「仅留在本机」的记录不会上传。</p>'+
+      '<div class="sync-footer"><span role="status">'+esc(syncLabel())+'</span>'+command('sync',syncBusy?'同步中…':syncError?'重试同步':'立即同步',true,busy||!scopes().length)+'</div>'
+  }
+  function storagePage() {
+    const busy=!!serviceBusy||syncBusy
+    return '<h3>备份与恢复</h3><div class="pref-list">'+
+      item('完整备份',db.prefs.backupAt?'上次导出 '+date(db.prefs.backupAt):'包含待办、笔记、附件和历史版本',command('backup',serviceBusy==='backup'?'导出中…':'导出备份',true,busy))+
+      item('从备份恢复','替换本机内容并暂停同步',command('restore','恢复…',false,busy))+'</div>'+
+      '<h3>资料管理</h3><div class="pref-list">'+item('整理旧版记录','查看迁移清单，补充未导入的资料',command('migration','查看',false,busy))+
+      (isWin()?item('本机资料目录','请勿在运行时修改数据文件',command('openData','打开目录')):'')+'</div>'
+  }
+  function updatePage() {
+    const u=update.host||{}, newer=u.isNewer
+    const headline=installing?'正在更新':checking?'正在检查更新…':newer?'发现新版本 '+u.latestVersion:u.error?'检查未完成':u.latestVersion?'已是最新版本':'检查应用更新'
+    const phase=({verify:'正在校验安装包',backup:'正在备份本机资料',launch:'正在启动安装程序'})[u.phase]
+    const mb=n=>(n/1048576).toFixed(1)+' MB'
+    const ratio=u.total?Math.min(100,Math.floor(100*u.received/u.total)):null
+    const progress=phase || (u.received?mb(u.received)+(u.total?' / '+mb(u.total)+' · '+ratio+'%':''):'正在连接下载服务…')
+    const note=u.notes?'<div class="release-copy">'+u.notes.slice(0,6500).split('\n').map(line=>{
+      const text=esc(line.replace(/^#+\s*/,'').replaceAll('**','').replace(/^[-*] /,'• '))
+      return !text.trim()?'':/^#/.test(line)?'<h3>'+text+'</h3>':'<p>'+text+'</p>'
+    }).join('')+'</div>':''
+    return '<div class="release-head">'+icon('box',28)+'<div><strong>'+esc(headline)+'</strong><small>Toolbox '+esc(host.version)+(update.checkedAt?'　检查于 '+date(update.checkedAt):'')+'</small></div></div>'+
+      (installing?'<div role="status">'+esc(progress)+'<progress max="100" '+(ratio!==null && !phase?'value="'+ratio+'"':'')+'></progress>'+(u.phase?'':command('cancelDownload','取消下载'))+'</div>':
+      '<div class="release-actions">'+(newer?command('installUpdate',u.assetUrl?'更新并重启':'打开发布页',true,checking||syncBusy):'')+command('checkUpdate',checking?'正在检查…':u.error?'重新检查':'检查更新',!newer,checking)+'</div>')+
+      (u.error?'<p class="danger">'+esc(u.error==='fetch failed'?'无法连接更新服务，请检查网络后重试。':u.error)+'</p>':'')+
+      (newer && u.assetUrl?'<p class="quiet">安装前会校验安装包并备份本机资料。</p>':'')+
+      (newer?note:note?'<details><summary>本版更新内容</summary>'+note+'</details>':'')+
+      (installing?'':'<details><summary>更新源　'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'</summary>'+
+        '<div class="repo-edit"><input id="repo" aria-label="GitHub 更新源" spellcheck="false" maxlength="160" value="'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'">'+
+        command('saveRepo','保存',false,checking||!!serviceBusy)+'</div>'+command('defaultRepo','恢复默认',false,checking||!!serviceBusy)+'</details>')
+  }
+  function settings(next=mobile.matches?'':'general',refresh=false) {
+    if(!refresh) {feedback='';serviceError=''}
+    if(!mobile.matches && !next) next='general'
+    section=next
+    const focus=dialog.contains(document.activeElement)?document.activeElement:null
+    const repoDraft=refresh && $('repo')?.closest('details').open?$('repo').value:null
+    const oldTop=refresh?$('pref-content')?.scrollTop:0
+    const nav=Object.keys(groups).map(groupButton).join('')
+    const title=groups[next]?.[0]||'设置'
+    const body=({general:generalPage,cloud:cloudPage,storage:storagePage,updates:updatePage})[next]?.()||nav
+    dialog.innerHTML='<div id="control"><nav><h2>设置</h2>'+nav+'</nav><section><div class="panel-top">'+
+      (next?btn('panel','返回设置','back'):'')+'<h2 id="modal-title">'+title+'</h2><span class="fill"></span>'+btn('cancel','关闭','close')+'</div>'+
+      '<div id="pref-content">'+body+'<p role="status" class="'+(serviceError?'danger':'quiet')+'">'+esc(serviceError||feedback)+'</p></div></section></div>'
+    if(!dialog.open) dialog.showModal()
+    $('pref-content').scrollTop=oldTop||0
+    if(refresh && focus?.dataset.option) dialog.querySelector('[data-option="'+focus.dataset.option+'"]')?.focus({preventScroll:true})
+    if($('shortcut')) $('shortcut').onclick=recordKey
+    if(repoDraft!==null && $('repo') && !feedback) {
+      $('repo').closest('details').open=true
+      $('repo').value=repoDraft
+    }
+    if(installing) for(const el of dialog.querySelectorAll('button:not([data-act=cancelDownload])')) el.disabled=true
+  }
+  function recordKey(e) {
+    const field=e.currentTarget
+    field.textContent='按下组合键…'
+    field.onblur=()=>{field.onkeydown=null;field.textContent=prefs.accelerator}
+    field.onkeydown=ev=>{
+      if(ev.key==='Tab') return
+      ev.preventDefault();ev.stopPropagation()
+      if(ev.key==='Escape') {field.blur();return}
+      if(!ev.altKey && !ev.ctrlKey) return
+      const key=ev.code.match(/^(?:Key|Digit)([A-Z0-9])$/)?.[1] || (/^F([1-9]|1[0-2])$/.test(ev.key)?ev.key:'')
+      if(!key) {field.textContent='Ctrl / Alt + 字母或数字';return}
+      const accelerator=[ev.ctrlKey?'Ctrl':'',ev.altKey?'Alt':'',ev.shiftKey?'Shift':'',key].filter(Boolean).join('+')
+      field.blur()
+      configure({accelerator})
+    }
+  }
+  async function configure(patch) {
+    if(serviceBusy) return
+    serviceBusy='settings'
+    try {
+      const old=prefs.updateRepo
+      prefs=await call('configure',patch)
+      feedback=patch.updateRepo && prefs.updateRepo!==patch.updateRepo?'已取消更改':'已保存'
+      serviceError=''
+      if(old!==prefs.updateRepo) {update={};badge(false);await checkUpdate()}
+    }
+    catch(e) {serviceError=e.message}
+    finally {serviceBusy='';refreshPanel()}
+  }
+  async function checkUpdate() {
+    if(checking || installing || !isWin()) return
+    checking=true
+    const paint=()=>{ if(inPanel() && section==='updates') settings(section,true) }
+    paint()
+    try {
+      const result=await call('checkUpdate')
+      update=result
+      badge(update.host.isNewer)
+    } catch(e) {update={host:{error:e.message}};badge(false)}
+    finally {checking=false;paint()}
+  }
+  async function openUpdates() {
+    if(!isWin()) {await flush();await call('updates');return}
+    settings('updates')
+    if(!update.checkedAt || update.host?.error || Date.now()-update.checkedAt>900000) await checkUpdate()
+  }
+  async function installUpdate() {
+    if(checking || installing || syncBusy || !update.host?.isNewer) return
+    installing=true
+    feedback=serviceError=''
+    update.host.phase=undefined
+    update.host.received=0
+    let timer
+    try {
+      await flush()
+      settings('updates',true)
+      timer=setInterval(async()=>{
+        const progress=await call('updateState').catch(()=>null)
+        if(installing && progress?.host?.status==='downloading') { update=progress;refreshPanel() }
+      },350)
+      const download=!!update.host.assetUrl
+      update=await call('installUpdate',{version:update.host.latestVersion})
+      if(download && update.host.status==='idle') feedback='已取消下载'
+    } catch(e) {update.host.error=e.message}
+    finally {clearInterval(timer);installing=false;refreshPanel()}
+  }
+  async function paintWindow() {
+    const state=await call('window',{action:'state'})
+    $('window-tools').innerHTML=btn('fullscreen',state.fullscreen?'退出全屏 (F11)':'全屏 (F11)',state.fullscreen?'shrink':'expand')+
+      btn('minimize','最小化','minimize')+btn('maximize',state.maximized?'还原':'最大化',state.maximized?'restore':'maximize')+btn('close','关闭','close')
+    $('window-tools').querySelector('[data-act=maximize]').disabled=state.fullscreen
   }
   function scheduleSync(ms=2800) {
     clearTimeout(syncTimer)
     if(activeScope('todos') || activeScope('notes')) syncTimer=setTimeout(()=>run(()=>sync(false)),ms)
   }
   async function sync(manual) {
-    if(syncBusy || frozen || reading) {
+    if(syncBusy || frozen || reading || installing || serviceBusy) {
       if(!manual) scheduleSync(3500)
       return
     }
@@ -541,16 +722,19 @@
     }
     syncBusy=true
     const errors=[]
-    status()
+    syncIssues={}
+    refreshPanel()
     try {
       for(const scope of scopes) {
         try {
           await flush()
+          syncStep=scope==='todos'?'正在同步待办…':'正在同步笔记…'
+          refreshPanel()
           const request={scope,account:host.account}
           const heads=await call('pull',request)
           if(!activeScope(scope) || host.account!==request.account || frozen) return
           // Keep editing uninterrupted while the network is in flight.
-          if(dialog.open) {scheduleSync(8000);return}
+          if(dialog.open && !inPanel()) {scheduleSync(8000);return}
           const before=M.project(db,scope)
           const next=M.merge(db,scope,heads)
           const projected=M.project(next,scope)
@@ -576,14 +760,16 @@
           if((heads.length!==1 || JSON.stringify(heads[0])!==json) &&
             (heads.length || (projected.todos?.length || projected.notes?.length || projected.folders?.length)))
             await call('push',{...request,state:projected})
-        } catch(e) {errors.push((scope==='todos'?'待办':'笔记')+' · '+(e?.message || e))}
+          db.cloud[scope+'At']=Date.now()
+          change(false)
+        } catch(e) {syncIssues[scope]=e.message||String(e);errors.push((scope==='todos'?'待办':'笔记')+' · '+(e?.message || e))}
       }
       syncError=errors.join('。')
-      if(manual) { if(syncError) throw Error(syncError); toast('同步完成') }
+      if(manual && !inPanel()) toast(syncError?'同步未完成，请查看云同步':'同步完成')
     } finally {
       syncBusy=false
-      status()
-      if(dialog.open && dialog.querySelector('[data-act=logout]')) settings()
+      syncStep=''
+      refreshPanel()
     }
   }
   const oldGroups={todo:'待办、规划与思考',habits:'习惯与回顾',articles:'文章',meals:'餐照',diet:'饮食手册',symptoms:'症状记录',focus:'专注历史'}
@@ -668,39 +854,58 @@
     switchMode(p.mode==='notes'?'notes':'todos')
   }
   async function transfer(act) {
-    if(syncBusy || reading) throw Error('请等本次同步或导入结束')
-    await flush()
-    dialog.close()
-    if(act==='backup') {
-      if(await call('backup')) toast('备份已导出')
-    } else if(act==='restore') {
-      ask('从备份恢复','恢复会替换本机工作区并暂停同步。请先导出当前备份。','readBackup','选择备份')
-    } else if(act==='readBackup') {
-      const raw=await call('restore')
-      if(!raw) return
-      const next=M.open(raw)
-      next.cloud={}
-      if(syncBusy) throw Error('请等本次同步结束')
+    if(syncBusy || reading || serviceBusy) return
+    serviceBusy=act
+    serviceError=feedback=''
+    refreshPanel()
+    try {
       await flush()
-      frozen=true
-      document.body.inert=true
-      try { await call('save',{state:next}) } finally { frozen=false;document.body.inert=false }
-      hydrate(next)
-      toast('已恢复到本机，同步已暂停')
-    } else if(act==='login' || act==='logout') {
-      const old=host.account
-      await call(act)
-      host=await call('status')
-      if(old!==host.account) {
-        db.cloud={}
-        syncError=''
-        change(false)
-        await flush()
+      if(act==='backup') {
+        if(await call('backup')) {
+          db.prefs.backupAt=Date.now()
+          change(false)
+          feedback='已导出完整备份'
+        } else feedback='已取消导出'
+      } else if(act==='restore') {
+        const raw=await call('restore')
+        if(!raw) return
+        const next=M.open(raw)
+        next.cloud={}
+        delete next.prefs.backupAt
+        const count=rows=>rows.filter(r=>!r.deleted).length
+        if(inPanel()) {
+          ask('确认恢复这份备份？','备份包含 '+count(next.todos)+' 条待办和 '+count(next.notes)+' 篇笔记。恢复会替换本机工作区并暂停同步。请先导出当前资料。','applyBackup','替换并恢复')
+          restoreDraft=next
+        }
+      } else if(act==='applyBackup' && restoreDraft) {
+        const next=restoreDraft
+        frozen=true
+        document.body.inert=true
+        try { await call('save',{state:next}) } finally { frozen=false;document.body.inert=false }
+        restoreDraft=null
+        syncError='';syncIssues={}
+        dialog.close()
+        hydrate(next)
+        toast('已恢复到本机，同步已暂停')
+      } else if(act==='login' || act==='logout') {
+        const old=host.account
+        await call(act)
+        host=await call('status')
+        if(old!==host.account) {
+          db.cloud={}
+          syncError='';syncIssues={}
+          change(false)
+          await flush()
+        }
+        if(act==='logout' && dialog.open) settings('cloud')
       }
-      settings()
-    } else if(act==='updates') await call('updates')
-    else if(act==='sync') await sync(true)
+      if(feedback && !dialog.open) toast(feedback)
+    } catch(e) {
+      if(!inPanel()) throw e
+      serviceError=e.message
+    } finally {serviceBusy='';refreshPanel()}
   }
+  let restoreDraft=null
   async function action(act,value,target) {
     const n=current()
     const task=db.todos.find(r=>r.id===value)
@@ -709,13 +914,23 @@
       case 'cancel': dialog.close(); return
       case 'switch': menu($('switch').hidden); return
       case 'todos': case 'notes': switchMode(act); return
-      case 'minimize': case 'maximize': case 'close': await call('window',{action:act}); return
+      case 'fullscreen': case 'minimize': case 'maximize': case 'close': await call('window',{action:act}); return
       case 'permission': await call('alarmSettings');return
       case 'settings': settings(); return
-      case 'theme': db.prefs.theme=value; theme(); change(false); settings(); return
+      case 'panel': if(value==='updates') await openUpdates();else settings(value);return
+      case 'updates': await openUpdates();return
+      case 'checkUpdate': await checkUpdate();return
+      case 'saveRepo': await configure({updateRepo:$('repo').value.trim()});return
+      case 'defaultRepo': await configure({updateRepo:'haaharden/toolbox-desktop'});return
+      case 'cancelDownload': await call('cancelDownload');return
+      case 'installUpdate': await installUpdate();return
+      case 'openData': await call('openData');return
+      case 'disconnect': ask('断开 Google Drive？','停止本机同步，保留本机内容和云端文件。','logout','断开连接');return
+      case 'sync': await sync(true);return
+      case 'theme': db.prefs.theme=value; theme(); change(false); settings('general'); return
       case 'type': typeset(); return
       case 'size': db.prefs.size=Number(value); theme(); change(false); typeset(); return
-      case 'sync': case 'backup': case 'restore': case 'readBackup': case 'updates':
+      case 'backup': case 'restore': case 'applyBackup':
       case 'login': case 'logout': await transfer(act); return
       case 'migration': await preview(); return
       case 'chooseCloud': chooseCloud();return
@@ -990,16 +1205,24 @@
     document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon))
     if(host.platform==='windows') {
       $('window-tools').hidden=false
-      $('window-tools').innerHTML=btn('minimize','最小化','minimize')+btn('maximize','最大化或还原','maximize')+btn('close','关闭','close')
-    }
+      run(paintWindow)
+      window.addEventListener('toolbox-window',()=>run(paintWindow))
+        }
     document.addEventListener('click',e=>{
       const b=e.target.closest('[data-act]')
       if(!e.target.closest('#brand,#switch') && !$('switch').hidden) menu(false)
-      if(frozen || !b || b.disabled || e.target.closest('.editor-host,[contenteditable]')) return
+      if(frozen || !b || (installing && b.dataset.act!=='cancelDownload') || b.disabled || e.target.closest('.editor-host,[contenteditable]')) return
       run(()=>action(b.dataset.act,b.dataset.value,b))
     })
+    dialog.addEventListener('close',()=>{if(!dialog.open) restoreDraft=null})
+    dialog.addEventListener('cancel',e=>{
+      if(installing || (inPanel() && mobile.matches && section)) {
+        e.preventDefault()
+        if(!installing) settings('')
+      }
+    })
     dialog.addEventListener('click',e=>{
-      if(e.target!==dialog) return
+      if(e.target!==dialog || installing) return
       const r=dialog.getBoundingClientRect()
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close()
     })
@@ -1047,16 +1270,22 @@
     dialog.addEventListener('change',e=>run(async()=>{
       const key=e.target.dataset.option
       if(!key) return
+      if(key==='auto') {await configure({startOnLogin:e.target.checked});return}
       if(key.startsWith('v1-')) {
         dialog.querySelector('[data-act=readCloud]').disabled=!dialog.querySelector('input:checked')
         return
       }
       if(['notes','todos'].includes(key)) {
-        if(syncBusy || !host.account) return
+        if(syncBusy || serviceBusy || !host.account) return
         if(db.cloud.account!==host.account) db.cloud={account:host.account}
         db.cloud[key]=e.target.checked
         change(false);await flush()
-        if(db.cloud[key]) { dialog.close();await sync(true) }
+        if(db.cloud[key]) await sync(true)
+        else {
+          delete syncIssues[key]
+          syncError=Object.values(syncIssues).join('。')
+          refreshPanel()
+        }
       } else if(['serif','loose','wide'].includes(key)){
         db.prefs[key]=e.target.checked;theme();change(false)
       }
@@ -1121,6 +1350,8 @@
       }
       const editing=document.querySelector('.te-dialog[open]')
       if(editing) editing.close()
+      else if(installing) return true
+      else if(inPanel() && section && mobile.matches) settings('')
       else if(dialog.open) dialog.close()
       else if(!$('switch').hidden) menu(false)
       else if(mode==='notes' && mobile.matches && $('notes').classList.contains('shown')) toggleRail(false)
@@ -1129,7 +1360,7 @@
     }
     let width=innerWidth
     window.addEventListener('resize',()=>{if(width!==innerWidth){width=innerWidth;fitAll()}})
-    mobile.addEventListener('change',()=>toggleRail(!mobile.matches))
+    mobile.addEventListener('change',()=>{toggleRail(!mobile.matches);if(inPanel()) settings(section,true)})
     systemDark.addEventListener('change',theme)
     window.addEventListener('online',()=>scheduleSync(1000))
     const savePosition=()=>{
@@ -1167,8 +1398,12 @@
   async function start() {
     const platform=window.NativeWorkspace?'android':'windows'
     const [data,statusInfo]=await Promise.all([call('load'),call('status').catch(()=>({account:null,platform}))])
-    host=statusInfo
+    host={platform,...statusInfo}
     db=M.open(data)
+    if(isWin()) {
+      prefs=await call('preferences').catch(()=>({}))||{}
+      if(!db.prefs.theme && ['dark','light'].includes(prefs.theme)) db.prefs.theme=prefs.theme
+    }
     theme()
     if(!db.migration.reviewed) {
       // Never write an empty library before the verified migration snapshot.
@@ -1181,6 +1416,8 @@
     wire()
     hydrate(db)
     startup.hidden=true
+    status()
+    if(isWin()) setTimeout(()=>{if(!update.checkedAt) checkUpdate()},4000)
     if(data?.migration?.reviewed && db.todos.some((t,i)=>JSON.stringify(t.cycle)!==JSON.stringify(data.todos[i]?.cycle) || t.time!==data.todos[i]?.time || t.day!==data.todos[i]?.day)) {
       change(false)
       run(flush)
