@@ -700,6 +700,7 @@
     })
     listen(body,'dragover',event => event.preventDefault())
     listen(body,'drop',event => {
+      if(!body.isContentEditable) {event.preventDefault();return}
       event.preventDefault()
       event.stopPropagation()
       const at = document.caretRangeFromPoint?.(event.clientX,event.clientY)

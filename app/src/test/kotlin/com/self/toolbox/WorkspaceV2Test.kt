@@ -10,6 +10,23 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class WorkspaceV2Test {
+    @Test fun weeklySkipsSundayAndMonthlyKeepsItsAnchor() {
+        fun dates(kind: String, day: String): List<String> {
+            val doc = wire.parseToJsonElement("""{"todos":[{"id":"a","text":"t","day":"$day","time":"09:00","deleted":false,"done":false,"cycle":{"kind":"$kind","interval":1,"anchor":"$day","weekdays":[1,2,3,4,5,6]}}]}""").jsonObject
+            return dueTodos(doc, java.time.ZoneOffset.UTC, 0).map { java.time.Instant.ofEpochMilli(it.at).toString().take(10) }
+        }
+        assertEquals(listOf("2026-12-26","2026-12-28","2026-12-29"), dates("weekly","2026-12-26"))
+        assertEquals(listOf("2027-01-31","2027-02-28","2027-03-31"), dates("monthly","2027-01-31"))
+    }
+    @Test fun onlyPendingTimedTodosCanScheduleNotifications() {
+        val active = """{"id":"t","text":"test","day":"2027-01-01","time":"08:10","done":false,"deleted":false}"""
+        val rows = listOf(active, active.replace("false", "true"), active.replace("08:10", "25:00"),
+            active.replace("08:10", ""), active.replace("2027-01-01", "2027-02-29"))
+        val doc = buildJsonObject { put("todos", JsonArray(rows.map { wire.parseToJsonElement(it) })) }
+        assertEquals(listOf(DueTodo("t","test",java.time.Instant.parse("2027-01-01T00:10:00Z").toEpochMilli())),
+            dueTodos(doc, java.time.ZoneId.of("Asia/Shanghai")))
+    }
+
     @get:Rule val temp = TemporaryFolder()
     private val photos = "data:image/png;base64,AQIDBA=="
     private fun state(text: String): JsonObject = buildJsonObject {

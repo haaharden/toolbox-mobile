@@ -11,11 +11,17 @@ class ToolboxApplication : Application() {
             WorkspaceStorage(root, noBackupFilesDir).validateRecovery()
         }
     }
+    internal val alarms by lazy { TodoAlarms(this) }
+    internal fun refreshAlarms() {
+        if (recovery.maintenance) return
+        runCatching { alarms.update(storage.load(), force = true) }
+            .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
+    }
     internal val storage by lazy { WorkspaceStorage(filesDir, noBackupFilesDir) }
     internal val cloud by lazy { WorkspaceCloud(this) }
     internal val services = DefaultToolboxServiceRegistry { false }
     internal val settingsStore by lazy { ToolboxSettingsStore(this) }
-    // Serialize local writes across rotation and Activity recreation. No service or work scheduled.
+    // Serialize local writes across rotation and Activity recreation. Alarm updates use the same writer.
     internal val localIo = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     override fun onCreate() {

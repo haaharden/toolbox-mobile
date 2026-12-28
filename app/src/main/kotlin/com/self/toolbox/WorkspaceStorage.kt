@@ -24,7 +24,9 @@ private val mealImage = Regex("""meals/images/[a-zA-Z0-9_-]+\.jpg""")
  * recovery directory, and never shares a writable filename with v1.
  */
 internal class WorkspaceStorage(private val files: File, private val privateDir: File) {
-    private val legacyRoot = File(files, "phone-todo-data")
+    // Android can alias the app directory (/data/user/0 and /data/data).
+    // Resolve only the OS-provided parent. The legacy tree itself must never be a link.
+    private val legacyRoot = File(files.canonicalFile, "phone-todo-data")
     private val state = File(legacyRoot, "workspace-v2/state.json")
     private fun regular(file: File): Boolean {
         check(!Files.isSymbolicLink(file.toPath()))
@@ -52,7 +54,10 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     // The original UTF-8 JSON contains inline photographs. Never duplicate the entire
     // library to re-encode it or check its length. Validate before replacing the file.
-    fun saveFromPage(text: String) = persist(wire.parseToJsonElement(text).jsonObject, text)
+    fun saveFromPage(text: String, onSaved: (JsonObject) -> Unit = {}): String? {
+        val value = wire.parseToJsonElement(text).jsonObject
+        return persist(value, text).also { onSaved(value) }
+    }
 
     private fun persist(value: JsonObject, text: String): String? {
         value.checkedWorkspace()

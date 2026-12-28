@@ -39,7 +39,12 @@
       check(string(r.text) && typeof r.done === 'boolean')
       check(optionalId(r.parentId) && (r.doneAt==null || time(r.doneAt)) &&
         (r.categoryId==null || string(r.categoryId)) && (r.categoryName==null || string(r.categoryName)))
+      check(r.day==null || validDay(r.day))
+      check(r.time==null || (validClock(r.time) && validDay(r.day)))
       return {...base,text:r.text,done:r.done,doneAt:r.doneAt??null,parentId:r.parentId??null,
+        ...(r.day===undefined?{}:{day:r.day}),
+        ...(r.time===undefined?{}:{time:r.time}),
+        ...(r.cycle===undefined?{}:{cycle:rule(r.cycle,r.day)}),
         categoryId:r.categoryId??null,categoryName:r.categoryName??null}
     }
     if (type === 'folders') {
@@ -64,6 +69,142 @@
       return copy
     })
   }
+  // Keep a calendar day, never an alarm. A missing field is an older v2 record.
+  const dayKey = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+  const validDay = s => typeof s==='string' && /^\d{4}-\d\d-\d\d$/.test(s) && dayKey(new Date(s+'T12:00'))===s
+  function legacyDay(row) {
+    if(row.planScope==='day' && validDay(row.planTarget)) return row.planTarget
+    const r=row.reminder
+    const at=r?.lastFiredAt ?? r?.nextAt
+    if(Number.isSafeInteger(at) && Math.abs(at)<8.64e15) return dayKey(new Date(at))
+    if(validDay(r?.date)) return r.date
+    return row.planScope==null ? undefined : null
+  }
+  const validClock=s=>typeof s==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
+  function nextHour(now=new Date()) {
+    const at=new Date(now)
+    at.setHours(at.getHours()+1,0,0,0)
+    return {day:dayKey(at),time:String(at.getHours()).padStart(2,'0')+':00'}
+  }
+  const kinds=['daily','weekly','monthly','yearly']
+  function rule(raw,day) {
+    if(!raw || !kinds.includes(raw.kind) || !validDay(day)) return null
+    const interval=Number.isInteger(raw.interval) && raw.interval>=1 && raw.interval<=999 ? raw.interval : 1
+    const weekdays=Array.isArray(raw.weekdays)?[...new Set(raw.weekdays.filter(d=>Number.isInteger(d)&&d>=0&&d<7))].sort((a,b)=>(a+6)%7-(b+6)%7):[]
+    return {kind:raw.kind,interval,weekdays:raw.kind==='weekly'?weekdays:[],anchor:validDay(raw.anchor)?raw.anchor:day}
+  }
+  function frequency(c) {
+    if(!c) return '不重复'
+    const unit={daily:'天',weekly:'周',monthly:'月',yearly:'年'}[c.kind]
+    const stem='每'+(c.interval===1?'':c.interval)+unit
+    if(c.kind!=='weekly' || !c.weekdays.length) return stem
+    const days=c.weekdays.join('')
+    if(c.interval===1 && days==='1234560') return '每天'
+    if(c.interval===1 && days==='12345') return '周一至周五'
+    if(c.interval===1 && days==='123456') return '周一至周六'
+    return stem+c.weekdays.map(d=>'日一二三四五六'[d]).join('、')
+  }
+  // day is the first unfinished occurrence. Keep the original anchor across short months.
+  const ordinal=s=>Date.parse(s+'T00:00:00Z')/86400000
+  const iso=n=>new Date(n*86400000).toISOString().slice(0,10)
+  function occurrence(row,from) {
+    const c=rule(row.cycle,row.day)
+    if(!c) return row.day
+    const start=Math.max(ordinal(row.day),ordinal(from),ordinal(c.anchor)), a=ordinal(c.anchor)
+    if(!Number.isFinite(start)) return null
+    let result
+    if(c.kind==='daily') result=iso(a+Math.ceil((start-a)/c.interval)*c.interval)
+    else if(c.kind==='weekly') {
+      const weekday=new Date(a*86400000).getUTCDay()
+      const monday=a-(weekday+6)%7, period=7*c.interval
+      const options=c.weekdays.length?c.weekdays:[weekday]
+      result=iso(Math.min(...options.map(d=>{
+        const first=monday+(d+6)%7
+        return first+Math.ceil((start-first)/period)*period
+      })))
+    } else {
+      const base=new Date(a*86400000), target=new Date(start*86400000)
+      const month=d=>d.getUTCFullYear()*12+d.getUTCMonth()
+      const step=c.interval*(c.kind==='yearly'?12:1)
+      const index=month(base)+Math.floor((month(target)-month(base))/step)*step
+      const date=m=>{
+        const d=new Date(base)
+        d.setUTCFullYear(Math.floor(m/12),m%12+1,0)
+        d.setUTCDate(Math.min(d.getUTCDate(),base.getUTCDate()))
+        return d.getTime()/86400000
+      }
+      result=iso(date(index)<start?date(index+step):date(index))
+    }
+    return validDay(result)?result:null
+  }
+  function following(row,day) {
+    return occurrence(row,iso(ordinal(day)+1))
+  }
+  function nextAlarm(row,now) {
+    const day=occurrence(row,dayKey(new Date(now)))
+    const at=d=>Date.parse(d+'T'+row.time+':00')
+    if(day && at(day)>now) return at(day)
+    const next=day && row.cycle && following(row,day)
+    return next && at(next)>now?at(next):null
+  }
+  function recoverDays(state) {
+    const originals=new Map()
+    for(const entry of state.migration.manifest) {
+      if(entry?.kind!=='todos' || !entry.target || !entry.original || entry.previous) continue
+      const old=originals.get(entry.target)
+      if(!old || entry.updated>old.updated) originals.set(entry.target,entry)
+    }
+    for(const row of state.todos) {
+      const old=originals.get(row.id)
+      if(row.day===undefined && old) row.day=legacyDay(old.original)
+      const reminder=old?.original.reminder
+      if(row.cycle===undefined && row.day && !row.done && reminder?.repeat?.kind && reminder.repeat.kind!=='none') {
+        row.cycle=rule({...reminder.repeat,anchor:reminder.date},row.day)
+      }
+      if(row.day && row.time===undefined && validClock(reminder?.time)) {
+        const at=reminder.lastFiredAt ?? reminder.nextAt
+        const d=new Date(at)
+        row.time=Number.isSafeInteger(at) && dayKey(d)===row.day
+          ? String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
+          : reminder.time
+      }
+    }
+    return state
+  }
+  function taskGroups(rows,done,now=new Date()) {
+    const today=dayKey(now), tomorrow=new Date(now)
+    tomorrow.setDate(now.getDate()+1)
+    const index=new Map(rows.map(t=>[t.id,t])), groups=new Map()
+    function schedule(t) {
+      if(done) return t.doneAt ? dayKey(new Date(t.doneAt)) : ''
+      return (t.day===undefined ? index.get(t.parentId)?.day : t.day) || ''
+    }
+    for(const row of rows) {
+      if(row.done!==done) continue
+      const day=schedule(row)
+      if(!groups.has(day)) {
+        const d=new Date(day+'T12:00')
+        const date=day ? (day.slice(0,4)===today.slice(0,4)?'':d.getFullYear()+'年')+(d.getMonth()+1)+'月'+d.getDate()+'日' : ''
+        const relative=!day ? (done?'完成时间未知':'未定日期') : day===today?'今天':day===dayKey(tomorrow)?'明天':''
+        const week=day?'周'+'日一二三四五六'[d.getDay()]:''
+        groups.set(day,{day,relative,date,week,items:[]})
+      }
+      const seen=new Set([row.id])
+      let parent=index.get(row.parentId)
+      while(parent && parent.done===done && schedule(parent)===day && !seen.has(parent.id)) {
+        seen.add(parent.id)
+        parent=index.get(parent.parentId)
+      }
+      groups.get(day).items.push({row,depth:Math.min(5,seen.size-1)})
+    }
+    // Today stays in reach even with a large backlog. Undated tasks stay together.
+    const rank=k=>!k?'9':done?k:k>=today?'0'+k:'1'+k
+    return [...groups.values()].sort((a,b)=>{
+      if(!a.day || !b.day) return Number(!a.day)-Number(!b.day)
+      if(done || (a.day<today && b.day<today)) return b.day.localeCompare(a.day)
+      return rank(a.day).localeCompare(rank(b.day))
+    })
+  }
   function open(input) {
     if (input == null) return blank()
     check(input.schema === 2)
@@ -74,7 +215,7 @@
     state.migration.reviewed = input.migration?.reviewed === true
     if (!Array.isArray(state.prefs.folded)) state.prefs.folded=[]
     normalizeTree(state.folders)
-    return state
+    return recoverDays(state)
   }
   // Concurrent valid moves (A into B on one device, B into A on another)
   // can form a cycle. Promote the same member on every device without deleting
@@ -149,6 +290,15 @@
   // In a fork, deletion puts the note in Trash and keeps the other text in history.
   function resolve(type,left,right) {
     const a = portable(type,left), b = portable(type,right)
+    // Older peers omit day. Only an explicit null clears a calendar assignment.
+    if(type==='todos') {
+      if(a.day===undefined && b.day!==undefined) a.day=b.day
+      if(b.day===undefined && a.day!==undefined) b.day=a.day
+      if(a.day && a.cycle===undefined && b.cycle!==undefined) a.cycle=b.cycle
+      if(b.day && b.cycle===undefined && a.cycle!==undefined) b.cycle=a.cycle
+      if(a.day && a.time===undefined && b.time!==undefined) a.time=b.time
+      if(b.day && b.time===undefined && a.time!==undefined) b.time=a.time
+    }
     const x = ahead(a.clock,b.clock), y = ahead(b.clock,a.clock)
     if (x !== y) return x ? a : b
     if (JSON.stringify(a) === JSON.stringify(b)) return a
@@ -301,7 +451,7 @@
     })
     next.migration={seen:[...seen],reviewed:true,manifest:distinct([...state.migration.manifest,...manifest]),
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
-    return {state:next,summary}
+    return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,touch,byOrder,orderedTodos,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,project,merge,migrate,ancestors,moveFolder,addHistory}
 })()

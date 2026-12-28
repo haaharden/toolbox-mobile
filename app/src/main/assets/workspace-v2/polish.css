@@ -1,0 +1,139 @@
+/* Shared warm palette for the original Toolbox popovers. */
+:root {
+  --tb-warm:var(--accent); --tb-warm-surface:var(--tint); --tb-text:var(--text);
+  --tb-muted:var(--muted); --tb-subtle:var(--muted); --tb-border:var(--line);
+  --tb-border-strong:var(--line); --tb-control-border:var(--check);
+  --tb-accent:var(--text); --tb-accent-hover:var(--text); --tb-accent-fg:var(--card);
+  --tb-accent-surface:var(--selected); --tb-nav-active:var(--selected); --tb-nav-hover:var(--hover);
+  --tb-surface:var(--card); --tb-surface-elevated:var(--card); --tb-surface-subtle:var(--well);
+  --tb-radius-sm:8px; --tb-shadow-md:0 12px 44px #21150626,0 2px 8px #2115060c;
+  --tb-shadow-xs:var(--shadow); --rail:clamp(256px,24vw,312px);
+}
+[data-ui-popover] { font-size:14px; line-height:1.45; overscroll-behavior:contain }
+[data-ui-popover] button { min-height:0; padding-block:2px; display:flex; gap:3px }
+[data-ui-popover] button[data-hour],[data-ui-popover] button[data-minute] { height:30px; min-height:30px }
+dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
+[data-ui-popover] svg { margin:auto }
+.tb-controls { display:flex; align-items:center; gap:7px; min-width:0 }
+.tb-controls>div>button { min-height:33px; padding:6px 10px; gap:7px }
+#quick { gap:7px }
+#quickPick { gap:4px }
+#quickPick>div { background:transparent; border-color:transparent }
+#quickPick button,#quick #cycle { color:var(--muted); font-size:13px; padding:6px 9px }
+#quickPick button:hover,#quick #cycle:hover { background:var(--hover) }
+#quick #cycle.on,.task .repeat-tag { color:var(--accent) }
+.task .repeat-tag { padding:0 6px; gap:5px; width:auto; font-size:12px; margin:5px 4px; height:26px }
+.task .due,.task .repeat-tag { white-space:nowrap }
+.inline-clock { min-width:65px }
+.inline-clock>div { width:100% }
+#pickers>div:first-child { flex:1.3 }
+#pickers>div:last-child:not(:first-child) { flex:1 }
+#pickers button { font-size:14px }
+.repeat-options,#weekdays,#period { display:flex; gap:4px; align-items:center }
+.repeat-options { background:var(--well); border-radius:10px; padding:4px }
+.repeat-options button { padding:4px; flex:1; font-size:13px; white-space:nowrap }
+.repeat-options [aria-pressed=true] { background:var(--card); color:var(--accent); box-shadow:var(--shadow); font-weight:600 }
+#weekdays { justify-content:space-between; margin-top:12px }
+#weekdays button { border-radius:50%; width:34px; height:34px; background:var(--well) }
+#weekdays [aria-pressed=true] { background:var(--text); color:var(--card) }
+#period { gap:10px; margin:14px auto; font-size:13px }
+#period input { flex:none; width:68px; text-align:center; padding:6px }
+#dialog button[data-act=erase] { padding-left:4px }
+#dialog .date-options { margin:10px auto 16px }
+#dialog h3 { margin-top:15px }
+#nextDue { padding-top:12px; border-top:1px solid var(--line) }
+#notes { background:var(--card) }
+#rail { padding:15px 11px 10px; background:var(--panel); overflow:hidden }
+.rail-head { padding:0 3px 10px 9px }
+.rail-head h2 { letter-spacing:.03em; font-size:19px }
+.rail-head [data-act=new] { background:var(--text); color:var(--bg); border-radius:9px; width:32px }
+#searchbox { margin:4px 5px 9px; border:1px solid var(--line); background:var(--card); padding:7px 11px; font-size:13px }
+#rail .caption { margin:3px 4px 4px; padding:0 2px 0 6px; font-size:12px }
+#documents { padding-bottom:22px; scrollbar-gutter:stable; overflow:auto; min-height:0 }
+#documents .folder-row { gap:0; display:flex; padding:0; border-radius:8px; align-items:center; min-height:36px }
+#documents .nav { gap:7px; padding:7px 5px; min-width:0; flex:1; background:none }
+#documents .nav span { flex:1; text-align:left; min-width:0; font-weight:500 }
+#documents .nav small { font-size:11px; color:var(--muted); padding:0 6px }
+#documents .nav svg:first-child { color:var(--muted) }
+#documents .nav svg:nth-child(2),.crumb svg { color:var(--accent); fill:var(--tint) }
+#documents .folder-row:not(:hover,:focus-within)>button:not(.nav) { display:none }
+#documents .folder-row:is(:hover,:focus-within) small { display:none }
+#documents .folder-row>button:not(.nav) { width:27px; padding:0; color:var(--muted) }
+#documents .branch { margin:2px 0 5px 12px; padding-left:6px; border-left:1px solid var(--line) }
+#documents .branch .branch .branch { margin-left:4px }
+#documents .doc,#documents .write-first { display:flex; align-items:center; gap:9px; padding:8px 9px; margin:1px 0; min-height:35px; justify-content:flex-start; border-radius:7px; text-align:left }
+#documents .doc svg { color:var(--muted); flex:none }
+#documents .doc b { font-size:13.5px; font-weight:400 }
+#documents .doc.current { background:var(--card); box-shadow:var(--shadow),0 0 0 1px var(--rule) }
+#documents .doc.current b { font-weight:600; color:var(--text) }
+#documents .doc.current svg { color:var(--accent) }
+#documents .write-first,.roots { color:var(--muted); font-size:12px }
+.roots { padding:16px 8px 5px }
+#rail #trash { border-top:1px solid var(--line); border-radius:0; padding:12px 9px 6px; gap:9px }
+#trail { height:48px; padding:0 22px; flex:none; gap:7px; color:var(--muted) }
+#trail button { flex:none; padding:6px 8px; gap:6px; font-size:13px }
+#trail .crumb { min-width:0; flex:0 1 auto; overflow:hidden }
+#notes.shown #trail [data-act=new] { display:none }
+#trail [data-act=read] svg { width:16px }
+#page { padding-top:0; max-width:var(--measure) }
+#page .te-tools { top:0; padding:10px 0; margin:0 0 clamp(24px,4.4vh,50px); background:var(--card); border:0; border-bottom:1px solid var(--rule); border-radius:0; gap:2px }
+#page #title { margin:0 0 8px; min-height:38px; font-weight:650; font-size:clamp(26px,3vw,34px); line-height:1.38 }
+#metadata { font-size:12px; letter-spacing:.01em; color:var(--muted); margin-bottom:28px; font-family:var(--sans) }
+#desk.reading .te-tools { display:none }
+#desk.reading #page { padding-top:clamp(26px,5vh,64px) }
+#desk.reading [data-act=read] { color:var(--accent); background:var(--tint) }
+#desk.reading #title { cursor:text }
+@media(hover:none),(max-width:720px) {
+  #quick { display:flex; flex-wrap:wrap; padding:9px 9px 8px; gap:5px }
+  #quick>span { margin-left:4px }
+  #quick #capture { flex:1 0 calc(100% - 38px); width:auto; padding:3px 0 6px }
+  #quickPick { gap:2px }
+  #quickPick button,#quick #cycle { font-size:12px; padding:5px 6px; gap:4px }
+  #quickPick>div,#quick #cycle { background:var(--well); border-radius:7px }
+  #quickPick button svg { display:none }
+  #quick #cycle { max-width:90px; min-width:40px }
+  #quick .return { margin-left:auto }
+  #quick .return>span:first-child { display:inline }
+  #quick .return>span:last-child { display:none }
+  #quickPick>div:first-child button span { max-width:82px }
+  #quickPick>div>button { min-height:32px }
+  .task:has(.repeat-tag) { flex-wrap:wrap; padding-bottom:7px }
+  .task:has(.repeat-tag) .task-text { flex-basis:calc(100% - 87px); flex-grow:1 }
+  .task:has(.repeat-tag) .options { order:1 }
+  .task .repeat-tag { order:2; margin:0 5px 0 39px; font-size:12px; height:27px }
+  .task:has(.repeat-tag) .due { order:3; margin:0; height:27px }
+  #pickers>div>button { font-size:13px; padding:6px; gap:3px }
+  #pickers>div { min-width:0 }
+  #rail { width:100%; box-shadow:none; padding:14px 15px; z-index:5 }
+  #documents .folder-row:not(:hover,:focus-within)>button:not(.nav) { display:flex; width:34px }
+  #documents .folder-row small { display:none }
+  #documents .nav,#documents .doc { min-height:45px; font-size:15px }
+  #documents .doc b { font-size:15px }
+  #documents .doc { padding-left:16px }
+  #documents .folder-row { min-height:43px }
+  #trail { padding:0 10px; gap:3px }
+  #trail [data-act=new] { display:flex }
+  #trail button { min-height:38px }
+  #page .te-tools { margin-bottom:21px; padding-block:7px }
+  #metadata { margin-bottom:20px }
+  .paper { padding:0 19px }
+  #page .te-body { font-size:var(--body-size) }
+}
+@media(max-width:370px) {
+  #quick #cycle svg { display:none }
+  #quick #cycle { max-width:57px }
+  #quick .return { padding:6px }
+}
+
+#dialog .actions .choice { width:auto; white-space:nowrap; font-size:13px }
+#rail .return-editor { display:none }
+#desk.reading .te-body { cursor:text }
+@media (hover:none),(max-width:720px) {
+  #rail .return-editor { display:flex }
+  #rail .rail-head { padding-left:0 }
+  #todos { scrollbar-gutter:auto }
+  #quickPick button svg { display:block; width:14px }
+  .task .repeat-tag { margin-top:-4px }
+  .task:has(.repeat-tag) .due { margin-top:-4px }
+}
+@media(max-width:370px){#quickPick button svg { display:none }}

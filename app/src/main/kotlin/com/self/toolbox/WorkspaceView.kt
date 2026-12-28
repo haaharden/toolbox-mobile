@@ -13,6 +13,12 @@ private const val ORIGIN = "https://workspace.toolbox.invalid/"
 private const val BOOT = """
 (() => {
   let counter = 0
+  // A startup failure must be actionable even if a deferred script cannot run.
+  window.addEventListener("DOMContentLoaded", () => {
+    const retry = document.getElementById("retry")
+    retry.onclick = () => location.reload()
+    setTimeout(() => { retry.hidden = false }, 20000)
+  })
   const pending = new Map()
   window.toolbox = Object.freeze({
     invoke(method, payload = {}) {
@@ -51,7 +57,10 @@ private class WorkspaceBridge(
         val work: suspend CoroutineScope.() -> Unit = {
             val result = runCatching {
                 if (method == "save") {
-                    app.storage.saveFromPage(payload)?.let { android.util.Log.i("ToolboxMigration", it) }
+                    app.storage.saveFromPage(payload) { value ->
+                        runCatching { app.alarms.update(value) }
+                            .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
+                    }?.let { android.util.Log.i("ToolboxMigration", it) }
                     "true"
                 } else {
                     val args = wire.parseToJsonElement(payload).jsonObject
@@ -60,7 +69,8 @@ private class WorkspaceBridge(
             }
             val reply = result.getOrElse { error ->
                 if (method in setOf("legacy", "save", "load", "legacyFile"))
-                    android.util.Log.w("ToolboxMigration", "failed stage=$method")
+                    android.util.Log.w("ToolboxMigration", "failed stage=$method type=" + error.javaClass.simpleName +
+                        " frames=" + error.stackTrace.take(5).joinToString { it.className + "." + it.methodName + ":" + it.lineNumber })
                 val message = when {
                     error is DriveIssue -> error.hint
                     error is Exception && method in setOf("login", "logout", "pull", "push", "legacyCloud") -> syncFailureHint(error)
@@ -88,7 +98,18 @@ private class WorkspaceBridge(
     }
 
     private suspend fun execute(method: String, args: JsonObject): JsonElement = when (method) {
-        "load" -> app.storage.load() ?: JsonNull
+        "load" -> app.storage.load()?.also { state ->
+            runCatching { app.alarms.update(state, force = true) }
+                .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
+        } ?: JsonNull
+        "alarmAccess" -> JsonPrimitive(app.alarms.access())
+        "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }
+        "ready" -> {
+            val height = args["height"]?.jsonPrimitive?.intOrNull
+            val content = args["content"]?.jsonPrimitive?.intOrNull
+            android.util.Log.i("ToolboxBoot", "ready height=$height content=$content")
+            JsonPrimitive(true)
+        }
         "legacy" -> {
             val point = app.storage.prepareLegacy(app)
             android.util.Log.i("ToolboxMigration", "backup verified files=" + (point?.files ?: 0))
@@ -129,6 +150,9 @@ internal fun workspaceAsset(url: String): String? {
 
 @SuppressLint("SetJavaScriptEnabled")
 internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplication) = WebView(activity).apply {
+    layoutParams = android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+    )
     settings.apply {
         javaScriptEnabled = true
         javaScriptCanOpenWindowsAutomatically = false
@@ -164,6 +188,13 @@ internal fun createWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicat
         }
     }
     webChromeClient = object : WebChromeClient() {
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                val asset = workspaceAsset(message.sourceId().orEmpty()) ?: "unknown"
+                android.util.Log.w("ToolboxBoot", "script error at " + asset + ":" + message.lineNumber())
+            }
+            return true
+        }
         override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams) =
             activity.chooseFiles(callback, params)
     }

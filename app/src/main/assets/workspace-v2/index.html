@@ -8,10 +8,13 @@
   <title>Toolbox</title>
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="pickers.css">
+  <link rel="stylesheet" href="polish.css">
   <script src="./android.js"></script>
   <script defer src="model.js"></script>
   <script defer src="migration.js"></script>
   <script defer src="editor.js"></script>
+  <script defer src="pickers.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
@@ -26,13 +29,25 @@
     <button data-act="settings" data-icon="settings" aria-label="设置与同步" title="设置与同步"></button>
     <div id="window-tools" hidden></div>
   </header>
+  <section id="startup" role="status">
+    <strong id="loading">正在打开本机记录…</strong>
+    <button id="retry" hidden class="primary">重新载入</button>
+  </section>
   <main id="todos" hidden>
     <section class="list">
-      <h1>待办<span id="count"></span></h1>
-      <form id="quick"><button type="submit" data-icon="plus" aria-label="添加待办" title="添加待办"></button>
-        <input id="capture" aria-label="待办内容" placeholder="添加待办" autocomplete="off" enterkeyhint="done">
-        <button type="submit" class="return" aria-label="确认添加" data-icon="enter"></button>
+      <div class="heading">
+        <h1>待办<span id="count"></span></h1>
+        <div id="progress"></div><div class="fill"></div><span id="dateline"></span>
+      </div>
+      <form id="quick">
+        <span data-icon="plus"></span>
+        <input id="capture" aria-label="待办内容" placeholder="添加待办…" autocomplete="off" enterkeyhint="done">
+        <div class="tb-controls" id="quickPick"></div>
+        <input type="hidden" id="alarmTime">
+        <button type="button" id="cycle" data-act="taskMenu"></button>
+        <button type="submit" class="return" aria-label="确认添加"><span>添加</span><span data-icon="enter"></span></button>
       </form>
+      <button id="permission" data-act="permission" hidden></button>
       <div id="active"></div>
       <details id="completed"><summary></summary><div id="done"></div></details>
     </section>
@@ -40,18 +55,16 @@
   <main id="notes" hidden>
     <div id="scrim" data-act="dismiss"></div>
     <aside id="rail" aria-label="笔记目录">
-      <div class="rail-head"><h2>笔记</h2><div class="fill"></div>
+      <div class="rail-head"><button class="return-editor" data-act="dismiss" data-icon="back" aria-label="返回正文"></button><h2>笔记</h2><div class="fill"></div>
         <button data-act="import" data-icon="import" aria-label="导入文件" title="导入 Markdown、HTML 或文本"></button>
         <button data-act="new" data-icon="write" aria-label="新建笔记" title="新建笔记"></button>
       </div>
       <label id="searchbox"><span data-icon="search"></span><input type="search" id="query" aria-label="搜索全部笔记" placeholder="搜索笔记"></label>
-      <div id="library">
-        <nav id="filters"></nav>
-        <div class="row caption">文件夹<div class="fill"></div><button data-act="folder" data-icon="folderPlus" aria-label="新建文件夹" title="新建文件夹"></button></div>
-        <nav id="tree"></nav>
+      <div class="row caption"><span id="libraryTitle">文件夹</span><div class="fill"></div>
+        <button id="returnTree" data-act="all" hidden>返回目录</button>
+        <button data-act="folder" data-icon="folderPlus" aria-label="新建文件夹" title="新建文件夹"></button>
       </div>
-      <div class="row caption" id="list-heading"></div>
-      <div id="documents"></div>
+      <nav id="documents" aria-label="文件夹和笔记"></nav>
       <button id="trash" data-act="trash" class="nav"><span data-icon="trash"></span>回收站</button>
     </aside>
     <section id="desk">

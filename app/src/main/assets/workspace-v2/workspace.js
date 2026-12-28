@@ -6,6 +6,12 @@
   const actor = M.id()
   const call = (method,payload={}) => window.toolbox.invoke(method,payload)
   const paths = {
+    file:'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5',
+    book:'M12 6Q6 3 2 5v14q5-2 10 1 5-3 10-1V5q-4-2-10 1v14',
+    folderOpen:'M3 18V5h7l2 2h8v3M3 19l2-9h17l-3 9z',
+    repeat:'M3 11V9a4 4 0 0 1 4-4h13l-3-3M20 5l-3 3M21 13v2a4 4 0 0 1-4 4H4l3-3M4 19l3 3',
+    clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2',
+    calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 3v4M17 3v4M3 10h18M8 15h2',
     plus:'M12 5v14M5 12h14', down:'M6 9l6 6 6-6', next:'M9 6l6 6-6 6',
     tick:'M4 12l5 5L20 6', square:'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z',
     enter:'M20 6v9H5m5-5-5 5 5 5', close:'M6 6l12 12M6 18 18 6', maximize:'M5 5h14v14H5z',
@@ -73,7 +79,7 @@
   }
   async function flush() {
     clearTimeout(saveTimer)
-    if(!db || frozen) return
+    if(!db || !mode || frozen) return
     if(pending) { await pending; if(persisted<version) return flush(); return }
     if(persisted===version) return
     remember()
@@ -99,32 +105,199 @@
     el.style.height='auto'
     el.style.height=el.scrollHeight+'px'
   }
-  function fitAll(){document.querySelectorAll('.task textarea,#title').forEach(fit)}
+  function fitAll(){
+    const fields=[...document.querySelectorAll(mode==='todos'?'.task textarea':'#title')]
+    for(const f of fields) f.style.height='auto'
+    const heights=fields.map(f=>f.scrollHeight)
+    fields.forEach((f,i)=>{if(heights[i]) f.style.height=heights[i]+'px'})
+  }
+  const today=()=>M.dayKey(new Date())
+  let displayedDay, draftDay
+  let customTime=false, draftCycle=null
+  function resetDraft() {
+    const next=M.nextHour()
+    draftCycle=null
+    draftDay=next.day
+    $('alarmTime').value=next.time
+    customTime=false
+  }
+  function updateAccess() {
+    if(!window.NativeWorkspace) return
+    call('alarmAccess').then(access=>{
+      const btn=$('permission')
+      btn.textContent=access==='notifications'?'开启通知，接收待办提醒':access==='exact'?'允许准时提醒，避免通知延迟':''
+      btn.hidden=!btn.textContent
+    }).catch(()=>{})
+  }
+  function persistSchedule() {
+    change()
+    renderTasks()
+    run(flush)
+  }
+  function dateButton() {
+    ToolboxPickers.controls($('quickPick'),draftDay,$('alarmTime').value,(d,time)=>{
+      customTime=true
+      if(d!==draftDay && draftCycle) draftCycle.anchor=d
+      draftDay=d
+      $('alarmTime').value=time
+    },true)
+    $('cycle').innerHTML=icon('repeat',15)+'<span>'+M.frequency(draftCycle)+'</span>'
+    $('cycle').classList.toggle('on',!!draftCycle)
+  }
+  const groupTitle=g=>'<strong>'+esc(g.relative||g.date)+'</strong>'+
+    (g.day?'<span>'+(g.relative?g.date+' · ':'')+g.week+'</span>':'')
   function renderTasks() {
-    const rows=M.orderedTodos(live(db.todos))
-    const index=new Map(rows.map(r=>[r.id,r]))
-    function nesting(row) {
-      const path=new Set([row.id])
-      let parent=index.get(row.parentId)
-      while(parent && parent.done===row.done && !path.has(parent.id)) {
-        path.add(parent.id)
-        parent=index.get(parent.parentId)
-      }
-      return Math.min(5,path.size-1)*16
+    displayedDay=today()
+    dateButton()
+    const rows=M.orderedTodos(live(db.todos)).map(t=>t.cycle && !t.done?{...t,day:M.occurrence(t,displayedDay)}:t)
+    const completed=rows.filter(t=>t.done)
+    const count=rows.length-completed.length
+    $('count').textContent=count
+    const finished=completed.filter(t=>t.doneAt && M.dayKey(new Date(t.doneAt))===displayedDay).length
+    const upcoming=rows.filter(t=>!t.done && t.day===displayedDay).length
+    const now=new Date()
+    $('dateline').textContent=(now.getMonth()+1)+'月'+now.getDate()+'日 · 星期'+'日一二三四五六'[now.getDay()]
+    $('progress').hidden=!(finished+upcoming)
+    $('progress').innerHTML='<span class="ring" style="--sweep:'+Math.round(360*finished/(finished+upcoming||1))+'deg"></span>今日完成 '+finished+' / '+(finished+upcoming)
+    $('completed').hidden=!completed.length
+    $('completed').querySelector('summary').innerHTML=icon('next',15)+'已完成 <span>'+completed.length+'</span>'
+    function task({row:t,depth}) {
+      return '<div class="task" data-key="'+t.id+'" style="--indent:'+depth+'" title="'+esc(t.categoryName||'')+'">'+
+        (!t.done?btn('grip','拖动排序，或按 Alt 加方向键','grip',t.id,'handle'):'')+
+        btn('toggle',t.done?'恢复待办':'完成待办',t.done?'checked':'square',t.id)+
+        '<div class="task-text"><textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" enterkeyhint="done">'+esc(t.text)+'</textarea>'+(t.done?'':'<span class="touch-edit" aria-hidden="true"></span>')+'</div>'+
+        (t.cycle && !t.done?'<button class="repeat-tag" data-act="taskMenu" data-value="'+t.id+'">'+icon('repeat',14)+M.frequency(t.cycle)+'</button>':'')+
+        (t.time && !t.done?'<button class="due" aria-label="调整提醒时间 '+t.time+'" data-act="quickTime" data-value="'+t.id+'">'+icon('clock',14)+t.time+'</button>':'')+
+        btn('taskMenu','调整日期或删除','more',t.id,'options')+'</div>'
     }
     for(const done of [false,true]) {
-      const list=rows.filter(r=>r.done===done)
-      $(done?'done':'active').innerHTML=list.map(t=>'<div class="task" data-key="'+t.id+'" style="margin-left:'+nesting(t)+'px" title="'+esc(t.categoryName||'')+'">'+
-        (!done?btn('grip','拖动排序，或按 Alt 加方向键','grip',t.id,'handle'):'')+
-        btn('toggle',done?'恢复待办':'完成待办',done?'checked':'square',t.id)+
-        '<textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" enterkeyhint="done">'+esc(t.text)+'</textarea>'+
-        btn('erase','删除待办','trash',t.id)+'</div>').join('')
-      if(done) {
-        $('completed').hidden=!list.length
-        $('completed').querySelector('summary').innerHTML=icon('next',15)+'已完成 '+list.length
-      } else $('count').textContent=list.length || ''
+      const el=$(done?'done':'active')
+      if(done && !$('completed').open) {el.replaceChildren();continue}
+      const groups=M.taskGroups(rows,done,now)
+      el.innerHTML=groups.map(g=>'<section class="group'+(g.day===displayedDay?' today':'')+'" data-day="'+g.day+'">'+
+        '<h2>'+groupTitle(g)+'<span class="fill"></span><span>'+g.items.length+' 项</span></h2>'+
+        g.items.map(task).join('')+'</section>').join('')
     }
+    if(!count) $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+(completed.length?'待办都完成了':'还没有待办')+'</strong><span>'+(completed.length?'可以歇一会儿了':'在上方写一件要做的事，按回车添加')+'</span></div>'
     fitAll()
+  }
+  function pickDate(task) {
+    let day=task?(task.day===undefined?db.todos.find(t=>t.id===task.parentId)?.day:task.day):draftDay
+    let time=task?task.time:$('alarmTime').value
+    const prior=task?task.cycle:draftCycle
+    if(task && !task.done && prior) day=M.occurrence(task,today())
+    const initialDay=day
+    let kind=prior?.kind||'none'
+    const weekdays=new Set(prior?.weekdays||[])
+    if(kind==='weekly' && !weekdays.size) weekdays.add(new Date(prior.anchor+'T12:00').getDay())
+    const next=new Date()
+    next.setDate(next.getDate()+1)
+    const choices={none:'不重复',daily:'每天',weekly:'每周',monthly:'每月',yearly:'每年'}
+    modal(task?'调整待办':'安排待办',(task?'<p class="clip">'+esc(task.text)+'</p>':'')+
+      '<div id="pickers" class="tb-controls"></div>'+
+      '<div class="date-options"><button>今天</button><button>明天</button><button>未定日期</button></div>'+
+      '<h3>重复</h3><div class="repeat-options">'+Object.entries(choices).map(([k,v])=>'<button data-kind="'+k+'">'+v+'</button>').join('')+'</div>'+
+      '<div id="weekdays">'+[1,2,3,4,5,6,0].map(d=>'<button data-week="'+d+'">'+'日一二三四五六'[d]+'</button>').join('')+'</div>'+
+      '<div id="period">每 <input id="interval" type="number" min="1" max="999" value="'+(prior?.interval||1)+'" aria-label="重复间隔"> <span></span></div>'+
+      '<p id="nextDue" class="quiet"></p>'+
+      '<div class="actions">'+(task?choice('erase','删除待办','trash',task.id,'danger'):'')+'<span class="fill"></span>'+btn('cancel','取消')+'<button id="applyDate" class="primary">确定</button></div>')
+    const mount=$('pickers')
+    dialog.addEventListener('close',()=>ToolboxPickers.dispose(mount),{once:true})
+    function cycle() {
+      return M.rule({kind,interval:Number($('interval').value),weekdays:[...weekdays],
+        anchor:day===initialDay && kind===prior?.kind?prior.anchor:day},day)
+    }
+    function paint() {
+      const c=cycle()
+      for(const b of dialog.querySelectorAll('[data-kind]')) {
+        b.disabled=!day && b.dataset.kind!=='none'
+        b.setAttribute('aria-pressed',b.dataset.kind===kind)
+      }
+      $('weekdays').hidden=kind!=='weekly'
+      for(const b of $('weekdays').children) b.setAttribute('aria-pressed',weekdays.has(+b.dataset.week))
+      $('period').hidden=!c
+      $('period').querySelector('span').textContent=choices[kind].slice(1)
+      const at=day && time?M.nextAlarm({day,time,cycle:c},Date.now()):null
+      $('nextDue').textContent=at?'下次提醒　'+date(at):time && day?'所选时间已过，不会补发提醒':'不发送通知'
+    }
+    function mountFields() {
+      ToolboxPickers.controls(mount,day,time,(d,t)=>{day=d;time=t;paint()})
+      paint()
+    }
+    mountFields()
+    dialog.querySelectorAll('.date-options button').forEach((b,i)=>b.onclick=()=>{
+      day=[today(),M.dayKey(next),''][i]
+      if(!day) kind='none'
+      else time ||= M.nextHour().time
+      mountFields()
+    })
+    for(const b of dialog.querySelectorAll('[data-kind]')) b.onclick=()=>{
+      kind=b.dataset.kind
+      if(kind==='weekly' && !weekdays.size) weekdays.add(new Date(day+'T12:00').getDay())
+      paint()
+    }
+    for(const b of $('weekdays').children) b.onclick=()=>{
+      const d=+b.dataset.week
+      if(!weekdays.has(d)) weekdays.add(d)
+      else if(weekdays.size>1) weekdays.delete(d)
+      paint()
+    }
+    $('interval').oninput=paint
+    $('applyDate').onclick=()=>{
+      if(kind!=='none' && (!$('interval').value || !$('interval').reportValidity())) return
+      const c=cycle(), scheduled=c?M.occurrence({day,cycle:c},today()):day
+      dialog.close()
+      if(task) {
+        Object.assign(task,{day:scheduled||null,time:scheduled?time||null:null,cycle:c})
+        touch(task);persistSchedule()
+        document.querySelector('[data-task="'+task.id+'"]')?.scrollIntoView({block:'nearest'})
+      } else {
+        draftDay=scheduled||null
+        customTime=true
+        draftCycle=c
+        $('alarmTime').value=time||M.nextHour().time
+        dateButton()
+        $('capture').focus()
+      }
+    }
+  }
+  function moveTask(key,target,offset) {
+    const rows=M.orderedTodos(live(db.todos)).filter(t=>!t.done)
+    const source=rows.find(t=>t.id===key)
+    if(!source) return
+    const group=document.querySelector('[data-task="'+key+'"]')?.closest('.group')
+    if(!group) return
+    if(offset) {
+      const ids=[...group.querySelectorAll('.task')].map(el=>el.dataset.key)
+      target=ids[ids.indexOf(key)+offset]
+    }
+    if(!target || key===target) return
+    const dest=document.querySelector('[data-task="'+target+'"]')?.closest('.group')
+    if(!dest) return
+    const before=rows.map(row=>[row.id,row.order])
+    const prior={day:source.day,time:source.time,cycle:source.cycle}
+    if(group!==dest) {
+      source.day=dest.dataset.day||null
+      if(!source.day) {source.time=null;source.cycle=null}
+      else if(source.cycle) {
+        source.cycle={...source.cycle,anchor:source.day}
+        source.day=M.occurrence(source,today())
+      }
+      touch(source)
+    }
+    reorder(rows,key,rows.findIndex(t=>t.id===target))
+    const moved=source.day && source.day!==dest.dataset.day?'按重复规则移至 '+source.day:'已移至 '+source.day
+    toast(group===dest?'已调整顺序':source.day?moved:'已移至未定日期',()=>{
+      const index=new Map(db.todos.map(r=>[r.id,r]))
+      const task=index.get(key)
+      if(!task) return
+      Object.assign(task,prior);touch(task)
+      for(const [id,order] of before){
+        const row=index.get(id)
+        if(row && order!==row.order){row.order=order;touch(row)}
+      }
+      persistSchedule()
+    })
   }
   function reorder(rows,key,target) {
     const idx=rows.findIndex(t=>t.id===key)
@@ -135,7 +308,11 @@
     if(mode==='todos') renderTasks()
     else renderLibrary()
   }
-  function toggleRail(shown) { $('notes').classList.toggle('shown',shown); fitAll() }
+  function toggleRail(shown) {
+    $('notes').classList.toggle('shown',shown)
+    fitAll()
+    if(shown) $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
+  }
   function menu(open) {
     $('switch').hidden=!open
     $('brand').setAttribute('aria-expanded',String(open))
@@ -144,6 +321,7 @@
       (mode===k?icon('tick',16):host.platform==='windows'?'<kbd>Alt + '+(i+1)+'</kbd>':'')+'</button>').join('')
   }
   function switchMode(next) {
+    const initial=mode==null
     menu(false)
     if(next===mode) return
     if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
@@ -153,21 +331,21 @@
     $('notes').hidden=mode!=='notes'
     if(mode==='notes') {
       if(!$('page').childElementCount) renderNote()
+      else fit($('title'))
       renderLibrary()
+      $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
       $('paper').scrollTop=db.prefs.scroll || 0
     } else {
       renderTasks()
       $('todos').scrollTop=db.prefs.top || 0
     }
-    fitAll()
-    change(false)
-    run(flush)
+    if(!initial) {change(false);run(flush)}
   }
   const plainCache=new WeakMap()
   function plain(n) {
     const cached=plainCache.get(n)
     if(cached?.html===n.html) return cached.value
-    const value=E.text(n.html).replace(/\s+/g,' ').trim()
+    const value=E.text(n.html.replace(/<img\b[^>]*>/gi,' ')).replace(/\s+/g,' ').trim()
     plainCache.set(n,{value,html:n.html})
     return value
   }
@@ -180,31 +358,46 @@
     if(currentFolder()) return rows.filter(n=>n.folder===folder).sort(M.byOrder)
     return rows.sort((a,b)=>b.updated-a.updated)
   }
+  function reveal(id) {
+    const parents=new Set(M.ancestors(db,id).map(f=>f.id))
+    db.prefs.folded=db.prefs.folded.filter(k=>!parents.has(k))
+  }
   function renderLibrary() {
-    const folders=live(db.folders), visited=new Set(), folded=new Set(db.prefs.folded||[])
-    const node=(parent,level)=>{
+    const folders=live(db.folders), folded=new Set(db.prefs.folded), visited=new Set()
+    const counts=new Map()
+    for(const n of db.notes) if(!n.deleted) {
+      for(const f of M.ancestors(db,n.folder)) counts.set(f.id,(counts.get(f.id)||0)+1)
+    }
+    const notes=live(db.notes), search=$('query').value.trim(), trash=folder===':trash'
+    const documents=$('documents'), scroll=documents.scrollTop
+    const doc=(n,details=false)=>'<button class="doc '+(selected===n.id?'current':'')+'" data-act="open" data-value="'+n.id+'" draggable="'+(!details)+'">'+
+      icon('file',16)+'<span><b>'+esc(label(n))+'</b>'+(details?'<small>'+esc(path(n.folder)||'笔记')+'</small>':'')+'</span></button>'
+    function branch(parent) {
       let html=''
       for(const f of folders.filter(f=>f.parent===parent || (!parent && !folders.some(p=>p.id===f.parent)))) {
         if(visited.has(f.id)) continue
         visited.add(f.id)
-        const sub=folders.some(c=>c.parent===f.id), closed=folded.has(f.id)
-        html+='<div class="folder-row '+(f.id===folder?'current':'')+'" style="padding-left:'+Math.min(72,level*14)+'px">'+
-          (sub?btn('fold',closed?'展开':'折叠',closed?'next':'down',f.id):'<span style="width:24px"></span>')+
-          '<button class="nav" data-act="pick" data-value="'+f.id+'">'+icon('folder',17)+'<span>'+esc(f.name)+'</span></button>'+
-          btn('manage','管理文件夹','more',f.id)+'</div>'
-        if(!closed) html+=node(f.id,level+1)
+        const closed=folded.has(f.id), rows=notes.filter(n=>n.folder===f.id)
+        html+='<div class="folder-row '+(f.id===folder?'chosen':'')+'" data-folder="'+f.id+'">'+
+          '<button class="nav" data-act="fold" data-value="'+f.id+'" aria-expanded="'+!closed+'">'+icon(closed?'next':'down',14)+icon(closed?'folder':'folderOpen',17)+
+          '<span>'+esc(f.name)+'</span><small>'+(counts.get(f.id)||'')+'</small></button>'+
+          btn('addHere','在此新建笔记','plus',f.id)+btn('manage','管理文件夹','more',f.id)+'</div>'
+        if(!closed) {
+          const nested=branch(f.id)+rows.map(n=>doc(n)).join('')
+          html+='<div class="branch">'+(nested||choice('addHere','写第一篇笔记','plus',f.id,'write-first'))+'</div>'
+        }
       }
       return html
     }
-    $('filters').innerHTML='<button class="nav '+(folder===':all'?'current':'')+'" data-act="all">'+icon('note',17)+'全部笔记</button>'
-    $('tree').innerHTML=node(null,0)
-    $('trash').classList.toggle('current',folder===':trash')
-    const rows=visibleNotes()
-    const name=$('query').value.trim()?'搜索结果':currentFolder()?.name || (folder===':trash'?'回收站':'最近编辑')
-    $('list-heading').innerHTML='<span class="clip">'+esc(name)+'</span><span class="fill"></span>'+rows.length
-    const listScroll=$('documents').scrollTop
-    $('documents').innerHTML=rows.map(n=>'<button class="doc '+(selected===n.id?'current':'')+'" data-act="open" data-value="'+n.id+'" draggable="'+Boolean(currentFolder()&&!$('query').value)+'"><b>'+esc(label(n))+'</b><small>'+esc(plain(n).slice(0,80)||date(n.updated))+'</small></button>').join('') || '<div class="quiet">'+($('query').value?'没有匹配的笔记':'暂无笔记')+'</div>'
-    $('documents').scrollTop=listScroll
+    const root=notes.filter(n=>!folders.some(f=>f.id===n.folder))
+    const rows=search || trash?visibleNotes():[]
+    $('libraryTitle').textContent=search?'搜索结果 · '+rows.length:trash?'回收站':'文件夹'
+    $('returnTree').hidden=!search && !trash
+    $('trash').classList.toggle('current',trash)
+    documents.innerHTML=search || trash?rows.map(n=>doc(n,true)).join('')||'<div class="quiet">'+(search?'没有匹配的笔记':'回收站为空')+'</div>':
+      branch(null)+(root.length?'<div class="roots">未归档</div>'+root.map(n=>doc(n)).join(''):'')||
+      '<div class="quiet">还没有笔记</div>'
+    documents.scrollTop=scroll
   }
   function revise(n,edit) {
     if(!baseRevision || Date.now()-firstEdit>60000) {
@@ -216,15 +409,22 @@
     touch(n)
     change()
     clearTimeout(revise.timer)
-    revise.timer=setTimeout(renderLibrary,125)
+    revise.timer=setTimeout(()=>{
+      if(n!==current()) return
+      const meta=$('metadata')
+      if(meta) meta.textContent=date(n.updated)+'　·　'+plain(n).replace(/\s/g,'').length+' 字'
+      renderLibrary()
+    },260)
   }
   function renderNote() {
     editor?.destroy()
     editor=null
     baseRevision=null
     const n=current()
-    $('trail').innerHTML=btn('rail','笔记目录','panel')+'<span class="clip">'+esc((n?path(n.folder):path(folder)) || '笔记')+'</span>'+
-      (n && !n.deleted ? btn('type','阅读与排版','type')+btn('more','笔记操作','more'):'')+
+    $('desk').classList.remove('reading')
+    $('trail').innerHTML=btn('rail','笔记目录',mobile.matches?'back':'panel')+
+      '<button class="crumb" data-act="locate">'+icon('folder',15)+'<span>'+esc(n?.deleted?'回收站':(n?path(n.folder):path(folder)) || '笔记')+'</span></button><span class="fill"></span>'+
+      (n && !n.deleted ? '<button data-act="read" aria-label="阅读模式">'+icon('book')+'<span>阅读</span></button>'+btn('type','阅读与排版','type')+btn('more','笔记操作','more'):'')+
       (n?.deleted?btn('undelete','恢复笔记','back'):'')+btn('new','新建笔记','write')
     const page=$('page')
     page.innerHTML=''
@@ -241,6 +441,11 @@
       editor=E.mount(page.querySelector('.editor-host'),{html:n.html,placeholder:'写点什么…',onChange:html=>{
         if(n===current() && !frozen && html!==n.html) revise(n,{html})
       }})
+      const meta=document.createElement('div')
+      meta.id='metadata'
+      const updateMeta=()=>{meta.textContent=date(n.updated)+'　·　'+plain(n).replace(/\s/g,'').length+' 字'}
+      page.querySelector('.te-tools').after($('title'),meta)
+      updateMeta()
       $('files').innerHTML=(n.attachments||[]).map((f,i)=>choice('attachment',f.name,'import',i)).join('')
       fit($('title'))
     }
@@ -263,6 +468,7 @@
     if(folder===':trash') folder=':all'
     $('query').value=''
     const f=currentFolder()
+    reveal(f?.id)
     const n=touch({...newRow(db.notes),folder:f?.id||null,title,html,history:[],attachments:[],local:!!f?.local})
     db.notes.push(n)
     select(n.id)
@@ -403,12 +609,18 @@
         files[name]=doc
       }
     }
-    const data=await ToolboxMigration.convert(files,path=>call('legacyFile',{path}))
+    let processed=0
+    if(automatic) stage('正在整理旧版记录…')
+    const data=await ToolboxMigration.convert(files,path=>{
+      if(automatic) stage('正在核验第 '+(++processed)+' 个附件…')
+      return call('legacyFile',{path})
+    })
     imported=data
     const {summary,state}=M.migrate(db,data)
     const count=summary.notes+summary.todos+summary.folders
     if(automatic) {
       if(!data.warnings.length && !data.manifest.some(r=>r.state==='error')) {
+        stage('正在保存迁移结果…')
         const next=M.open(state)
         await call('save',{state:next})
         imported=null
@@ -421,7 +633,7 @@
     if(!automatic && !dialog.open) return
     const local=db.todos.concat(db.folders,db.notes).filter(r=>r.local).length
     modal('整理旧版记录','<p>'+(scopes.length?'本机与旧云端合计可导入 ':'本机可导入 ')+summary.todos+' 项待办、'+summary.notes+' 篇笔记和 '+summary.folders+' 个文件夹。</p>'+
-      '<p class="quiet">保留旧文件。导入后，原来遮挡的内容将可见。新记录先留在本机，提醒与重复规则停止执行。</p>'+
+      '<p class="quiet">保留旧文件。导入后，原来遮挡的内容将可见。新记录先留在本机，保留待办的时间与重复安排。</p>'+
       (data.reminders.length?'<details><summary>查看 '+data.reminders.length+' 条旧提醒</summary>'+data.reminders.map(r=>'<p>'+esc([r.text,r.date,r.time,r.repeat?.kind && r.repeat.kind!=='none'?'重复':''].filter(Boolean).join(' '))+'</p>').join('')+'</details>':'')+
       (data.warnings.length?'<details open><summary class="danger">有 '+data.warnings.length+' 项需要核对</summary>'+data.warnings.slice(0,20).map(s=>'<p class="quiet">'+esc(s)+'</p>').join('')+'</details>':'')+
       (host.account?choice('chooseCloud','从旧版 Google Drive 补充','import'):'')+
@@ -440,10 +652,19 @@
     folder=p.folder || ':all'
     selected=p.selected
     if(!current()) selected=visibleNotes()[0]?.id
+    if(!p.treeReady) {
+      p.treeReady=true
+      p.folded=live(db.folders).map(f=>f.id)
+      if(current() && !current().deleted) folder=current().folder||':all'
+    }
+    reveal(current()?.folder)
     mode=null
     theme()
     toggleRail(!mobile.matches)
-    renderNote()
+    editor?.destroy()
+    editor=null
+    $('page').replaceChildren()
+    resetDraft()
     switchMode(p.mode==='notes'?'notes':'todos')
   }
   async function transfer(act) {
@@ -489,6 +710,7 @@
       case 'switch': menu($('switch').hidden); return
       case 'todos': case 'notes': switchMode(act); return
       case 'minimize': case 'maximize': case 'close': await call('window',{action:act}); return
+      case 'permission': await call('alarmSettings');return
       case 'settings': settings(); return
       case 'theme': db.prefs.theme=value; theme(); change(false); settings(); return
       case 'type': typeset(); return
@@ -510,6 +732,7 @@
         imported=null
         dialog.close()
         hydrate(result.state)
+        change(false)
         await flush()
         toast(db.migration.warnings.length?'已导入可用内容，请在设置中核对清单':'已导入本机，旧文件已保留')
         return
@@ -526,26 +749,77 @@
         }
         dialog.close();change();toast('已更改同步范围');return
       case 'undo': $('toast').hidden=true;undo?.();undo=null;return
-      case 'toggle': case 'erase':
-        if(!task) return
-        if(act==='erase') task.deleted=true
-        else {task.done=!task.done;task.doneAt=task.done?Date.now():null}
-        touch(task);renderTasks();change()
-        if(act==='erase') toast('已删除待办',()=>{task.deleted=false;touch(task);change();renderTasks()})
+      case 'taskMenu': pickDate(task); return
+      case 'quickTime':
+        if(task) ToolboxPickers.inline(target,task.time,time=>{
+          if(!M.validClock(time) || task.deleted) return
+          task.time=time;touch(task);persistSchedule()
+        })
         return
+      case 'toggle': case 'erase': {
+        if(!task) return
+        dialog.close()
+        const prev={deleted:task.deleted,done:task.done,doneAt:task.doneAt,day:task.day}
+        let copy
+        if(act==='erase') task.deleted=true
+        else if(!task.done && task.cycle) {
+          const day=M.occurrence(task,today())
+          const next=M.following(task,day)
+          if(!next) throw Error('无法计算下次日期')
+          copy=touch({...task,id:M.id(),clock:{},cycle:null,done:true,doneAt:Date.now(),day})
+          db.todos.push(copy)
+          task.day=next
+        } else {task.done=!task.done;task.doneAt=task.done?Date.now():null}
+        touch(task);persistSchedule()
+        toast(act==='erase'?'已删除待办':copy?'本次完成，下次 '+task.day:task.done?'已完成':'已恢复待办',()=>{
+          if(copy){copy.deleted=true;touch(copy)}
+          Object.assign(task,prev);touch(task);persistSchedule()
+        })
+        return
+      }
       case 'rail': toggleRail(!$('notes').classList.contains('shown')); return
       case 'dismiss': toggleRail(false);return
-      case 'all': pick(':all');return
+      case 'read': {
+        const read=$('desk').classList.toggle('reading')
+        editor.element.contentEditable=String(!read)
+        $('title').readOnly=read
+        target.innerHTML=icon(read?'write':'book')+'<span>'+(read?'编辑':'阅读')+'</span>'
+        target.setAttribute('aria-label',read?'编辑笔记':'阅读模式')
+        target.title=read?'编辑笔记':'阅读模式'
+        return
+      }
+      case 'locate': {
+        $('query').value=''
+        folder=n?.deleted?':trash':n?.folder||':all'
+        reveal(n?.folder)
+        toggleRail(true)
+        renderLibrary()
+        $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
+        return
+      }
+      case 'all':
+        $('query').value=''
+        folder=current()?.folder||':all'
+        if(current()?.deleted) {selected=visibleNotes()[0]?.id;renderNote()}
+        reveal(current()?.folder)
+        renderLibrary()
+        change(false)
+        return
       case 'trash': pick(':trash');return
-      case 'pick': pick(value);return
+      case 'addHere': folder=value;reveal(value);newNote();return
       case 'new': newNote();return
-      case 'open': select(value);return
+      case 'open':
+        folder=db.notes.find(r=>r.id===value)?.deleted?':trash':db.notes.find(r=>r.id===value)?.folder||':all'
+        reveal(folder)
+        select(value)
+        return
       case 'import': $('file').click();return
       case 'folder': manage('');return
       case 'manage': manage(value);return
       case 'fold': {
-        const folded=new Set(db.prefs.folded||[])
-        if(!folded.delete(value)) folded.add(value)
+        const folded=new Set(db.prefs.folded)
+        if(folded.has(value)) {folded.delete(value);folder=value}
+        else {folded.add(value);folder=f?.parent||':all'}
         db.prefs.folded=[...folded]
         renderLibrary();change(false);return
       }
@@ -558,8 +832,11 @@
         if(!f) db.folders.push(row)
         db.prefs.folded=(db.prefs.folded||[]).filter(k=>k!==parent)
         dialog.close()
-        if(f) {renderLibrary();renderNote()}
-        else pick(row.id)
+        reveal(row.id)
+        if(!f) folder=row.id
+        renderLibrary()
+        if(f) renderNote()
+        $('documents').querySelector('[data-folder="'+row.id+'"]')?.scrollIntoView({block:'nearest'})
         change()
         return
       }
@@ -577,6 +854,7 @@
       case 'moveHere':
         n.folder=$('parent').value||null
         folder=n.folder || ':all'
+        reveal(n.folder)
         $('query').value=''
         touch(n);dialog.close();select(n.id);change();return
       case 'earlier': case 'later': {
@@ -626,7 +904,89 @@
       }
     }
   }
+  function wireDrag() {
+    const area=$('active'), scroller=$('todos')
+    let drag=null
+    function end(commit=false) {
+      const d=drag
+      if(!d) return
+      drag=null
+      clearTimeout(d.timer)
+      cancelAnimationFrame(d.frame)
+      if(!d.ghost) return
+      d.row.classList.remove('lifted')
+      d.ghost.remove()
+      d.target?.classList.remove('target','after')
+      if(commit && d.target) moveTask(d.row.dataset.key,d.target.dataset.key)
+    }
+    function track(d) {
+      const bounds=scroller.getBoundingClientRect()
+      const edge=Math.min(68,bounds.height/5)
+      if(d.y<bounds.top+edge) scroller.scrollTop-=Math.min(12,(bounds.top+edge-d.y)/4)
+      if(d.y>bounds.bottom-edge) scroller.scrollTop+=Math.min(12,(d.y-bounds.bottom+edge)/4)
+      d.ghost.style.transform='translateY('+(d.y-26)+'px)'
+      const hit=document.elementFromPoint(d.x,d.y)
+      const target=hit?.closest('#active .task') || hit?.closest('#active .group')?.querySelector('.task')
+      if(d.target!==target) {
+        d.target?.classList.remove('target','after')
+        d.target=target===d.row?null:target
+        if(d.target) {
+          d.target.classList.add('target')
+          d.target.classList.toggle('after',!!(d.row.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING))
+        }
+      }
+      d.frame=requestAnimationFrame(()=>track(d))
+    }
+    area.addEventListener('touchstart',e=>{
+      end()
+      const row=e.target.closest('.task')
+      if(!row || e.touches.length!==1 || e.target.closest('button') || e.target===document.activeElement) return
+      const {clientX:x,clientY:y}=e.touches[0]
+      const d=drag={row,x,y}
+      d.timer=setTimeout(()=>{
+        if(d!==drag || dialog.open) return
+        const box=row.getBoundingClientRect()
+        d.ghost=document.createElement('div')
+        d.ghost.className='drag-preview'
+        d.ghost.textContent=row.querySelector('textarea').value
+        d.ghost.style.left=box.left+'px'
+        d.ghost.style.width=box.width+'px'
+        document.body.append(d.ghost)
+        row.classList.add('lifted')
+        track(d)
+      },380)
+    },{passive:true})
+    area.addEventListener('touchmove',e=>{
+      if(!drag) return
+      if(e.touches.length!==1) return end()
+      const {clientX:x,clientY:y}=e.touches[0]
+      if(!drag.ghost) {
+        if(Math.hypot(x-drag.x,y-drag.y)>8) end()
+        return
+      }
+      if(e.cancelable) e.preventDefault()
+      drag.x=x; drag.y=y
+    },{passive:false})
+    area.addEventListener('contextmenu',e=>{if(drag) e.preventDefault()})
+    area.addEventListener('touchcancel',()=>end())
+    area.addEventListener('touchend',e=>{
+      if(drag?.ghost && e.cancelable) e.preventDefault()
+      end(true)
+    },{passive:false})
+    window.addEventListener('blur',()=>end())
+    area.onclick=e=>{
+      const field=e.target.closest('.touch-edit')
+      if(field) field.previousElementSibling.focus()
+    }
+  }
   function wire() {
+    wireDrag()
+    updateAccess()
+    window.addEventListener('toolbox-resumed',updateAccess)
+    $('alarmTime').onchange=()=>{customTime=true}
+    $('capture').onfocus=()=>{
+      if(!customTime && !$('capture').value) {resetDraft(); dateButton()}
+    }
     document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon))
     if(host.platform==='windows') {
       $('window-tools').hidden=false
@@ -634,22 +994,38 @@
     }
     document.addEventListener('click',e=>{
       const b=e.target.closest('[data-act]')
-      if(!e.target.closest('#brand,#switch')) menu(false)
+      if(!e.target.closest('#brand,#switch') && !$('switch').hidden) menu(false)
       if(frozen || !b || b.disabled || e.target.closest('.editor-host,[contenteditable]')) return
       run(()=>action(b.dataset.act,b.dataset.value,b))
+    })
+    dialog.addEventListener('click',e=>{
+      if(e.target!==dialog) return
+      const r=dialog.getBoundingClientRect()
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close()
     })
     $('quick').onsubmit=e=>{
       e.preventDefault()
       const text=$('capture').value.trim()
       if(text) {
-        db.todos.push(touch({...newRow(db.todos),text,done:false}))
+        if(!customTime) resetDraft()
+        if(draftCycle) draftDay=M.occurrence({day:draftDay,cycle:draftCycle},today())
+        const time=draftDay?$('alarmTime').value:null
+        if(draftDay && (!M.validClock(time) || (!draftCycle && Date.parse(draftDay+'T'+time)<=Date.now()))) {
+          toast('请选择未来的日期和提醒时间')
+          $('quickPick').querySelector('[data-timepicker-trigger]')?.click()
+          return
+        }
+        db.todos.push(touch({...newRow(db.todos),text,day:draftDay,time,cycle:draftCycle,done:false}))
+        const added=db.todos[db.todos.length-1]
         $('capture').value=''
-        change();renderTasks()
+        resetDraft()
+        persistSchedule()
+        document.querySelector('[data-task="'+added.id+'"]')?.scrollIntoView({block:'nearest'})
       }
       $('capture').focus()
     }
     $('capture').oninput=()=>change(false)
-    $('completed').ontoggle=fitAll
+    $('completed').ontoggle=()=>{if(mode==='todos') renderTasks()}
     $('todos').addEventListener('input',e=>{
       if(!e.target.dataset.task) return
       const row=db.todos.find(r=>r.id===e.target.dataset.task)
@@ -686,15 +1062,14 @@
       }
     }))
     document.addEventListener('keydown',e=>{
-      if(e.isComposing || dialog.open) return
+      if(e.isComposing || dialog.open || document.querySelector('[data-ui-popover]')) return
       if(e.altKey && ['1','2'].includes(e.key)) {e.preventDefault(); switchMode(e.key==='1'?'todos':'notes');return}
       if(e.key==='Escape') {window.toolboxBack();return}
       if(e.key==='Enter' && e.target.dataset.task) {e.preventDefault();e.target.blur()}
       const key=e.target.dataset.task || (e.target.classList.contains('handle')?e.target.dataset.value:'')
       if(e.altKey && key && ['ArrowUp','ArrowDown'].includes(e.key)) {
         e.preventDefault()
-        const rows=M.orderedTodos(live(db.todos)).filter(t=>!t.done),idx=rows.findIndex(t=>t.id===key)
-        reorder(rows,key,idx+(e.key==='ArrowUp'?-1:1))
+        moveTask(key,null,e.key==='ArrowUp'?-1:1)
         document.querySelector('[data-task="'+key+'"]')?.focus()
       }
       if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){e.preventDefault();run(flush)}
@@ -702,7 +1077,7 @@
     })
     $('active').onpointerdown=e=>{
       const handle=e.target.closest('.handle')
-      if(!handle) return
+      if(!handle || e.pointerType==='touch') return
       e.preventDefault()
       handle.setPointerCapture(e.pointerId)
       let target
@@ -715,18 +1090,35 @@
       handle.onpointerup=()=>{
         if(!target) return
         target.classList.remove('target')
-        const rows=M.orderedTodos(live(db.todos)).filter(r=>!r.done)
-        reorder(rows,handle.dataset.value,rows.findIndex(r=>r.id===target.dataset.key))
+        moveTask(handle.dataset.value,target.dataset.key)
       }
     }
     $('documents').ondragstart=e=>{if(e.target.closest('.doc')) e.dataTransfer.setData('application/x-toolbox-note',e.target.closest('.doc').dataset.value)}
     $('documents').ondragover=e=>{if(e.dataTransfer.types.includes('application/x-toolbox-note')) e.preventDefault()}
     $('documents').ondrop=e=>{
       e.preventDefault()
-      const target=e.target.closest('.doc'), rows=visibleNotes()
-      if(target && currentFolder() && !$('query').value) reorder(rows,e.dataTransfer.getData('application/x-toolbox-note'),rows.findIndex(r=>r.id===target.dataset.value))
+      const key=e.dataTransfer.getData('application/x-toolbox-note')
+      const source=db.notes.find(r=>r.id===key && !r.deleted)
+      if(!source || $('query').value || folder===':trash') return
+      const dest=e.target.closest('[data-folder]')?.dataset.folder
+      const target=e.target.closest('.doc')?.dataset.value
+      const peer=db.notes.find(r=>r.id===target)
+      if(!dest && !peer) return
+      const to=dest||peer.folder
+      if(source.folder!==to) {
+        source.folder=to
+        touch(source);change()
+        if(selected===source.id) {folder=to||':all';renderNote()}
+        reveal(to);renderLibrary()
+      }
+      const rows=live(db.notes).filter(r=>r.folder===to)
+      if(peer) reorder(rows,key,rows.indexOf(peer))
     }
     window.toolboxBack=()=>{
+      if(document.querySelector('[data-ui-popover]')) {
+        window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+        return true
+      }
       const editing=document.querySelector('.te-dialog[open]')
       if(editing) editing.close()
       else if(dialog.open) dialog.close()
@@ -735,41 +1127,75 @@
       else return false
       return true
     }
-    window.addEventListener('resize',fitAll)
+    let width=innerWidth
+    window.addEventListener('resize',()=>{if(width!==innerWidth){width=innerWidth;fitAll()}})
     mobile.addEventListener('change',()=>toggleRail(!mobile.matches))
     systemDark.addEventListener('change',theme)
     window.addEventListener('online',()=>scheduleSync(1000))
-    const savePosition=()=>{if(db){change(false);run(flush)}}
+    const savePosition=()=>{
+      if(!db || frozen) return
+      const p=db.prefs
+      if(mode==='notes'?$('paper').scrollTop!==(p.scroll||0):$('todos').scrollTop!==(p.top||0)) change(false)
+      run(flush)
+    }
+    const refreshDay=()=>{
+      if(mode==='todos' && displayedDay!==today() && !document.activeElement?.dataset.task) {
+        if(draftDay===displayedDay) draftDay=today()
+        renderTasks()
+      }
+    }
+    window.addEventListener('toolbox-resumed',refreshDay)
+    setInterval(refreshDay,60000)
     window.addEventListener('toolbox-pausing',savePosition)
     document.addEventListener('visibilitychange',()=>{if(document.hidden) savePosition(); else scheduleSync(1000)})
     window.addEventListener('focus',()=>scheduleSync(1800))
     setInterval(()=>{if(!document.hidden && !syncBusy) scheduleSync(1000)},90000)
   }
   window.addEventListener('toolbox-closing',()=>run(async()=>{
-    if(db) { change(false); await flush() }
+    if(db && mode && !frozen) {
+      const p=db.prefs
+      if(mode==='notes'?$('paper').scrollTop!==(p.scroll||0):$('todos').scrollTop!==(p.top||0)) change(false)
+      await flush()
+    }
     await call('window',{action:'closed'})
   }))
+  const startup=$('startup')
+  $('retry').onclick=()=>location.reload()
+  function stage(message) {
+    $('loading').textContent=message
+  }
   async function start() {
-    const [data,statusInfo]=await Promise.all([call('load'),call('status').catch(()=>({account:null,platform:window.NativeWorkspace?'android':'windows'}))])
+    const platform=window.NativeWorkspace?'android':'windows'
+    const [data,statusInfo]=await Promise.all([call('load'),call('status').catch(()=>({account:null,platform}))])
     host=statusInfo
-    wire()
     db=M.open(data)
+    theme()
     if(!db.migration.reviewed) {
       // Never write an empty library before the verified migration snapshot.
       frozen=true
+      stage('正在备份旧版记录…')
       try { await preview(true) }
       catch(error) { db=null; throw error }
       finally { frozen=false }
     }
+    wire()
     hydrate(db)
+    startup.hidden=true
+    if(data?.migration?.reviewed && db.todos.some((t,i)=>JSON.stringify(t.cycle)!==JSON.stringify(data.todos[i]?.cycle) || t.time!==data.todos[i]?.time || t.day!==data.todos[i]?.day)) {
+      change(false)
+      run(flush)
+    }
+    if(window.NativeWorkspace) requestAnimationFrame(()=>{
+      call('ready',{height:innerHeight,content:$(mode).clientHeight}).catch(()=>{})
+    })
     scheduleSync(1500)
   }
   start().catch(e=>{
-    fail(e)
-    if(!db) {
-      dialog.querySelector('button').onclick=()=>location.reload()
-      dialog.querySelector('.primary').textContent='重试'
-      dialog.querySelector('.primary').onclick=()=>location.reload()
-    }
+    frozen=true
+    $('todos').hidden=true
+    $('notes').hidden=true
+    startup.hidden=false
+    stage(e?.message || '工作区未能载入，原有记录仍在本机')
+    $('retry').hidden=false
   })
 })()
