@@ -1,376 +1,193 @@
 package com.self.toolbox
 
-import android.app.Application
+import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Intent
-import android.graphics.Color as AndroidColor
-import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import com.self.toolbox.coreui.LocalToolboxExtendedColors
-import com.self.toolbox.coreui.LocalToolboxPluginMenu
+import androidx.compose.ui.viewinterop.AndroidView
 import com.self.toolbox.coreui.ToolboxTheme
-import com.self.toolbox.coreui.isToolboxDarkTheme
-import com.self.toolbox.coreui.resolveToolboxExtendedColors
-import com.self.toolbox.pluginapi.PluginActionBus
-import com.self.toolbox.pluginapi.PluginStorageSandbox
-import com.self.toolbox.pluginapi.ToolboxHostContext
-import com.self.toolbox.pluginapi.ToolboxServiceRegistry
 import com.self.toolbox.pluginapi.ToolboxThemeMode
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
 
 class ToolboxActivity : ComponentActivity() {
+    private val app get() = application as ToolboxApplication
+    private var updates by mutableStateOf(false)
+    private var web: WebView? = null
+    private var pendingIntentResult: CompletableDeferred<Intent?>? = null
+    private var pendingFiles: ValueCallback<Array<Uri>>? = null
+    private val documentPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data.takeIf { result.resultCode == Activity.RESULT_OK }
+        val files = pendingFiles
+        pendingFiles = null
+        if (files != null) {
+            val uris = buildList {
+                data?.data?.let { add(it) }
+                data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { add(it) } }
+            }.filter { it.scheme == "content" }.distinct()
+            files.onReceiveValue(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
+        } else pendingIntentResult?.complete(data)
+    }
+    private val authorization = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        pendingIntentResult?.complete(result.data.takeIf { result.resultCode == Activity.RESULT_OK })
+    }
 
-    private var currentRoute by mutableStateOf<ResolvedRoute>(ResolvedRoute.Hub)
-    private var showPluginMenu by mutableStateOf(false)
-    private var showToolboxSettings by mutableStateOf(false)
-    private var showUpdateCenter by mutableStateOf(false)
+    private suspend fun prompt(launch: () -> Unit): Intent? = withContext(Dispatchers.Main) {
+        check(pendingIntentResult == null && pendingFiles == null)
+        val reply = CompletableDeferred<Intent?>()
+        pendingIntentResult = reply
+        try {
+            launch()
+            reply.await()
+        } finally { pendingIntentResult = null }
+    }
 
-    private val toolboxApp: ToolboxApplication
-        get() = application as ToolboxApplication
+    internal suspend fun connect(): JsonObject {
+        val chooser = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+        val name = prompt { documentPicker.launch(chooser) }?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            ?: throw DriveIssue("已取消登录")
+        return app.cloud.login(name) { request: IntentSenderRequest -> prompt { authorization.launch(request) } }
+    }
+
+    internal fun chooseFiles(files: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        if (pendingIntentResult != null || pendingFiles != null) return false
+        val images = params.acceptTypes.isNotEmpty() && params.acceptTypes.all { it.startsWith("image/") }
+        pendingFiles = files
+        try {
+            documentPicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (images) "image/*" else "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+            })
+        } catch (_: Exception) {
+            pendingFiles = null
+            files.onReceiveValue(null)
+        }
+        return true
+    }
+
+    internal suspend fun exportDocument(name: String, text: String): JsonPrimitive {
+        require(name.isNotBlank() && name.none { it == '/' || it == '\\' || it.isISOControl() })
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = when (name.substringAfterLast('.').lowercase()) {
+                "html" -> "text/html"
+                "json" -> "application/json"
+                "md" -> "text/markdown"
+                else -> "text/plain"
+            }
+            putExtra(Intent.EXTRA_TITLE, name)
+        }
+        val uri = prompt { documentPicker.launch(intent) }?.data ?: throw DriveIssue("已取消导出")
+        require(uri.scheme == "content")
+        checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray()) }
+        return JsonPrimitive(true)
+    }
+
+    internal suspend fun restoreDocument(): JsonElement {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        val uri = prompt { documentPicker.launch(intent) }?.data ?: return JsonNull
+        require(uri.scheme == "content")
+        val bytes = checkNotNull(contentResolver.openInputStream(uri)).use { it.readBytes() }
+        // This returns a verified candidate. The shared UI must confirm and persist it separately.
+        val candidate = json(bytes).checkedWorkspace()
+        app.localIo.async { app.storage.protectBeforeRestore() }.await()
+        return candidate
+    }
+
+    internal fun showUpdates() { updates = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
-
-        val app = toolboxApp
+        enableEdgeToEdge()
+        window.isNavigationBarContrastEnforced = false
         if (app.recovery.maintenance) {
-            setContent {
-                ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) { RecoveryScreen(this, app.recovery) }
-            }
+            setContent { ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) { RecoveryScreen(this, app.recovery) } }
             return
         }
-        val claimedId = dispatchIntentToPlugins(intent)
-        val enabledIds = app.enabledPlugins().map { it.id }
-        val resolved = ToolboxRouter.resolveInitialRoute(
-            settings = app.settingsStore.settings.value,
-            enabledPluginIds = enabledIds,
-            claimedPluginId = claimedId,
-        )
-        currentRoute = resolved
-        if (resolved is ResolvedRoute.Plugin) {
-            app.settingsStore.recordLastPlugin(resolved.pluginId)
-        }
-
-        val hostContext = object : ToolboxHostContext {
-            override val application: Application = app
-            override val themeMode: StateFlow<ToolboxThemeMode> = app.settingsStore.themeMode
-            override val appVersionName: String = BuildConfig.VERSION_NAME
-            override val appVersionCode: Int = BuildConfig.VERSION_CODE
-            override val services: ToolboxServiceRegistry = app.services
-            override val actionBus: PluginActionBus = app.actionBus
-
-            override fun storageFor(pluginId: String): PluginStorageSandbox = app.storageFor(pluginId)
-
-            override fun openPluginSwitcher() {
-                showPluginMenu = true
-            }
-
-            override fun openHub() {
-                showPluginMenu = false
-                showToolboxSettings = false
-                showUpdateCenter = false
-                currentRoute = ResolvedRoute.Hub
-            }
-
-            override fun openPlugin(pluginId: String) {
-                if (app.enabledPlugins().none { it.id == pluginId }) return
-                showPluginMenu = false
-                showToolboxSettings = false
-                showUpdateCenter = false
-                currentRoute = ResolvedRoute.Plugin(pluginId)
-                app.settingsStore.recordLastPlugin(pluginId)
-            }
-
-            override fun openToolboxSettings() {
-                showPluginMenu = false
-                showUpdateCenter = false
-                showToolboxSettings = true
-            }
-
-            override fun openUpdateCenter() {
-                showPluginMenu = false
-                showToolboxSettings = false
-                showUpdateCenter = true
-            }
-
-            override fun showToast(message: String) {
-                Toast.makeText(this@ToolboxActivity, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-
         setContent {
-            ToolboxAppHost(
-                app = app,
-                activity = this,
-                host = hostContext,
-                route = currentRoute,
-                showPluginMenu = showPluginMenu,
-                showSettings = showToolboxSettings,
-                showUpdateCenter = showUpdateCenter,
-                onDismissPluginMenu = { showPluginMenu = false },
-                onDismissSettings = { showToolboxSettings = false },
-                onDismissUpdateCenter = { showUpdateCenter = false },
-                onSelectPlugin = { pluginId -> hostContext.openPlugin(pluginId) },
-                onOpenHub = { hostContext.openHub() },
-                onOpenSettings = { hostContext.openToolboxSettings() },
-                onOpenUpdateCenter = { hostContext.openUpdateCenter() },
-                onOpenUpdateCenterFromSettings = {
-                    showPluginMenu = false
-                    showUpdateCenter = true
-                },
-            )
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (toolboxApp.recovery.maintenance) return
-        toolboxApp.drive.visible = true
-        toolboxApp.drive.schedule(800)
-        toolboxApp.enabledPlugins().forEach { plugin ->
-            if (plugin.isActivated) {
-                plugin.onActivityResume(this)
+            ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) {
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize()) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+                            factory = { createWorkspaceView(this@ToolboxActivity, app).also { web = it } },
+                        )
+                        BackHandler(enabled = !updates) {
+                            val page = web ?: return@BackHandler
+                            page.evaluateJavascript("Boolean(window.toolboxBack && window.toolboxBack())") { handled ->
+                                if (handled != "true" && !isFinishing) moveTaskToBack(true)
+                            }
+                        }
+                        if (updates) UpdateCenter(app) { updates = false }
+                    }
+                }
             }
         }
     }
 
     override fun onPause() {
+        web?.evaluateJavascript("window.dispatchEvent(new Event('toolbox-pausing'))", null)
         super.onPause()
-        if (toolboxApp.recovery.maintenance) return
-        toolboxApp.drive.visible = false
-        toolboxApp.enabledPlugins().forEach { plugin ->
-            if (plugin.isActivated) {
-                plugin.onActivityPause(this)
-            }
-        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web?.evaluateJavascript("window.dispatchEvent(new Event('toolbox-resumed'))", null)
     }
 
     override fun onDestroy() {
+        pendingIntentResult?.cancel()
+        pendingFiles?.onReceiveValue(null)
+        pendingFiles = null
+        web?.let { it.removeJavascriptInterface("NativeWorkspace"); it.destroy() }
+        web = null
         super.onDestroy()
-        toolboxApp.plugins.forEach { plugin ->
-            if (plugin.isActivated) {
-                plugin.onActivityDestroy(this)
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (toolboxApp.recovery.maintenance) return
-        setIntent(intent)
-        val claimedId = dispatchIntentToPlugins(intent)
-        if (claimedId != null && toolboxApp.settingsStore.settings.value.isPluginEnabled(claimedId)) {
-            showPluginMenu = false
-            showToolboxSettings = false
-            showUpdateCenter = false
-            currentRoute = ResolvedRoute.Plugin(claimedId)
-            toolboxApp.settingsStore.recordLastPlugin(claimedId)
-        }
-    }
-
-    private fun dispatchIntentToPlugins(intent: Intent?): String? {
-        if (intent == null) return null
-        val app = toolboxApp
-        for (plugin in app.enabledPlugins()) {
-            if (plugin.handleIntent(app, intent)) {
-                return plugin.id
-            }
-        }
-        return null
     }
 }
 
-@Composable
-private fun ToolboxAppHost(
-    app: ToolboxApplication,
-    activity: ComponentActivity,
-    host: ToolboxHostContext,
-    route: ResolvedRoute,
-    showPluginMenu: Boolean,
-    showSettings: Boolean,
-    showUpdateCenter: Boolean,
-    onDismissPluginMenu: () -> Unit,
-    onDismissSettings: () -> Unit,
-    onDismissUpdateCenter: () -> Unit,
-    onSelectPlugin: (String) -> Unit,
-    onOpenHub: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenUpdateCenter: () -> Unit,
-    onOpenUpdateCenterFromSettings: () -> Unit,
-) {
+@Composable private fun ToolboxActivity.UpdateCenter(app: ToolboxApplication, close: () -> Unit) {
     val settings by app.settingsStore.settings.collectAsState()
-    val allPlugins = app.plugins
-    val enabledPlugins = remember(allPlugins, settings.disabledPluginIds) {
-        allPlugins.filter { settings.isPluginEnabled(it.id) }
-    }
     val repo = settings.githubUpdateRepo
-    var latestHostRelease by remember(repo) { mutableStateOf<ToolboxReleaseInfo?>(null) }
-    var checkError by remember(repo) { mutableStateOf<String?>(null) }
+    var latest by remember(repo) { mutableStateOf<ToolboxReleaseInfo?>(null) }
+    var error by remember(repo) { mutableStateOf<String?>(null) }
     var checking by remember(repo) { mutableStateOf(true) }
-    var checkRequest by remember(repo) { mutableIntStateOf(0) }
-    val hasAnyUpdate = latestHostRelease?.isNewer == true
-
-    // Run a silent check at startup and whenever the saved update source changes.
-    LaunchedEffect(repo, checkRequest) {
+    var request by remember(repo) { mutableIntStateOf(0) }
+    LaunchedEffect(repo, request) {
         checking = true
-        checkError = null
+        error = null
         try {
             ToolboxUpdater.checkLatestRelease(repo).fold(
-                onSuccess = { latestHostRelease = it },
-                onFailure = { checkError = it.message ?: "无法检查更新" },
+                onSuccess = { latest = it },
+                onFailure = { error = it.message ?: "无法检查更新" },
             )
-        } finally {
-            checking = false
-        }
+        } finally { checking = false }
     }
-
-    // Switch to another enabled plugin or the Hub if the current plugin was disabled.
-    LaunchedEffect(route, enabledPlugins) {
-        if (route is ResolvedRoute.Plugin && enabledPlugins.none { it.id == route.pluginId }) {
-            val fallback = enabledPlugins.firstOrNull()
-            if (fallback != null) {
-                onSelectPlugin(fallback.id)
-            } else {
-                onOpenHub()
-            }
-        }
-    }
-
-    val isDark = isToolboxDarkTheme(settings.themeMode)
-    DisposableEffect(activity, isDark) {
-        val barStyle = if (isDark) {
-            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-        } else {
-            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-        }
-        activity.enableEdgeToEdge(
-            statusBarStyle = barStyle,
-            navigationBarStyle = barStyle,
+    Surface(Modifier.fillMaxSize()) {
+        ToolboxUpdateCenterScreen(
+            services = app.services, repo = repo, release = latest, checking = checking, checkError = error,
+            onCheck = { request++ },
+            onSaveRepo = { next -> app.settingsStore.update { it.copy(githubUpdateRepo = next) } },
+            onToast = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
+            onBack = close,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            activity.window.isNavigationBarContrastEnforced = false
-        }
-        onDispose {}
-    }
-
-    val extendedColors = resolveToolboxExtendedColors(settings.themeMode)
-    CompositionLocalProvider(LocalToolboxExtendedColors provides extendedColors) {
-        // Both routes are translucent during the crossfade. The system window can
-        // have the opposite theme when the user overrides it in Toolbox.
-        Box(modifier = Modifier.fillMaxSize().background(extendedColors.rail)) {
-            AnimatedContent(
-                targetState = route,
-                transitionSpec = {
-                    fadeIn(tween(170)) togetherWith fadeOut(tween(130))
-                },
-                label = "toolboxRoute",
-            ) { target ->
-                val activePlugin = (target as? ResolvedRoute.Plugin)
-                    ?.let { r -> enabledPlugins.firstOrNull { it.id == r.pluginId } }
-
-                if (activePlugin != null) {
-                    // Anchor the popup inside the title. Only the incoming route owns it during a crossfade.
-                    val menu: @Composable () -> Unit = {
-                        ToolboxTheme(themeMode = settings.themeMode) {
-                            PluginMenu(
-                                expanded = showPluginMenu && target == route,
-                                enabledPlugins = enabledPlugins,
-                                activePluginId = activePlugin.id,
-                                hasAnyUpdate = hasAnyUpdate,
-                                onDismiss = onDismissPluginMenu,
-                                onSelectPlugin = onSelectPlugin,
-                                onOpenUpdateCenter = onOpenUpdateCenter,
-                                onOpenSettings = onOpenSettings,
-                            )
-                        }
-                    }
-                    CompositionLocalProvider(LocalToolboxPluginMenu provides menu) {
-                        activePlugin.Content(host = host, activity = activity)
-                    }
-                } else {
-                    ToolboxTheme(themeMode = settings.themeMode) {
-                        ToolboxHubScreen(
-                            enabledPlugins = enabledPlugins,
-                            hasAnyUpdate = hasAnyUpdate,
-                            onOpenPlugin = onSelectPlugin,
-                            onOpenUpdateCenter = onOpenUpdateCenter,
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
-                }
-            }
-
-            ToolboxTheme(themeMode = settings.themeMode) {
-                AnimatedVisibility(
-                    visible = showSettings,
-                    enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(150)),
-                    exit = slideOutHorizontally(tween(170)) { it } + fadeOut(tween(130)),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    ToolboxSettingsScreen(
-                        activity = activity,
-                        cloud = app.drive,
-                        settings = settings,
-                        allPlugins = allPlugins,
-                        hasAnyUpdate = hasAnyUpdate,
-                        onTogglePlugin = { id, enabled -> app.setPluginEnabled(id, enabled) },
-                        onUpdateSettings = { app.settingsStore.update(it) },
-                        onOpenUpdateCenter = onOpenUpdateCenterFromSettings,
-                        onBack = onDismissSettings,
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = showUpdateCenter,
-                    enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(150)),
-                    exit = slideOutHorizontally(tween(170)) { it } + fadeOut(tween(130)),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    ToolboxUpdateCenterScreen(
-                        services = app.services,
-                        repo = repo,
-                        release = latestHostRelease,
-                        checking = checking,
-                        checkError = checkError,
-                        onCheck = { checkRequest++ },
-                        onSaveRepo = { next -> app.settingsStore.update { it.copy(githubUpdateRepo = next) } },
-                        onToast = { host.showToast(it) },
-                        onBack = onDismissUpdateCenter,
-                    )
-                }
-            }
-        }
     }
 }

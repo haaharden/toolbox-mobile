@@ -43,7 +43,7 @@ internal fun RecoveryGate(activity: ComponentActivity, resume: Boolean, dismiss:
         title = { Text(if (resume) "继续云同步？" else "进入本机恢复中心？") },
         text = {
             Text((if (resume) "下次冷启动将按原分组合并，云端较新内容可能再次出现。请先确认本机数据无误。"
-                else "请先保存编辑。下次冷启动将暂停插件、专注守护、提醒和云同步，只打开本机恢复中心。") +
+                else "请先保存编辑。下次启动将暂停编辑与云同步，只打开本机恢复中心。") +
                 "\n\n确认后在系统应用信息中点「强行停止」，再从桌面打开 Toolbox。不要卸载或清除数据。")
         },
         confirmButton = {
@@ -116,8 +116,8 @@ internal fun RecoveryScreen(activity: ComponentActivity, session: RecoverySessio
         Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("本机恢复中心", style = MaterialTheme.typography.headlineSmall)
-            Text("安全模式 · 插件和云同步已暂停。恢复点包含待办插件数据目录及已有附件，不含用量统计库、独立专注状态、全局设置、账号或云端历史。")
-            Text("恢复后云同步保持暂停。结束维护请点下方按钮，再从桌面打开应用。", color = MaterialTheme.colorScheme.primary)
+            Text("安全模式 · 编辑和云同步已暂停。新版恢复点包含待办、笔记、修订、附件与迁移记录，保留旧版数据目录。账号、全局设置和云端历史另存。")
+            Text("恢复后需要重新连接 Google Drive。结束维护后请从桌面打开应用。", color = MaterialTheme.colorScheme.primary)
             OutlinedButton(enabled = !busy, onClick = { run(LocalAction.LEAVE) }) { Text("结束维护并关闭应用") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = { run(LocalAction.CREATE) }) { Text("立即备份") }

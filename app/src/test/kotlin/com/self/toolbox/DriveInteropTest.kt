@@ -106,6 +106,32 @@ class DriveInteropTest {
         val journals = store(JournalRepository::class.java)
         val data = TodoStores(tasks, journals, thoughts, reward)
         val step = requireNotNull(System.getenv("TOOLBOX_TEST_STEP"))
+        if (step == "reconnect") {
+            val archive = LegacyDriveImport(File(root, "v1-test"))
+            val docs = archive.documents(setOf("todo", "meals"), drive::legacyFiles)
+            assertEquals(setOf("todo", "meals"), docs.values.map { it.jsonObject.str("scope") }.toSet())
+            assertTrue(archive.imageFiles().keys.any { it.startsWith("meals/") })
+        }
+        if (step == "edit") {
+            for (scope in listOf("todos", "notes")) {
+                val replica = WorkspaceReplica(scope, File(root, "workspace/$scope"))
+                val open = { index: DriveIndex -> drive.collection("Toolbox-v2-$scope-", index) }
+                val state = replica.pull(open).single().jsonObject
+                val record = state.getValue(scope).jsonArray.single().jsonObject
+                val changed = buildJsonObject {
+                    record.forEach { (key, value) -> put(key, value) }
+                    put("updated", 2)
+                    if (scope == "notes") {
+                        assertEquals("<p>桌面初稿</p><img src=\"data:image/png;base64,aGVsbG8=\">", record.str("html"))
+                        put("title", "手机改稿")
+                    } else {
+                        assertEquals("跨端验证", record.str("text"))
+                        put("done", true)
+                    }
+                }
+                replica.push(JsonObject(state + (scope to JsonArray(listOf(changed)))), open)
+            }
+        }
         val symptoms = com.self.phonetodo.data.SymptomRepository(File(root, "symptoms"))
         val symptomReplica = Replica(File(root, "cloud"), com.self.phonetodo.sync.SymptomCloud { symptoms })
         symptomReplica.syncAndExport()

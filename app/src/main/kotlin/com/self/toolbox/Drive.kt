@@ -290,10 +290,61 @@ internal class Drive(
         }
     }
 
+    /** Read-only v1 migration. Never call directory(), resolve(), put() or any v1 runtime.
+     * A folder missing from the original account means no available files, not permission
+     * to recreate it. Use the same private-folder and ownership checks as the live transport. */
+    fun legacyFiles(scope: String): CloudFiles {
+        verify(identity != null && scope in legacyScopes)
+        fun lookup(vararg parts: String): String? {
+            var parent = "root"
+            var key = "v2"
+            for (part in listOf("Toolbox") + parts) {
+                key += "." + cloudHash(part.toByteArray()).take(12)
+                val rows = listFiles("trashed = false and (appProperties has { key='tb' and value='$key' } or ('$parent' in parents and name = '$part'))")
+                if (rows.isEmpty()) return null
+                val folder = rows.singleOrNull() ?: throw DriveIssue("旧版云目录重复，请核对后重试")
+                verify(folder.property("tb") == key && folder.str("mimeType") == "application/vnd.google-apps.folder")
+                checkPrivate(folder, parent)
+                parent = folder.str("id")
+            }
+            return parent
+        }
+        val prefix = "Toolbox-v1-$scope-"
+        val ids = mutableMapOf<String, String>()
+        fun collect(parent: String, kind: String) {
+            for (file in listFiles("trashed = false and '$parent' in parents")) {
+                val property = file.property("tb") ?: continue
+                if (!property.startsWith(prefix)) continue
+                val name = property.removePrefix(prefix)
+                verify(name.matches(valid) && name.startsWith(kind))
+                checkPrivate(file, parent)
+                file["sha256Checksum"]?.let { verify(it.jsonPrimitive.content == name.drop(2)) }
+                ids[name] = file.str("id")
+            }
+        }
+        lookup("_系统")?.let { collect(it, "r-") }
+        if (ids.isNotEmpty()) when (scope) {
+            "meals" -> lookup("饮食", "照片")?.let { collect(it, "b-") }
+            "articles" -> lookup("文章", "配图")?.let { collect(it, "b-") }
+        }
+        return object : CloudFiles {
+            override fun checkActive() = guard()
+            override fun names() = ids.keys.toSet()
+            override fun read(name: String): ByteArray {
+                val bytes = download(ids[name] ?: throw CloudCorruption())
+                verify(cloudHash(bytes) == name.drop(2))
+                return bytes
+            }
+            override fun put(name: String, bytes: ByteArray): Nothing = throw UnsupportedOperationException("旧版云端资料只读")
+        }
+    }
+
     fun collection(prefix: String, index: DriveIndex): CloudFiles {
         verify(identity != null && prefix.matches(Regex("[A-Za-z0-9-]+-")))
-        val parent = directory(index,"_系统")
+        val workspace = prefix == "Toolbox-v2-todos-" || prefix == "Toolbox-v2-notes-"
+        val parent = if (workspace) directory(index, "_系统", "v2") else directory(index, "_系统")
         val blobs = when (prefix) {
+            "Toolbox-v2-notes-" -> parent
             "Toolbox-v1-meals-" -> directory(index, "饮食", "照片")
             "Toolbox-v1-articles-" -> directory(index, "文章", "配图")
             else -> null
@@ -312,7 +363,7 @@ internal class Drive(
         if (page == null) {
             index.files.clear()
             index.cursor = json(send("drive/v3/changes/startPageToken")).str("startPageToken")
-            val files = listOfNotNull(parent,blobs).flatMap { listFiles("trashed = false and '$it' in parents") }
+            val files = listOfNotNull(parent,blobs).distinct().flatMap { listFiles("trashed = false and '$it' in parents") }
             files.forEach(::add)
         } else {
             val seen = mutableSetOf<String>()
@@ -347,7 +398,7 @@ internal class Drive(
                 verify(name.matches(valid) && cloudHash(bytes) == name.drop(2))
                 if (name in index.files.values) return
                 val meta = buildJsonObject {
-                    if (name.startsWith("b-")) {
+                    if (!workspace && name.startsWith("b-")) {
                         if (prefix == "Toolbox-v1-meals-") {
                             put("mimeType", "image/jpeg")
                             put("name", "餐照 " + name.substring(2, 14) + ".jpg")

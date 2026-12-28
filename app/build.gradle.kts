@@ -157,11 +157,11 @@ kotlin {
 dependencies {
   implementation(project(":platform:sdk"))
   implementation(project(":platform:ui"))
-  implementation(project(":platform:shell-components"))
 
-  // Both APK variants include every built-in plugin as an Android library.
+
+  // v1 plugins and their receivers are solely compatibility fixtures for offline tests.
   rootProject.subprojects.filter { it.path.startsWith(":plugins:") }.forEach {
-    implementation(project(it.path))
+    testImplementation(project(it.path))
   }
 
   val composeBom = platform(libs.androidx.compose.bom)

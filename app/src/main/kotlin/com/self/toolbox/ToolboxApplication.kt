@@ -1,87 +1,31 @@
 package com.self.toolbox
 
 import android.app.Application
-import com.self.toolbox.pluginapi.PluginActionBus
-import com.self.toolbox.pluginapi.PluginStorageSandbox
-import com.self.toolbox.pluginapi.ToolboxHostApp
 import com.self.toolbox.pluginapi.ToolboxPlugin
-import com.self.toolbox.pluginapi.ToolboxServiceRegistry
-import com.self.toolbox.shellcomponents.ToolboxShellComponents
 import java.util.ServiceLoader
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.*
 
-/** Registers the built-in plugins without starting their heavy runtimes. */
-class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.pluginapi.CloudOwner {
+class ToolboxApplication : Application() {
     internal val recovery by lazy {
-        RecoverySession(filesDir, noBackupFilesDir, BuildConfig.VERSION_NAME) { dir, report ->
-            plugins.single { it.id == "todo" }.validateLocalBackup(dir, report)
+        RecoverySession(filesDir, noBackupFilesDir, BuildConfig.VERSION_NAME) { root, _ ->
+            WorkspaceStorage(root, noBackupFilesDir).validateRecovery()
         }
     }
-    internal val drive by lazy { GoogleCloud(this) }
-    override val cloud: com.self.toolbox.pluginapi.CloudAccess get() = drive
-
-    lateinit var settingsStore: ToolboxSettingsStore
-        private set
-
-    var plugins: List<ToolboxPlugin> = emptyList()
-        private set
-
-    private val sandboxes = ConcurrentHashMap<String, PluginStorageSandbox>()
-
-    override val services: ToolboxServiceRegistry by lazy {
-        DefaultToolboxServiceRegistry(
-            isPluginEnabled = { pluginId -> settingsStore.settings.value.isPluginEnabled(pluginId) },
-        )
-    }
-
-    override val actionBus: PluginActionBus by lazy {
-        DefaultPluginActionBus(
-            appProvider = { this },
-            pluginsProvider = { plugins },
-            isPluginEnabled = { pluginId -> settingsStore.settings.value.isPluginEnabled(pluginId) },
-        )
-    }
+    internal val storage by lazy { WorkspaceStorage(filesDir, noBackupFilesDir) }
+    internal val cloud by lazy { WorkspaceCloud(this) }
+    internal val services = DefaultToolboxServiceRegistry { false }
+    internal val settingsStore by lazy { ToolboxSettingsStore(this) }
+    // Serialize local writes across rotation and Activity recreation. No service or work scheduled.
+    internal val localIo = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     override fun onCreate() {
         super.onCreate()
-        // Long-press recovery must be able to set the cold-start marker even
-        // if plugin registration or replay of a pending commit crashes.
         if (getProcessName() == "$packageName:recoveryEntry") return
-        settingsStore = ToolboxSettingsStore(this)
-        ToolboxShellComponents.init(this, services)
-        plugins = discoverBuiltInPlugins(classLoader)
-        if (recovery.maintenance) return
-        settingsStore.update { it.withInstalledPlugins(plugins.map { plugin -> plugin.id }) }
-        val enabled = enabledPlugins()
-        enabled.forEach { it.onRegisterServices(this, services) }
-        DynamicShortcutSync.publish(this, enabled)
-        if (!recovery.paused) drive.start()
+        if (!recovery.maintenance) localIo.launch { retireLegacyAlarms(this@ToolboxApplication) }
     }
-
-    override fun refreshShortcuts() = DynamicShortcutSync.publish(this, enabledPlugins())
-
-    fun enabledPlugins(): List<ToolboxPlugin> {
-        val settings = settingsStore.settings.value
-        return if (recovery.maintenance) emptyList() else plugins.filter { settings.isPluginEnabled(it.id) }
-    }
-
-    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
-        val plugin = plugins.firstOrNull { it.id == pluginId } ?: return
-        settingsStore.update { cur ->
-            val disabled = if (enabled) cur.disabledPluginIds - pluginId else cur.disabledPluginIds + pluginId
-            cur.copy(disabledPluginIds = disabled)
-        }
-        plugin.onEnabledChanged(this, enabled, services)
-        drive.pluginsChanged()
-        DynamicShortcutSync.publish(this, enabledPlugins())
-    }
-
-    override fun storageFor(pluginId: String): PluginStorageSandbox =
-        sandboxes.getOrPut(pluginId) { DefaultPluginStorageSandbox(this, pluginId) }
 }
 
+// Only v1 interoperability tests supply a ServiceLoader descriptor.
 internal fun discoverBuiltInPlugins(loader: ClassLoader): List<ToolboxPlugin> =
-    ServiceLoader.load(ToolboxPlugin::class.java, loader)
-        .toList()
-        .distinctBy { it.id }
+    ServiceLoader.load(ToolboxPlugin::class.java, loader).toList().distinctBy { it.id }
         .sortedWith(compareBy<ToolboxPlugin> { it.order }.thenBy { it.id })

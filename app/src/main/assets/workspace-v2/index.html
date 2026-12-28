@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- @design Toolbox笔记工作台 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
+  <title>Toolbox</title>
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="editor.css">
+  <script src="./android.js"></script>
+  <script defer src="model.js"></script>
+  <script defer src="migration.js"></script>
+  <script defer src="editor.js"></script>
+  <script defer src="workspace.js"></script>
+</head>
+<body>
+  <header id="bar">
+    <button id="brand" data-act="switch" aria-label="Toolbox，切换栏目" aria-haspopup="menu" aria-expanded="false">
+      <svg width="24" height="24" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l10-5 10 5-10 5z" fill="currentColor" opacity=".22"/><path d="M3 9l10 5 10-5-10-5zM3 14l10 5 10-5M3 19l10 5 10-5"/></svg>
+      Toolbox <span data-icon="down"></span>
+    </button>
+    <div id="switch" role="menu" hidden></div>
+    <div class="fill"></div>
+    <span id="status" role="status"></span>
+    <button data-act="settings" data-icon="settings" aria-label="设置与同步" title="设置与同步"></button>
+    <div id="window-tools" hidden></div>
+  </header>
+  <main id="todos" hidden>
+    <section class="list">
+      <h1>待办<span id="count"></span></h1>
+      <form id="quick"><button type="submit" data-icon="plus" aria-label="添加待办" title="添加待办"></button>
+        <input id="capture" aria-label="待办内容" placeholder="添加待办" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="return" aria-label="确认添加" data-icon="enter"></button>
+      </form>
+      <div id="active"></div>
+      <details id="completed"><summary></summary><div id="done"></div></details>
+    </section>
+  </main>
+  <main id="notes" hidden>
+    <div id="scrim" data-act="dismiss"></div>
+    <aside id="rail" aria-label="笔记目录">
+      <div class="rail-head"><h2>笔记</h2><div class="fill"></div>
+        <button data-act="import" data-icon="import" aria-label="导入文件" title="导入 Markdown、HTML 或文本"></button>
+        <button data-act="new" data-icon="write" aria-label="新建笔记" title="新建笔记"></button>
+      </div>
+      <label id="searchbox"><span data-icon="search"></span><input type="search" id="query" aria-label="搜索全部笔记" placeholder="搜索笔记"></label>
+      <div id="library">
+        <nav id="filters"></nav>
+        <div class="row caption">文件夹<div class="fill"></div><button data-act="folder" data-icon="folderPlus" aria-label="新建文件夹" title="新建文件夹"></button></div>
+        <nav id="tree"></nav>
+      </div>
+      <div class="row caption" id="list-heading"></div>
+      <div id="documents"></div>
+      <button id="trash" data-act="trash" class="nav"><span data-icon="trash"></span>回收站</button>
+    </aside>
+    <section id="desk">
+      <div id="trail" class="row"></div>
+      <div class="paper" id="paper"><article id="page"></article></div>
+    </section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="modal-title"></dialog>
+  <input type="file" accept=".txt,.md,.markdown,.html,.htm" id="file" hidden multiple>
+  <noscript>请开启 JavaScript 以载入本地工作区。</noscript>
+</body>
+</html>
