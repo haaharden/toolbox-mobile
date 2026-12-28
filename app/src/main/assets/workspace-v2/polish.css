@@ -25,9 +25,7 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #quickPick>div { background:transparent; border-color:transparent }
 #quickPick button,#quick #cycle { color:var(--muted); font-size:13px; padding:6px 9px }
 #quickPick button:hover,#quick #cycle:hover { background:var(--hover) }
-#quick #cycle.on,.task .repeat-tag { color:var(--accent) }
-.task .repeat-tag { padding:0 6px; gap:5px; width:auto; font-size:12px; margin:5px 4px; height:26px }
-.task .due,.task .repeat-tag { white-space:nowrap }
+#quick #cycle.on { color:var(--accent) }
 .inline-clock { min-width:65px }
 .inline-clock>div { width:100% }
 #pickers>div:first-child { flex:1.3 }
@@ -101,11 +99,6 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
   #quick .return>span:last-child { display:none }
   #quickPick>div:first-child button span { max-width:82px }
   #quickPick>div>button { min-height:32px }
-  .task:has(.repeat-tag) { flex-wrap:wrap; padding-bottom:7px }
-  .task:has(.repeat-tag) .task-text { flex-basis:calc(100% - 87px); flex-grow:1 }
-  .task:has(.repeat-tag) .options { order:1 }
-  .task .repeat-tag { order:2; margin:0 5px 0 39px; font-size:12px; height:27px }
-  .task:has(.repeat-tag) .due { order:3; margin:0; height:27px }
   #pickers>div>button { font-size:13px; padding:6px; gap:3px }
   #pickers>div { min-width:0 }
   #rail { width:100%; box-shadow:none; padding:14px 15px; z-index:5 }
@@ -137,8 +130,6 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
   #rail .rail-head { padding-left:0 }
   #todos { scrollbar-gutter:auto }
   #quickPick button svg { display:block; width:14px }
-  .task .repeat-tag { margin-top:-4px }
-  .task:has(.repeat-tag) .due { margin-top:-4px }
 }
 @media(max-width:370px){#quickPick button svg { display:none }}
 
@@ -258,7 +249,7 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #ranges,.task-actions { display:flex; align-items:center; gap:4px; flex:none }
 #ranges { padding:3px; background:var(--selected); border-radius:11px }
 #ranges button { padding:6px 14px; gap:7px; border-radius:8px; color:var(--muted); font-weight:500 }
-#ranges [aria-pressed=true] { color:var(--text); background:var(--card); box-shadow:0 1px 3px #00000014; font-weight:600 }
+#ranges [aria-pressed=true] { color:var(--text); font-weight:600 }
 #ranges span { font:500 12px/18px var(--sans); color:var(--muted); padding:0; background:none }
 #ranges [aria-pressed=true] span { color:var(--accent) }
 .task-actions button { font-size:13px; min-height:34px; border-radius:8px }
@@ -266,13 +257,12 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #fullCreate { border:1px solid var(--line); background:var(--card); width:34px }
 .task textarea[readonly] { cursor:pointer; user-select:none; pointer-events:none }
 .task textarea:not([readonly]) { outline:1px solid var(--border); border-radius:4px }
-#overdue { display:flex; align-items:center; justify-content:space-between; padding:6px 14px; background:var(--tint); color:var(--accent); border-radius:10px; font-size:13px }
-#overdue button { font-weight:550; padding-inline:10px }
+.overdue { display:flex; align-items:center; justify-content:space-between; padding:6px 14px; background:var(--tint); color:var(--accent); border-radius:10px; font-size:13px }
+.overdue button { font-weight:550; padding-inline:10px }
 #task-title { width:100%; display:block; resize:none; margin:7px 0 16px; padding:11px 12px; min-height:68px; max-height:35vh; background:var(--well); border-radius:9px; line-height:1.6; border:1px solid var(--line); font-size:15px }
 #task-title:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 2px var(--tint) }
 #dialog label[for=task-title],.editor-labels { font-size:13px; color:var(--muted) }
 .editor-labels { display:grid; grid-template-columns:1.35fr 1fr; margin-bottom:7px }
-.task .due { border-radius:20px; background:var(--well); border:1px solid var(--line); font-size:11.5px }
 .android #fullCreate,.android #dateline,.android .empty-add { display:none }
 .android .task-actions { position:fixed; z-index:6; right:21px; bottom:24px }
 .android #compose { width:56px; height:56px; border-radius:18px; font-size:0; gap:0; padding:0; box-shadow:0 4px 14px #0002 }
@@ -281,7 +271,6 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 .android #progress { margin-left:auto }
 .android #todos { scrollbar-gutter:auto; scroll-padding-bottom:90px }
 .android .list { padding-bottom:100px }
-.android .task .handle { display:none }
 .android .touch-edit { position:absolute; inset:0; user-select:none; -webkit-touch-callout:none }
 @media(max-width:720px),(hover:none) {
   #control .panel-top { height:56px }
@@ -307,3 +296,37 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #child-rows input[type=checkbox] { accent-color:var(--accent); width:17px; height:17px }
 #child-rows input:checked+input { text-decoration:line-through; color:var(--muted) }
 #add-child { color:var(--accent); font-size:13px }
+
+/* Move the list and segmented control together, leaving the toolbar and FAB still. */
+#todos { overflow-x:hidden; touch-action:pan-y pinch-zoom }
+#todos .list { position:relative; min-height:100% }
+.task-page { display:flow-root }
+.task-page.preview { position:absolute; pointer-events:none; overflow:clip; overflow-clip-margin:8px }
+#todos.sliding .task-page { will-change:transform; pointer-events:none }
+#todos.settling .task-page,#todos.settling #ranges::before { transition:transform 245ms cubic-bezier(.2,.8,.18,1) }
+#ranges { display:grid; grid-template-columns:repeat(2,1fr); position:relative; isolation:isolate; gap:0; --position:0 }
+#ranges:has([data-value=all][aria-pressed=true]) { --position:1 }
+#ranges::before {
+  content:""; position:absolute; inset:3px auto 3px 3px; width:calc(50% - 3px); z-index:-1;
+  border-radius:8px; background:var(--card); box-shadow:0 1px 3px #00000014;
+  transform:translate3d(calc(var(--position)*100%),0,0)
+}
+#ranges button { white-space:nowrap; transition:color .15s ease }
+#ranges button[aria-pressed=true] { background:none }
+.task .due {
+  align-items:center; gap:5px; padding:0 8px; margin:7px 3px; min-height:0; height:22px; width:auto;
+  max-width:46%; border-radius:12px; background:var(--well); border:1px solid var(--line);
+  font-size:11.5px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap
+}
+.task .due.strong { color:var(--accent); background:var(--tint); border-color:var(--border) }
+.task .due svg,.task .due time { flex:none }
+.task .due time:not(:nth-child(2)) { border-left:1px solid var(--line); padding-left:6px; line-height:1 }
+@media (hover:hover) { .task .due:hover { color:var(--accent); border-color:var(--border) } }
+@media (hover:none), (max-width:720px) {
+  .task { display:grid; grid-template-columns:42px minmax(0,1fr) auto 34px; grid-template-rows:auto auto }
+  .task .options { grid-column:4; grid-row:1 }
+  .task .pinned { grid-column:3; grid-row:1; padding-top:13px }
+  .task .due { position:relative; grid-column:2/5; grid-row:2; justify-self:start; margin:-5px 0 10px 1px; max-width:calc(100% - 14px); border:none; height:21px }
+  .task .due::after { content:""; position:absolute; inset:-5px -4px -8px }
+  .task .due svg { width:12px; height:12px }
+}

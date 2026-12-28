@@ -55,9 +55,11 @@
         <button type="submit" class="return" aria-label="确认添加"><span>添加</span><span data-icon="enter"></span></button>
       </form>
       <button id="permission" data-act="permission" hidden></button>
-      <div id="overdue" hidden></div>
-      <div id="active"></div>
-      <details id="completed"><summary></summary><div id="done"></div></details>
+      <div id="task-page" class="task-page">
+        <div id="overdue" class="overdue" hidden></div>
+        <div id="active" class="active-list"></div>
+        <details id="completed" class="completed"><summary></summary><div id="done" class="done-list"></div></details>
+      </div>
     </section>
   </main>
   <main id="notes" hidden>

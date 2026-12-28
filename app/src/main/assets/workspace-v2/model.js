@@ -192,29 +192,30 @@
         const week=day?'周'+'日一二三四五六'[d.getDay()]:''
         groups.set(day,{day,relative,date,week,items:[]})
       }
-      const seen=new Set([row.id])
-      let parent=index.get(row.parentId)
-      while(parent && parent.done===done && schedule(parent)===day && !seen.has(parent.id)) {
-        seen.add(parent.id)
-        parent=index.get(parent.parentId)
-      }
-      groups.get(day).items.push({row,depth:Math.min(5,seen.size-1)})
+      groups.get(day).items.push(row)
     }
-    // Today stays in reach even with a large backlog. Undated tasks stay together.
-    const rank=k=>!k?'9':done?k:k>=today?'0'+k:'1'+k
+    // Sort only within each displayed day. Children with a different day
+    // or a completed parent take their own place in that day's schedule.
+    for(const group of groups.values()) {
+      const depths=new Map()
+      group.items=orderedTodos(group.items,bySchedule).map(row=>{
+        const depth=Math.min(5,(depths.get(row.parentId)??-1)+1)
+        depths.set(row.id,depth)
+        return {row,depth}
+      })
+    }
     return [...groups.values()].sort((a,b)=>{
       if(!a.day || !b.day) return Number(!a.day)-Number(!b.day)
-      if(done || (a.day<today && b.day<today)) return b.day.localeCompare(a.day)
-      return rank(a.day).localeCompare(rank(b.day))
+      return done?b.day.localeCompare(a.day):a.day.localeCompare(b.day)
     })
   }
   function taskView(rows,range,now=new Date()) {
     const today=dayKey(now)
-    const ordered=orderedTodos(rows.filter(t=>!t.deleted)).map(t=>
+    const visible=rows.filter(t=>!t.deleted).map(t=>
       t.cycle && !t.done?{...t,day:occurrence(t,today)}:t)
-    const all=taskGroups(ordered,false,now)
+    const all=taskGroups(visible,false,now)
     const due=all.filter(g=>g.day && g.day<=today)
-    const completed=taskGroups(ordered,true,now)
+    const completed=taskGroups(visible,true,now)
     const count=groups=>groups.reduce((n,g)=>n+g.items.length,0)
     const finished=completed.find(g=>g.day===today)?.items.length||0
     return {active:range==='today'?due:all,done:range==='today'?completed.filter(g=>g.day===today):completed,
@@ -260,10 +261,17 @@
     return row
   }
   const byOrder = (a,b) => a.order-b.order || a.created-b.created || (a.id < b.id ? -1 : a.id === b.id ? 0 : 1)
+  // A view preference must not reorder migration records or synced data.
+  function bySchedule(a,b) {
+    if(a.done) return (b.doneAt||0)-(a.doneAt||0) || byId(a,b)
+    return Number(!!b.pinned)-Number(!!a.pinned) ||
+      (a.time||'24:00').localeCompare(b.time||'24:00') ||
+      b.created-a.created || byId(a,b)
+  }
   // Only group visible rows. A hidden, completed or missing parent must never
   // make a child disappear. An iterative walk also handles malformed cycles.
-  function orderedTodos(rows) {
-    const ordered=[...rows].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||byOrder)
+  function orderedTodos(rows,compare=byOrder) {
+    const ordered=[...rows].sort(compare)
     const ids=new Set(ordered.map(r=>r.id)), children=new Map()
     for(const r of ordered) {
       if(!ids.has(r.parentId)) continue

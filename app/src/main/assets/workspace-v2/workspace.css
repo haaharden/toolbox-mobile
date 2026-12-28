@@ -62,7 +62,7 @@ kbd { font:12px var(--sans); color:var(--muted) }
 #count { border-radius:8px; background:var(--selected); color:var(--muted); padding:2px 7px; font:600 13px/18px var(--sans); letter-spacing:0 }
 #dateline,#progress { color:var(--muted); font-size:13px; gap:7px }
 .ring { border-radius:50%; width:15px; height:15px; background:conic-gradient(var(--accent) var(--sweep),var(--line) 0); -webkit-mask:radial-gradient(transparent 45%,#000 50%) }
-#quick,.group,#completed,.clear { background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow); border-radius:13px }
+#quick,.group,.completed,.clear { background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow); border-radius:13px }
 #quick { padding:7px 8px 7px 16px; gap:10px; margin-bottom:22px; border-color:var(--border); transition:box-shadow .15s }
 #quick>span { color:var(--accent) }
 #quick:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--tint) }
@@ -73,7 +73,7 @@ kbd { font:12px var(--sans); color:var(--muted) }
 .return,.primary { background:var(--text); color:var(--bg); font-weight:600 }
 .return:hover,.primary:hover { background:var(--text); filter:brightness(.92) }
 .return svg { opacity:.7; width:15px }
-.group,#completed { margin-top:15px; overflow:hidden }
+.group,.completed { margin-top:15px; overflow:hidden }
 .group h2 { font-size:14px; font-weight:600; gap:10px; margin:0; background:var(--well); padding:9px 19px; border-bottom:1px solid var(--rule); line-height:21px }
 .group h2 span { font-size:12px; font-weight:400; color:var(--muted) }
 .group.today h2 { background:var(--tint) }
@@ -86,19 +86,18 @@ kbd { font:12px var(--sans); color:var(--muted) }
 .task button { width:36px; height:36px; color:var(--muted); padding:0; flex:none }
 .task [data-act=toggle] { color:var(--check) }
 .task [data-act=toggle] svg { width:21px; height:21px }
-.task [data-act=toggle]:hover,#done [data-act=toggle] { color:var(--accent); background:transparent }
-.task .handle { position:absolute; left:0; width:21px; cursor:grab; touch-action:none }
-.task .handle,.task .options { opacity:0 }
+.task [data-act=toggle]:hover,.done-list [data-act=toggle] { color:var(--accent); background:transparent }
+.task .options { opacity:0 }
 .task:is(:hover,:focus-within) button { opacity:1 }
-.task.target,.doc.target { box-shadow:inset 0 2px var(--accent) }
+.doc.target { box-shadow:inset 0 2px var(--accent) }
 @media (hover:hover) { .task:hover { background:var(--hover) } }
-#completed { color:var(--muted) }
-#completed summary { list-style:none; padding:12px 18px; width:100%; justify-content:flex-start; font-size:13px }
-#completed[open] summary svg { transform:rotate(90deg) }
-#done textarea { text-decoration:line-through }
-#done .group { margin:0; border:0; box-shadow:none; border-radius:0 }
-#done h2 { border-top:1px solid var(--line) }
-#done h2 strong { font-size:13px }
+.completed { color:var(--muted) }
+.completed summary { list-style:none; padding:12px 18px; width:100%; justify-content:flex-start; font-size:13px }
+.completed[open] summary svg { transform:rotate(90deg) }
+.done-list textarea { text-decoration:line-through }
+.done-list .group { margin:0; border:0; box-shadow:none; border-radius:0 }
+.done-list h2 { border-top:1px solid var(--line) }
+.done-list h2 strong { font-size:13px }
 .clear { display:flex; flex-direction:column; align-items:center; gap:7px; padding:42px 0; color:var(--muted); font-size:13px }
 .clear svg { color:var(--accent); margin-bottom:5px }
 .clear strong { font-size:16px; color:var(--text) }
@@ -192,8 +191,6 @@ dialog .actions button,.primary { padding:7px 14px }
   .task button { width:42px; height:46px }
   .task+.task:before { left:44px }
   .task .options { opacity:.72 }
-  .task .handle { display:none }
-  .task:focus-within .handle { position:static; display:flex; width:25px }
   dialog { padding:18px; border-radius:17px }
   #bar { height:50px; padding:0 8px }
   #rail { position:absolute; inset:0 auto 0 0; z-index:3; width:min(86vw,330px); box-shadow:12px 0 30px #0001 }
@@ -223,18 +220,12 @@ dialog .actions button,.primary { padding:7px 14px }
 #quick #when { padding-inline:7px }
 #quick .clock + .return { margin-left:3px }
 #permission { display:block; margin:-13px 0 10px auto; color:var(--accent); font-size:12px }
-.task .due { width:auto; gap:4px; padding:0 7px; height:26px; margin:5px 0; font-size:12px; font-variant-numeric:tabular-nums }
-.task .due svg { width:14px; height:14px }
-.today .due { color:var(--accent); background:var(--tint) }
 .task-text { position:relative; display:flex; flex:1; min-width:0 }
 #calendar,#editTime { min-width:0; width:100%; height:42px }
 dialog .date-input { margin-bottom:10px }
 dialog .date-input #calendar { flex:1.4 }
 dialog .date-input #editTime { flex:1 }
 dialog .row .fill { min-width:0 }
-.drag-preview { position:fixed; z-index:45; top:0; background:var(--card); box-shadow:0 12px 32px #19140c33; border:1px solid var(--border); padding:14px 17px; border-radius:11px; pointer-events:none; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:15px }
-.task.lifted { opacity:.35; background:var(--tint) }
-.task.target.after { box-shadow:inset 0 -2px var(--accent) }
 @media (hover:none), (max-width:720px) {
   #quick { display:grid; grid-template-columns:24px 51px minmax(0,1fr) 56px; gap:3px 4px; padding:9px 10px 8px }
   #quick>span { justify-self:center; grid-area:1/1 }
@@ -245,10 +236,7 @@ dialog .row .fill { min-width:0 }
   #quick .return { grid-area:2/4; min-height:34px }
   #quick .return>span:first-child { display:inline }
   #quick .return>span:last-child { display:none }
-  .task .handle,.task:focus-within .handle { display:none }
-  .task .due { padding:0 5px; height:30px; margin:8px 0 }
   .task .options { width:34px }
-  .task .due svg { display:none }
   .touch-edit { position:absolute; inset:0; user-select:none; -webkit-touch-callout:none }
   .task-text:focus-within .touch-edit { pointer-events:none }
   #quick .clock { justify-self:start; grid-area:2/3 }

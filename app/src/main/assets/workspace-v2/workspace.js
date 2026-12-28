@@ -21,7 +21,7 @@
     pin:'m15 3 6 6-3 1-5 5v4l-8-8h4l5-5zM9 15l-6 6', plus:'M12 5v14M5 12h14', down:'M6 9l6 6 6-6', next:'M9 6l6 6-6 6',
     tick:'M4 12l5 5L20 6', square:'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z',
     enter:'M20 6v9H5m5-5-5 5 5 5', close:'M6 6l12 12M6 18 18 6', maximize:'M5 5h14v14H5z',
-    minimize:'M5 12h14', grip:'M9 5h.1M9 12h.1M9 19h.1M15 5h.1M15 12h.1M15 19h.1',
+    minimize:'M5 12h14',
     settings:'M3 7h6m5 0h7M3 17h10m5 0h3M9 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
     note:'M5 3h14v18H5zM9 3v18M12 8h4M12 12h3', write:'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 11 18 3l3 3-8 8-4 1z',
     folder:'M3 5h7l2 2h9v12H3z',import:'M12 3v12M7 10l5 5 5-5M4 15v5h16v-5',
@@ -33,7 +33,7 @@
   }
   paths.checked=paths.square+'M7 12l3 3 7-7'
   paths.folderPlus=paths.folder+'M12 10v6M9 13h6'
-  const icon=(name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(['grip','more'].includes(name)?3:1.7)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>'
+  const icon=(name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='more'?3:1.7)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>'
   const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
   const btn=(act,label,i='',value='',cls='')=>'<button type="button" data-act="'+act+'" data-value="'+esc(value)+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" class="'+cls+'">'+(i?icon(i):esc(label))+'</button>'
   const choice=(act,label,i='',value='',cls='')=>'<button class="choice '+cls+'" data-act="'+act+'" data-value="'+esc(value)+'">'+(i?icon(i):'')+'<span>'+esc(label)+'</span></button>'
@@ -115,8 +115,8 @@
     el.style.height='auto'
     el.style.height=el.scrollHeight+'px'
   }
-  function fitAll(){
-    const fields=[...document.querySelectorAll(mode==='todos'?'.task textarea':'#title')]
+  function fitAll(scope=document){
+    const fields=[...scope.querySelectorAll(mode==='todos'?'.task textarea':'#title')]
     for(const f of fields) f.style.height='auto'
     const heights=fields.map(f=>f.scrollHeight)
     fields.forEach((f,i)=>{if(heights[i]) f.style.height=heights[i]+'px'})
@@ -160,10 +160,22 @@
   }
   const groupTitle=g=>'<strong>'+esc(g.relative||g.date)+'</strong>'+
     (g.day?'<span>'+(g.relative?g.date+' · ':'')+g.week+'</span>':'')
+  function reminderBadge(t) {
+    if(t.done || !(t.time || t.cycle)) return ''
+    const repeat=t.cycle?M.frequency(t.cycle):''
+    const label=[t.strongAlert?'强提醒':'',repeat,t.time].filter(Boolean).join(' ')
+    const action=t.time?'quickTime':'taskMenu'
+    return '<button class="due'+(t.strongAlert?' strong':'')+'" data-act="'+action+'" data-value="'+t.id+'" '+
+      'aria-label="调整提醒 '+esc(label)+'" title="'+esc(label)+'">'+icon(repeat?'repeat':'clock',13)+
+      (t.strongAlert?'<span>强提醒</span>':'')+
+      (repeat?'<span class="repeat-tag">'+esc(repeat)+'</span>':'')+
+      (t.time?'<time>'+t.time+'</time>':'')+'</button>'
+  }
   function renderTasks() {
+    cancelSlide()
     displayedDay=today()
     dateButton()
-    const currentRange=db.prefs.range==='all'?'all':'today'
+    const currentRange=range()
     const view=M.taskView(db.todos,currentRange)
     const focused=currentRange==='today'
     $('count').textContent=view.all
@@ -173,24 +185,27 @@
     $('dateline').textContent=(now.getMonth()+1)+'月'+now.getDate()+'日 · 周'+'日一二三四五六'[now.getDay()]
     $('progress').hidden=!focused || !total
     $('progress').innerHTML='<span class="ring" style="--sweep:'+Math.round(360*view.finished/(total||1))+'deg"></span>今日完成 '+view.finished+' / '+total
-    $('overdue').hidden=!focused || !view.overdue.length
-    $('overdue').innerHTML='<span>'+view.overdue.length+' 项已逾期</span>'+btn('postpone','顺延今日')
+    drawList($('task-page'),view,focused)
+    fitAll()
+  }
+  function drawList(page,view,focused) {
+    const overdue=page.querySelector('.overdue'), history=page.querySelector('.completed')
+    overdue.hidden=!focused || !view.overdue.length
+    overdue.innerHTML='<span>'+view.overdue.length+' 项已逾期</span>'+btn('postpone','顺延今日')
     const completed=view.done.reduce((n,g)=>n+g.items.length,0)
-    $('completed').hidden=!completed
-    $('completed').querySelector('summary').innerHTML=icon('next',15)+(focused?'今日已完成':'已完成')+' <span>'+completed+'</span>'
+    history.hidden=!completed
+    history.querySelector('summary').innerHTML=icon('next',15)+(focused?'今日已完成':'已完成')+' <span>'+completed+'</span>'
     function task({row:t,depth}) {
       return '<div class="task" data-key="'+t.id+'" style="--indent:'+depth+'" title="'+esc(t.categoryName||'')+'">'+
-        (!t.done?btn('grip','拖动排序，或按 Alt 加上、下方向键','grip',t.id,'handle'):'')+
         btn('toggle',t.done?'恢复待办':'完成待办',t.done?'checked':'square',t.id)+
         '<div class="task-text"><textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" readonly enterkeyhint="enter">'+esc(t.text)+'</textarea>'+(t.done?'':'<span class="touch-edit" aria-hidden="true"></span>')+'</div>'+
         (t.pinned && !t.done?'<span class="pinned" title="已置顶">'+icon('pin',14)+'</span>':'')+
-        (t.cycle && !t.done?'<button class="repeat-tag" data-act="taskMenu" data-value="'+t.id+'">'+icon('repeat',14)+M.frequency(t.cycle)+'</button>':'')+
-        (t.time && !t.done?'<button class="due" aria-label="调整提醒时间 '+t.time+'" data-act="quickTime" data-value="'+t.id+'">'+icon('clock',14)+(t.strongAlert?'强提醒 ':'')+t.time+'</button>':'')+
+        reminderBadge(t)+
         btn('taskMenu',t.done?'查看安排或删除':'调整日期、时间和重复，或删除','more',t.id,'options')+'</div>'
     }
     for(const done of [false,true]) {
-      const el=$(done?'done':'active')
-      if(done && !$('completed').open) {el.replaceChildren();continue}
+      const el=page.querySelector(done?'.done-list':'.active-list')
+      if(done && !history.open) {el.replaceChildren();continue}
       const groups=done?view.done:view.active
       el.innerHTML=groups.map(g=>'<section class="group'+(g.day===displayedDay?' today':'')+'" data-day="'+g.day+'">'+
         '<h2>'+groupTitle(g)+'<span class="fill"></span><span>'+g.items.length+' 项</span></h2>'+
@@ -198,10 +213,9 @@
     }
     if(!view.active.length) {
       const message=focused?(view.finished?'今日待办已清空':'今日暂无待办'):completed?'待办都完成了':'还没有待办'
-      $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+message+'</strong>'+
+      page.querySelector('.active-list').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+message+'</strong>'+
         (focused && view.all?btn('range','所有 '+view.all+' 项','','all'):btn('fullCreate','添加待办','plus','','empty-add'))+'</div>'
     }
-    fitAll()
   }
   function revealTask(t) {
     if(!t.done && (!t.day || t.day>today())) db.prefs.range='all'
@@ -410,44 +424,6 @@
       }
     }
   }
-  function moveTask(key,target,offset) {
-    const rows=M.orderedTodos(live(db.todos)).filter(t=>!t.done)
-    const source=rows.find(t=>t.id===key)
-    if(!source) return
-    const group=document.querySelector('[data-task="'+key+'"]')?.closest('.group')
-    if(!group) return
-    if(offset) {
-      const ids=[...group.querySelectorAll('.task')].map(el=>el.dataset.key)
-      target=ids[ids.indexOf(key)+offset]
-    }
-    if(!target || key===target) return
-    const dest=document.querySelector('[data-task="'+target+'"]')?.closest('.group')
-    if(!dest) return
-    const before=rows.map(row=>[row.id,row.order])
-    const prior={day:source.day,time:source.time,cycle:source.cycle}
-    if(group!==dest) {
-      source.day=dest.dataset.day||null
-      if(!source.day) {source.time=null;source.cycle=null}
-      else if(source.cycle) {
-        source.cycle={...source.cycle,anchor:source.day}
-        source.day=M.occurrence(source,today())
-      }
-      touch(source)
-    }
-    reorder(rows,key,rows.findIndex(t=>t.id===target))
-    const moved=source.day && source.day!==dest.dataset.day?'按重复规则移至 '+source.day:'已移至 '+source.day
-    toast(group===dest?'已调整顺序':source.day?moved:'已移至未定日期',()=>{
-      const index=new Map(db.todos.map(r=>[r.id,r]))
-      const task=index.get(key)
-      if(!task) return
-      Object.assign(task,prior);touch(task)
-      for(const [id,order] of before){
-        const row=index.get(id)
-        if(row && order!==row.order){row.order=order;touch(row)}
-      }
-      persistSchedule()
-    })
-  }
   function reorder(rows,key,target) {
     const idx=rows.findIndex(t=>t.id===key)
     if(idx<0 || target<0 || target>=rows.length || idx===target) return
@@ -473,6 +449,7 @@
     const initial=mode==null
     menu(false)
     if(next===mode) return
+    cancelSlide()
     if(!initial) {undo=null;$('toast').hidden=true}
     if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
     if(mode==='todos') db.prefs.top=$('todos').scrollTop
@@ -796,6 +773,7 @@
         command('saveRepo','保存',false,checking||!!serviceBusy)+'</div>'+command('defaultRepo','恢复默认',false,checking||!!serviceBusy)+'</details>')
   }
   function settings(next=mobile.matches?'':'general',refresh=false) {
+    cancelSlide()
     if(!refresh) {feedback='';serviceError='';menu(false)}
     if(!mobile.matches && !next) next='general'
     section=next
@@ -1165,9 +1143,7 @@
     const task=db.todos.find(r=>r.id===value && !r.deleted)
     const f=db.folders.find(r=>r.id===value)
     switch(act) {
-      case 'range':
-        db.prefs.range=value==='all'?'all':'today'
-        renderTasks();$('todos').scrollTop=0;change(false);return
+      case 'range': selectRange(value);return
       case 'compose':
         if(isAndroid()) return editMobile()
         $('quick').hidden=!$('quick').hidden
@@ -1402,76 +1378,135 @@
       }
     }
   }
-  function wireDrag() {
-    const area=$('active'), scroller=$('todos')
-    let drag=null
-    function end(commit=false) {
-      const d=drag
-      if(!d) return
-      drag=null
-      clearTimeout(d.timer)
-      cancelAnimationFrame(d.frame)
-      if(!d.ghost) return
-      d.row.classList.remove('lifted')
-      d.ghost.remove()
-      d.target?.classList.remove('target','after')
-      if(commit && d.target) moveTask(d.row.dataset.key,d.target.dataset.key)
-    }
-    function track(d) {
-      const bounds=scroller.getBoundingClientRect()
-      const edge=Math.min(68,bounds.height/5)
-      if(d.y<bounds.top+edge) scroller.scrollTop-=Math.min(12,(bounds.top+edge-d.y)/4)
-      if(d.y>bounds.bottom-edge) scroller.scrollTop+=Math.min(12,(d.y-bounds.bottom+edge)/4)
-      d.ghost.style.transform='translateY('+(d.y-26)+'px)'
-      const hit=document.elementFromPoint(d.x,d.y)
-      const target=hit?.closest('#active .task') || hit?.closest('#active .group')?.querySelector('.task')
-      if(d.target!==target) {
-        d.target?.classList.remove('target','after')
-        d.target=target===d.row?null:target
-        if(d.target) {
-          d.target.classList.add('target')
-          d.target.classList.toggle('after',!!(d.row.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING))
-        }
+  // Only keep a second, inert page while sliding. Both pages use the same row
+  // renderer. A cancelled gesture never changes the saved range or the scroll.
+  let slide=null, finger=null
+  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+  const range=()=>db.prefs.range==='all'?'all':'today'
+  function cancelSlide() {
+    finger=null
+    if(!slide) return
+    clearTimeout(slide.timer)
+    slide.preview.remove()
+    slide=null
+    $('task-page').style.removeProperty('transform')
+    $('ranges').style.removeProperty('--position')
+    $('todos').classList.remove('sliding','settling')
+  }
+  function startSlide() {
+    const page=$('task-page'), viewport=$('todos')
+    const sign=range()==='today'?1:-1
+    const next=sign===1?'all':'today'
+    const preview=document.createElement('div')
+    preview.className='task-page preview'
+    preview.inert=true
+    preview.innerHTML='<div class="overdue"></div><div class="active-list"></div>'+
+      '<details class="completed"><summary></summary><div class="done-list"></div></details>'
+    preview.querySelector('details').open=$('completed').open
+    drawList(preview,M.taskView(db.todos,next),next==='today')
+    const width=viewport.clientWidth
+    preview.style.top=page.offsetTop+viewport.scrollTop+'px'
+    preview.style.left=page.offsetLeft+'px'
+    preview.style.width=page.offsetWidth+'px'
+    preview.style.maxHeight=viewport.clientHeight+'px'
+    page.after(preview)
+    slide={preview,sign,next,width}
+    viewport.classList.add('sliding')
+    paintSlide(0)
+    fitAll(preview)
+  }
+  function paintSlide(fraction) {
+    const {preview,width,sign}=slide
+    const x=sign*width
+    $('task-page').style.transform='translate3d('+(-x*fraction)+'px,0,0)'
+    preview.style.transform='translate3d('+(x*(1-fraction))+'px,0,0)'
+    $('ranges').style.setProperty('--position',sign===1?fraction:1-fraction)
+  }
+  function finishSlide(next) {
+    cancelSlide()
+    if(!next) return
+    db.prefs.range=next
+    renderTasks()
+    $('todos').scrollTop=0
+    change(false)
+  }
+  function settle(commit) {
+    const next=commit?slide.next:null
+    if(reduced()) return finishSlide(next)
+    const current=slide
+    $('todos').classList.add('settling')
+    paintSlide(commit?1:0)
+    const end=()=>{if(slide===current) finishSlide(next)}
+    current.preview.addEventListener('transitionend',end,{once:true})
+    current.timer=setTimeout(end,300)
+  }
+  function selectRange(next) {
+    cancelSlide()
+    if(range()===next) return
+    if(reduced()) return finishSlide(next)
+    startSlide()
+    settle(true)
+  }
+  function wirePager() {
+    const area=$('todos')
+    // Android WebView may synthesize a click after a swipe on a reminder.
+    // A real next tap has its own touchstart and is never debounced.
+    let suppressTap=false
+    area.addEventListener('click',e=>{
+      if(suppressTap && e.detail && e.sourceCapabilities?.firesTouchEvents!==false) {
+        suppressTap=false
+        e.preventDefault()
+        e.stopImmediatePropagation()
       }
-      d.frame=requestAnimationFrame(()=>track(d))
-    }
+    },true)
     area.addEventListener('touchstart',e=>{
-      end()
-      const row=e.target.closest('.task')
-      if(!row || e.touches.length!==1 || e.target.closest('button') || e.target===document.activeElement) return
+      suppressTap=false
+      if(e.touches.length!==1) {cancelSlide();return}
+      if(slide || e.target.closest('form,.task-actions,textarea:not([readonly])')) return
       const {clientX:x,clientY:y}=e.touches[0]
-      const d=drag={row,x,y}
-      d.timer=setTimeout(()=>{
-        if(d!==drag || dialog.open) return
-        const box=row.getBoundingClientRect()
-        d.ghost=document.createElement('div')
-        d.ghost.className='drag-preview'
-        d.ghost.textContent=row.querySelector('textarea').value
-        d.ghost.style.left=box.left+'px'
-        d.ghost.style.width=box.width+'px'
-        document.body.append(d.ghost)
-        row.classList.add('lifted')
-        track(d)
-      },380)
+      finger={x,y,last:x,at:e.timeStamp,start:e.timeStamp,v:0}
     },{passive:true})
     area.addEventListener('touchmove',e=>{
-      if(!drag) return
-      if(e.touches.length!==1) return end()
+      const p=finger
+      if(!p || e.touches.length!==1) return
       const {clientX:x,clientY:y}=e.touches[0]
-      if(!drag.ghost) {
-        if(Math.hypot(x-drag.x,y-drag.y)>8) end()
-        return
+      const dx=x-p.x,dy=y-p.y
+      if(!slide) {
+        if(Math.max(Math.abs(dx),Math.abs(dy))<7) return
+        if(Math.abs(dx)<Math.abs(dy)*1.25) {finger=null;return}
+        startSlide()
       }
       if(e.cancelable) e.preventDefault()
-      drag.x=x; drag.y=y
+      const dt=e.timeStamp-p.at
+      if(dt>=12) {
+        p.v=slide.sign*(p.last-x)/dt
+        p.at=e.timeStamp
+        p.last=x
+      }
+      const fraction=Math.min(1,-slide.sign*dx/slide.width)
+      if(!reduced()) paintSlide(Math.max(-.055,fraction<0?fraction*.14:fraction))
     },{passive:false})
-    area.addEventListener('contextmenu',e=>{if(drag) e.preventDefault()})
-    area.addEventListener('touchcancel',()=>end())
     area.addEventListener('touchend',e=>{
-      if(drag?.ghost && e.cancelable) e.preventDefault()
-      end(true)
+      const p=finger
+      finger=null
+      if(!p) return
+      // A fast fling may only deliver start/end while WebView is busy.
+      const end=e.changedTouches[0]
+      const dx=(end?.clientX??p.last)-p.x
+      if(!slide) {
+        if(Math.abs(dx)<12 || Math.abs(dx)<Math.abs((end?.clientY??p.y)-p.y)*1.25) return
+        startSlide()
+      }
+      suppressTap=true
+      if(e.cancelable) e.preventDefault()
+      const fraction=-slide.sign*dx/slide.width
+      const elapsed=Math.max(1,e.timeStamp-p.start)
+      const speed=p.at===p.start?-slide.sign*dx/elapsed:e.timeStamp-p.at<100?p.v:0
+      settle(fraction>.08 && (speed>.5 || (fraction>.32 && speed>-.5)))
     },{passive:false})
-    window.addEventListener('blur',()=>end())
+    area.addEventListener('touchcancel',cancelSlide)
+    window.addEventListener('blur',cancelSlide)
+    window.addEventListener('resize',cancelSlide)
   }
   function wireTaskEditing() {
     $('todos').addEventListener('click',e=>{
@@ -1502,7 +1537,7 @@
     })
   }
   function wire() {
-    wireDrag()
+    wirePager()
     wireTaskEditing()
     updateAccess()
     window.addEventListener('toolbox-resumed',updateAccess)
@@ -1550,16 +1585,6 @@
     }
     $('capture').oninput=()=>change(false)
     $('capture').onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing){e.stopPropagation();$('quick').hidden=true}}
-    let swipe
-    $('todos').addEventListener('touchstart',e=>{
-      swipe=e.touches.length===1 && !e.target.closest('button,form')?[e.touches[0].clientX,e.touches[0].clientY]:null
-    },{passive:true})
-    $('todos').addEventListener('touchend',e=>{
-      if(!swipe || e.defaultPrevented || document.querySelector('.drag-preview')) return
-      const dx=e.changedTouches[0].clientX-swipe[0],dy=e.changedTouches[0].clientY-swipe[1]
-      if(Math.abs(dx)>75 && Math.abs(dx)>Math.abs(dy)*2.5) run(()=>action('range',dx<0?'all':'today'))
-      swipe=null
-    },{passive:true})
     $('completed').ontoggle=()=>{if(mode==='todos') renderTasks()}
     $('todos').addEventListener('input',e=>{
       if(!e.target.dataset.task) return
@@ -1622,33 +1647,9 @@
         }
       }
       if(e.key==='Escape') {window.toolboxBack();return}
-      const key=e.target.dataset.task || (e.target.classList.contains('handle')?e.target.dataset.value:'')
-      if(e.altKey && key && ['ArrowUp','ArrowDown'].includes(e.key)) {
-        e.preventDefault()
-        moveTask(key,null,e.key==='ArrowUp'?-1:1)
-        document.querySelector('[data-task="'+key+'"]')?.focus()
-      }
       if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){e.preventDefault();run(flush)}
       if(mode==='notes' && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='n'){e.preventDefault();newNote()}
     })
-    $('active').onpointerdown=e=>{
-      const handle=e.target.closest('.handle')
-      if(!handle || e.pointerType==='touch') return
-      e.preventDefault()
-      handle.setPointerCapture(e.pointerId)
-      let target
-      handle.onpointermove=ev=>{
-        target?.classList.remove('target')
-        target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#active .task')
-        target?.classList.add('target')
-      }
-      handle.onpointercancel=()=>target?.classList.remove('target')
-      handle.onpointerup=()=>{
-        if(!target) return
-        target.classList.remove('target')
-        moveTask(handle.dataset.value,target.dataset.key)
-      }
-    }
     $('documents').ondragstart=e=>{if(e.target.closest('.doc')) e.dataTransfer.setData('application/x-toolbox-note',e.target.closest('.doc').dataset.value)}
     $('documents').ondragover=e=>{if(e.dataTransfer.types.includes('application/x-toolbox-note')) e.preventDefault()}
     $('documents').ondrop=e=>{
