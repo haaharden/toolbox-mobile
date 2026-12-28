@@ -102,7 +102,7 @@
     if(c.interval===1 && days==='1234560') return '每天'
     if(c.interval===1 && days==='12345') return '周一至周五'
     if(c.interval===1 && days==='123456') return '周一至周六'
-    return stem+c.weekdays.map(d=>'日一二三四五六'[d]).join('、')
+    return stem+(c.interval>1?'的周':'')+c.weekdays.map(d=>'日一二三四五六'[d]).join('、')
   }
   // day is the first unfinished occurrence. Keep the original anchor across short months.
   const ordinal=s=>Date.parse(s+'T00:00:00Z')/86400000
@@ -278,16 +278,27 @@
     return payload
   }
   function scopeStats(state,scope) {
-    let local=0, shared=0, pending=0
-    for(const r of state[scope]) {
-      if(r.local) local++
-      else if(!r.deleted) {
-        shared++
-        if(scope==='todos' && !r.done) pending++
-      }
+    let local=0, shared=0, privateFolders=0, folders=0, hidden=0
+    for(const k of keys(scope)) for(const r of state[k]) {
+      if(r.deleted) {if(r.local) hidden++;continue}
+      if(k==='folders') {
+        if(r.local) privateFolders++
+        else folders++
+      } else if(r.local) local++
+      else shared++
     }
-    const privateFolders=scope==='notes'?state.folders.filter(r=>r.local).length:0
-    return {local,shared,pending,privateFolders}
+    return {local,shared,privateFolders,folders,hidden}
+  }
+  // Completion belongs in the checklist. Only report verified shared rows here.
+  function scopeSummary(state,scope,enabled,verified) {
+    const {local,shared,privateFolders,folders,hidden}=scopeStats(state,scope)
+    const quantity=(count,dirs)=>scope==='todos'?count+' 条待办':
+      [count||!dirs?count+' 篇笔记':'',dirs?dirs+' 个文件夹':''].filter(Boolean).join('、')
+    const excluded=local+privateFolders+hidden
+    const restricted=[local+privateFolders?quantity(local,privateFolders):'',hidden?hidden+' 条已删除记录':''].filter(Boolean).join('、')
+    const detail=!enabled?'同步已关闭':!shared && !folders?'暂无参与同步的'+(scope==='todos'?'待办':'笔记'):
+      (verified?'已核对 ':'待核对 ')+quantity(shared,folders)
+    return {detail,restricted,excluded,hasContent:!!(shared+folders)}
   }
   // Sharing a migration is a visibility decision, never a new edit. A stale
   // copy must not win over a completion or deletion just because it joined last.
@@ -481,5 +492,5 @@
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
     return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
 })()

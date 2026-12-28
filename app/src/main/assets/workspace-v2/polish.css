@@ -17,6 +17,10 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 .tb-controls { display:flex; align-items:center; gap:7px; min-width:0 }
 .tb-controls>div>button { min-height:33px; padding:6px 10px; gap:7px }
 #quick { gap:7px }
+.heading { flex-wrap:wrap; row-gap:6px }
+.heading h1,#progress,#dateline { white-space:nowrap }
+@media(max-width:430px) { #dateline { display:none } .heading .fill { display:none } #progress { margin-left:auto } }
+#cycle span,.repeat-tag { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #quickPick { gap:4px }
 #quickPick>div { background:transparent; border-color:transparent }
 #quickPick button,#quick #cycle { color:var(--muted); font-size:13px; padding:6px 9px }

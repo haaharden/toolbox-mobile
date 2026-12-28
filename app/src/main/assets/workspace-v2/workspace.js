@@ -68,7 +68,7 @@
   }
   const run=fn=>Promise.resolve().then(fn).catch(fail)
   function status() {
-    $('status').textContent=saveError?'保存失败':syncError?'同步暂停':persisted<version?'保存中…':syncBusy?'正在同步…':''
+    $('status').textContent=saveError?'本机保存失败':persisted<version?'正在保存…':syncBusy?'正在同步…':syncError?'同步待重试':''
     $('status').title=saveError || syncError
     const b=$('cloud')
     b.title=syncLabel()
@@ -77,7 +77,8 @@
     b.classList.toggle('spinning',syncBusy)
     b.innerHTML=icon(syncBusy?'rotate':'cloud',17)
   }
-  function change(data=true) {
+  function change(data=true,scope=mode) {
+    if(data && scope) delete db.cloud[scope+'VerifiedAt']
     version++
     clearTimeout(saveTimer)
     saveTimer=setTimeout(()=>flush().catch(fail),250)
@@ -86,6 +87,8 @@
   function remember() {
     if(!db) return
     Object.assign(db.prefs,{mode,folder,selected,draft:$('capture').value})
+    if(db.prefs.draft.trim()) db.prefs.draftSchedule={day:draftDay,time:$('alarmTime').value,cycle:draftCycle}
+    else delete db.prefs.draftSchedule
     if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
     else db.prefs.top=$('todos').scrollTop
   }
@@ -145,7 +148,7 @@
     }).catch(()=>{})
   }
   function persistSchedule() {
-    change()
+    change(true,'todos')
     renderTasks()
     run(flush)
   }
@@ -155,6 +158,7 @@
       if(d!==draftDay && draftCycle) draftCycle.anchor=d
       draftDay=d
       $('alarmTime').value=time
+      change(false)
     },true)
     $('cycle').innerHTML=icon('repeat',15)+'<span>'+M.frequency(draftCycle)+'</span>'
     $('cycle').classList.toggle('on',!!draftCycle)
@@ -167,33 +171,36 @@
     const rows=M.orderedTodos(live(db.todos)).map(t=>t.cycle && !t.done?{...t,day:M.occurrence(t,displayedDay)}:t)
     const completed=rows.filter(t=>t.done)
     const count=rows.length-completed.length
-    $('count').textContent=count
+    $('count').textContent='共 '+count+' 项'
+    $('count').title='全部日期的未完成待办'
+    const now=new Date(), activeGroups=M.taskGroups(rows,false,now)
     const finished=completed.filter(t=>t.doneAt && M.dayKey(new Date(t.doneAt))===displayedDay).length
-    const upcoming=rows.filter(t=>!t.done && t.day===displayedDay).length
-    const now=new Date()
+    const upcoming=activeGroups.find(g=>g.day===displayedDay)?.items.length || 0
     $('dateline').textContent=(now.getMonth()+1)+'月'+now.getDate()+'日 · 星期'+'日一二三四五六'[now.getDay()]
-    $('progress').hidden=!(finished+upcoming)
-    $('progress').innerHTML='<span class="ring" style="--sweep:'+Math.round(360*finished/(finished+upcoming||1))+'deg"></span>今日完成 '+finished+' / '+(finished+upcoming)
+    $('progress').hidden=false
+    $('progress').title='今天已完成 '+finished+' 项，今天还剩 '+upcoming+' 项'
+    $('progress').innerHTML=(finished+upcoming?'<span class="ring" style="--sweep:'+Math.round(360*finished/(finished+upcoming))+'deg"></span>':'')+
+      (upcoming?'今天还剩 '+upcoming+' 项':finished?'今天已完成 '+finished+' 项':'今天无安排')
     $('completed').hidden=!completed.length
     $('completed').querySelector('summary').innerHTML=icon('next',15)+'已完成 <span>'+completed.length+'</span>'
     function task({row:t,depth}) {
       return '<div class="task" data-key="'+t.id+'" style="--indent:'+depth+'" title="'+esc(t.categoryName||'')+'">'+
-        (!t.done?btn('grip','拖动排序，或按 Alt 加方向键','grip',t.id,'handle'):'')+
+        (!t.done?btn('grip','拖动排序，或按 Alt 加上、下方向键','grip',t.id,'handle'):'')+
         btn('toggle',t.done?'恢复待办':'完成待办',t.done?'checked':'square',t.id)+
         '<div class="task-text"><textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" enterkeyhint="done">'+esc(t.text)+'</textarea>'+(t.done?'':'<span class="touch-edit" aria-hidden="true"></span>')+'</div>'+
         (t.cycle && !t.done?'<button class="repeat-tag" data-act="taskMenu" data-value="'+t.id+'">'+icon('repeat',14)+M.frequency(t.cycle)+'</button>':'')+
         (t.time && !t.done?'<button class="due" aria-label="调整提醒时间 '+t.time+'" data-act="quickTime" data-value="'+t.id+'">'+icon('clock',14)+t.time+'</button>':'')+
-        btn('taskMenu','调整日期或删除','more',t.id,'options')+'</div>'
+        btn('taskMenu',t.done?'查看安排或删除':'调整日期、时间和重复，或删除','more',t.id,'options')+'</div>'
     }
     for(const done of [false,true]) {
       const el=$(done?'done':'active')
       if(done && !$('completed').open) {el.replaceChildren();continue}
-      const groups=M.taskGroups(rows,done,now)
+      const groups=done?M.taskGroups(rows,true,now):activeGroups
       el.innerHTML=groups.map(g=>'<section class="group'+(g.day===displayedDay?' today':'')+'" data-day="'+g.day+'">'+
         '<h2>'+groupTitle(g)+'<span class="fill"></span><span>'+g.items.length+' 项</span></h2>'+
         g.items.map(task).join('')+'</section>').join('')
     }
-    if(!count) $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+(completed.length?'待办都完成了':'还没有待办')+'</strong><span>'+(completed.length?'可以歇一会儿了':'在上方写一件要做的事，按回车添加')+'</span></div>'
+    if(!count) $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+(completed.length?'待办都完成了':'还没有待办')+'</strong><span>'+(completed.length?'可以歇一会儿了':'在上方输入内容，选择时间后添加')+'</span></div>'
     fitAll()
   }
   function pickDate(task) {
@@ -233,7 +240,7 @@
       $('period').hidden=!c
       $('period').querySelector('span').textContent=choices[kind].slice(1)
       const at=day && time?M.nextAlarm({day,time,cycle:c},Date.now()):null
-      $('nextDue').textContent=at?'下次提醒　'+date(at):time && day?'所选时间已过，不会补发提醒':'不发送通知'
+      $('nextDue').textContent=task?.done?'这条待办已完成，恢复后才会提醒':at?'下次提醒　'+date(at):time && day?'所选时间已过，不会补发提醒':day?'已设置日期，不提醒':'未安排日期，不提醒'
     }
     function mountFields() {
       ToolboxPickers.controls(mount,day,time,(d,t)=>{day=d;time=t;paint()})
@@ -259,8 +266,16 @@
     }
     $('interval').oninput=paint
     $('applyDate').onclick=()=>{
-      if(kind!=='none' && (!$('interval').value || !$('interval').reportValidity())) return
+      if(kind!=='none' && (!$('interval').value || !$('interval').reportValidity())) {
+        $('interval').focus()
+        $('nextDue').textContent='重复间隔应为 1 至 999 的整数'
+        return
+      }
       const c=cycle(), scheduled=c?M.occurrence({day,cycle:c},today()):day
+      if(!task && scheduled && time && !c && Date.parse(scheduled+'T'+time)<=Date.now()) {
+        $('nextDue').textContent='提醒时间已过，请重新选择时间或清除提醒'
+        return
+      }
       dialog.close()
       if(task) {
         Object.assign(task,{day:scheduled||null,time:scheduled?time||null:null,cycle:c})
@@ -270,7 +285,8 @@
         draftDay=scheduled||null
         customTime=true
         draftCycle=c
-        $('alarmTime').value=time||M.nextHour().time
+        $('alarmTime').value=scheduled?time||'':''
+        change(false)
         dateButton()
         $('capture').focus()
       }
@@ -339,6 +355,7 @@
     const initial=mode==null
     menu(false)
     if(next===mode) return
+    if(!initial) {undo=null;$('toast').hidden=true}
     if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
     if(mode==='todos') db.prefs.top=$('todos').scrollTop
     mode=next
@@ -406,7 +423,10 @@
     }
     const root=notes.filter(n=>!folders.some(f=>f.id===n.folder))
     const rows=search || trash?visibleNotes():[]
-    $('libraryTitle').textContent=search?'搜索结果 · '+rows.length:trash?'回收站':'文件夹'
+    $('query').placeholder=trash?'搜索回收站':'搜索全部笔记'
+    $('query').setAttribute('aria-label',$('query').placeholder)
+    $('libraryTitle').textContent=search?(trash?'回收站搜索':'搜索结果')+' · '+rows.length:trash?'回收站':'文件夹'
+    $('returnTree').textContent=search && trash?'清除搜索':'返回目录'
     $('returnTree').hidden=!search && !trash
     $('trash').classList.toggle('current',trash)
     documents.innerHTML=search || trash?rows.map(n=>doc(n,true)).join('')||'<div class="quiet">'+(search?'没有匹配的笔记':'回收站为空')+'</div>':
@@ -431,6 +451,16 @@
       renderLibrary()
     },260)
   }
+  function setReading(read) {
+    const target=$('trail').querySelector('[data-act=read]')
+    if(!target || !editor) return
+    $('desk').classList.toggle('reading',read)
+    editor.element.contentEditable=String(!read)
+    $('title').readOnly=read
+    target.innerHTML=icon(read?'write':'book')+'<span>'+(read?'编辑':'阅读')+'</span>'
+    target.title=read?'编辑笔记':'阅读模式'
+    target.setAttribute('aria-label',target.title)
+  }
   function renderNote() {
     editor?.destroy()
     editor=null
@@ -444,7 +474,9 @@
     const page=$('page')
     page.innerHTML=''
     if(!n) {
-      page.innerHTML='<div class="empty">'+icon('note',40)+'<h2>'+(folder===':trash'?'回收站为空':'从这里开始写')+'</h2>'+
+      const empty=folder===':trash'?(db.notes.some(x=>x.deleted)?'选择一篇笔记查看':'回收站为空'):
+        db.notes.some(x=>!x.deleted)?'从目录选择一篇笔记':'从这里开始写'
+      page.innerHTML='<div class="empty">'+icon('note',40)+'<h2>'+empty+'</h2>'+
         (folder===':trash'?'':btn('new','新建笔记','','','primary')+' '+btn('import','导入文件'))+'</div>'
     } else if(n.deleted) {
       page.innerHTML='<h1>'+esc(label(n))+'</h1><div>'+E.clean(n.html)+'</div>'+btn('undelete','恢复这篇笔记','','','primary')
@@ -478,6 +510,20 @@
     $('query').value=''
     select(visibleNotes()[0]?.id,false)
     $('documents').scrollTop=0
+  }
+  function restoreNote(note) {
+    note.deleted=false
+    const dest=db.folders.find(f=>f.id===note.folder && !f.deleted)
+    const missing=note.folder && !dest
+    note.folder=dest?.id||null
+    folder=note.folder||':all'
+    $('query').value=''
+    reveal(note.folder)
+    touch(note)
+    select(note.id)
+    change(true,'notes')
+    $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
+    toast(missing?'原文件夹已删除，已恢复到未归档':dest?'已恢复到「'+dest.name+'」':'已恢复到未归档')
   }
   function newNote(title='',html='') {
     if(folder===':trash') folder=':all'
@@ -540,13 +586,14 @@
   function syncLabel() {
     if(saveError) return '本机保存失败'
     if(syncBusy) return syncStep||'正在同步…'
-    if(syncError) return '部分内容未同步'
+    if(syncError) return '同步待重试'
     if(!host.account) return '未连接 Google Drive'
-    if(!scopes().length) return '未开启同步'
-    if(activeScope('todos') && db.todos.some(r=>r.local)) return '有待办仅在本机'
-    if(activeScope('notes') && (db.notes.some(r=>r.local)||db.folders.some(r=>r.local))) return '有笔记资料仅在本机'
-    const times=scopes().map(s=>Number(db.cloud[s+'VerifiedAt'])||0)
-    return times.every(Boolean)?'上次核对 '+date(Math.min(...times)):'等待云端核对'
+    const active=scopes()
+    if(!active.length) return '未开启同步'
+    if(active.some(s=>!db.cloud[s+'VerifiedAt'])) return '等待云端核对'
+    const stats=active.map(s=>M.scopeSummary(db,s,true,true))
+    if(!stats.some(x=>x.hasContent)) return stats.some(x=>x.excluded)?'只有本机记录':'暂无同步内容'
+    return stats.some(x=>x.excluded)?'已核对参与同步的记录':'已与云端核对'
   }
   function refreshPanel() {
     status()
@@ -571,39 +618,38 @@
       '<h3>待办提醒</h3><div class="pref-list">'+item('通知与闹钟',$('permission').textContent|| (access==='ready'?'已允许通知与准时提醒':'正在检查权限'),access==='ready'?icon('tick'):command('permission','去设置'))+'</div>')
   }
   function cloudPage() {
-    if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。未开启的内容只保存在本机。</p>'+
+    if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。关闭同步不会移除已有的云端副本。</p>'+
       command('login',serviceBusy?'连接中…':'连接 Google Drive',true,!!serviceBusy)+'</div>'
     const busy=syncBusy || !!serviceBusy
     const line=(key,label)=>{
-      const on=activeScope(key), {local,shared,pending,privateFolders}=M.scopeStats(db,key)
-      const at=db.cloud[key+'VerifiedAt']
-      const counts=key==='todos'?shared+' 条参与同步'+(shared?'（未完成 '+pending+'）':''):shared+' 篇参与同步'
-      const excluded=local||privateFolders?' · 仅本机 '+local+(privateFolders?' 篇、'+privateFolders+' 个文件夹':''):''
-      const hint=!on?'仅保存在本机':counts+excluded
-      const result=on && (syncIssues[key] || (shared ? (at?'上次核对 '+date(at):'等待云端核对') : ''))
-      const include=key==='todos' && local && on
-      return '<div class="sync-scope">'+toggle(key,label,hint,on,busy)+
-        (result?'<small class="'+(syncIssues[key]?'danger':'')+'">'+esc(result)+'</small>':'')+
-        (include?'<div class="sync-import"><strong>'+local+' 条待办仅在此设备</strong>'+
-          '<small>允许后会将本机待办（含旧版遮挡内容）与当前账号的云端待办合并。笔记保持原设置。另一台设备若有此提示，也需点一次。</small>'+
-          command('includeTodos',serviceBusy==='share'?'正在备份…':'备份并同步这 '+local+' 条待办',true,busy)+'</div>':'')+'</div>'
+      const on=activeScope(key), issue=syncIssues[key]
+      const at=on && !issue && !syncBusy && !saveError && db.cloud[key+'VerifiedAt']
+      const {detail,restricted,excluded,hasContent}=M.scopeSummary(db,key,on,!!at)
+      const result=on && (issue || (at && hasContent?'上次核对 '+date(at):''))
+      const tasks=key==='todos'
+      const include=on && excluded>0
+      return '<div class="sync-scope">'+toggle(key,label,detail,on,busy)+
+        (result?'<small class="'+(issue?'danger':'')+'">'+esc(result)+'</small>':'')+
+        (include?'<div class="sync-import"><strong>仅本机 · '+esc(restricted)+'</strong>'+
+          '<small>'+(tasks?'将这些记录（含旧版遮挡内容）与当前账号合并，不改变笔记设置。':'可单篇允许同步，或在这里管理全部本机笔记和附件。')+'</small>'+
+          command(tasks?'includeTodos':'reviewNotes',serviceBusy==='share'?'正在备份…':tasks?'备份并同步本机待办':'管理笔记同步范围',tasks,busy)+'</div>':'')+'</div>'
     }
     return '<div class="pref-list">'+item(esc(host.email||'Google Drive'),'账号核对码 '+host.account.slice(0,10),command('disconnect','断开',false,busy))+'</div>'+
       '<h3>同步内容</h3><div class="pref-list">'+line('todos','待办')+line('notes','笔记')+'</div>'+
-      '<p class="quiet">两台设备的账号核对码应一致。仅本机记录不会自动上传。</p>'+
+      '<p class="quiet">请确认两台设备显示相同的账号核对码。仅本机记录需分别允许同步。</p>'+
       '<div class="sync-footer"><span role="status">'+esc(syncLabel())+'</span>'+command('sync',syncBusy?'同步中…':syncError?'重试同步':'立即同步',true,busy||!scopes().length)+'</div>'
   }
   function storagePage() {
     const busy=!!serviceBusy||syncBusy
     return '<h3>备份与恢复</h3><div class="pref-list">'+
       item('完整备份',db.prefs.backupAt?'上次导出 '+date(db.prefs.backupAt):'包含待办、笔记、附件和历史版本',command('backup',serviceBusy==='backup'?'导出中…':'导出备份',true,busy))+
-      item('从备份恢复','替换本机内容并暂停同步',command('restore','恢复…',false,busy))+'</div>'+
+      item('从备份恢复','替换本机内容并关闭同步',command('restore','恢复…',false,busy))+'</div>'+
       '<h3>资料管理</h3><div class="pref-list">'+item('整理旧版记录','查看迁移清单，补充未导入的资料',command('migration','查看',false,busy))+
       (isWin()?item('本机资料目录','请勿在运行时修改数据文件',command('openData','打开目录')):'')+'</div>'
   }
   function updatePage() {
     const u=update.host||{}, newer=u.isNewer
-    const headline=installing?'正在更新':checking?'正在检查更新…':newer?'发现新版本 '+u.latestVersion:u.error?'检查未完成':u.latestVersion?'已是最新版本':'检查应用更新'
+    const headline=installing?'正在更新':checking?'正在检查更新…':newer && u.error?'更新未完成':newer?'发现新版本 '+u.latestVersion:u.error?'检查未完成':u.latestVersion?'已是最新版本':update.checkedAt?'未找到适用的 Windows 版本':'检查应用更新'
     const phase=({verify:'正在校验安装包',backup:'正在备份本机资料',launch:'正在启动安装程序'})[u.phase]
     const mb=n=>(n/1048576).toFixed(1)+' MB'
     const ratio=u.total?Math.min(100,Math.floor(100*u.received/u.total)):null
@@ -617,7 +663,7 @@
       '<div class="release-actions">'+(newer?command('installUpdate',u.assetUrl?'更新并重启':'打开发布页',true,checking||syncBusy):'')+command('checkUpdate',checking?'正在检查…':u.error?'重新检查':'检查更新',!newer,checking)+'</div>')+
       (u.error?'<p class="danger">'+esc(u.error==='fetch failed'?'无法连接更新服务，请检查网络后重试。':u.error)+'</p>':'')+
       (newer && u.assetUrl?'<p class="quiet">安装前会校验安装包并备份本机资料。</p>':'')+
-      (newer?note:note?'<details><summary>本版更新内容</summary>'+note+'</details>':'')+
+      (newer?note:note?'<details><summary>发布说明</summary>'+note+'</details>':'')+
       (installing?'':'<details><summary>更新源　'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'</summary>'+
         '<div class="repo-edit"><input id="repo" aria-label="GitHub 更新源" spellcheck="false" maxlength="160" value="'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'">'+
         command('saveRepo','保存',false,checking||!!serviceBusy)+'</div>'+command('defaultRepo','恢复默认',false,checking||!!serviceBusy)+'</details>')
@@ -676,6 +722,7 @@
   }
   async function checkUpdate() {
     if(checking || installing || !isWin()) return
+    if(section==='updates') feedback=serviceError=''
     checking=true
     const paint=()=>{ if(inPanel() && section==='updates') settings(section,true) }
     paint()
@@ -707,7 +754,7 @@
       },350)
       const download=!!update.host.assetUrl
       update=await call('installUpdate',{version:update.host.latestVersion})
-      if(download && update.host.status==='idle') feedback='已取消下载'
+      if(download && update.host.status==='idle' && !update.host.error) feedback='已取消下载'
     } catch(e) {update.host.error=e.message}
     finally {clearInterval(timer);installing=false;refreshPanel()}
   }
@@ -726,7 +773,7 @@
       if(!manual) scheduleSync(3500)
       return
     }
-    if(!manual && (dialog.open || document.hidden)) {
+    if(!manual && ((dialog.open && !(inPanel() && section==='cloud')) || document.hidden)) {
       if(!document.hidden) scheduleSync(8000)
       return
     }
@@ -754,20 +801,35 @@
           const projected=M.project(next,scope)
           const json=JSON.stringify(projected)
           if(json!==JSON.stringify(before)) {
+            delete db.cloud[scope+'VerifiedAt']
             // Never recreate the active input while the user types or composes.
             // A purely local change can still be published with the caret in place.
-            if(document.activeElement?.closest(scope==='notes'?'#page':'.task')) {
+            if(document.activeElement?.closest(scope==='notes'?'#page':'.task') || document.querySelector('[data-ui-popover],.te-dialog[open]')) {
               scheduleSync(8000)
               throw Error('编辑结束后自动重试')
             }
             const top=$('paper').scrollTop
             db=next
+            undo=null
+            $('toast').hidden=true
             change(false)
             if(scope==='notes') {
-              if(folder!==':trash' && current()?.deleted) selected=null
+              const previous=selected, read=$('desk').classList.contains('reading')
+              if(folder!==':trash' && !currentFolder()) folder=':all'
+              if(!current() || !!current().deleted!==(folder===':trash')) selected=visibleNotes()[0]?.id
+              else if(!current().deleted && !currentFolder()) folder=current().folder||':all'
               renderLibrary()
-              renderNote()
-              $('paper').scrollTop=top
+              if(mode==='notes') {
+                renderNote()
+                if(previous===selected) {
+                  $('paper').scrollTop=top
+                  if(read && current() && !current().deleted) setReading(true)
+                }
+              } else {
+                editor?.destroy()
+                editor=null
+                $('page').replaceChildren()
+              }
             } else renderTasks()
             await flush()
           }
@@ -789,7 +851,11 @@
           db.cloud[scope+'VerifiedAt']=Date.now()
           change(false)
           await flush()
-        } catch(e) {syncIssues[scope]=e?.message||String(e)}
+        } catch(e) {
+          delete db.cloud[scope+'VerifiedAt']
+          syncIssues[scope]=e?.message||String(e)
+          change(false)
+        }
       }
     } finally {
       syncError=Object.values(syncIssues).join('。')
@@ -797,7 +863,7 @@
       syncStep=''
       refreshPanel()
     }
-    if(manual && !inPanel()) toast(syncError?'同步未完成，请查看云同步':syncLabel())
+    if(manual && !inPanel()) toast(syncError?'同步待重试，请查看云同步':syncLabel())
   }
   const oldGroups={todo:'待办、规划与思考',habits:'习惯与回顾',articles:'文章',meals:'餐照',diet:'饮食手册',symptoms:'症状记录',focus:'专注历史'}
   function chooseCloud() {
@@ -859,12 +925,14 @@
   }
   function hydrate(state) {
     db=state
+    undo=null;$('toast').hidden=true
     const p=db.prefs
     $('capture').value=p.draft || ''
     $('query').value=''
     folder=p.folder || ':all'
     selected=p.selected
-    if(!current()) selected=visibleNotes()[0]?.id
+    if(!current() || !!current().deleted!==(folder===':trash')) selected=visibleNotes()[0]?.id
+    if(folder!==':trash' && !currentFolder()) folder=current()?.folder||':all'
     if(!p.treeReady) {
       p.treeReady=true
       p.folded=live(db.folders).map(f=>f.id)
@@ -878,6 +946,14 @@
     editor=null
     $('page').replaceChildren()
     resetDraft()
+    const draft=p.draftSchedule
+    if($('capture').value.trim() && draft && (draft.day===null || M.validDay(draft.day)) &&
+      (draft.time==='' || M.validClock(draft.time))) {
+      draftDay=draft.day
+      draftCycle=M.rule(draft.cycle,draftDay)
+      $('alarmTime').value=draft.time
+      customTime=true
+    }
     switchMode(p.mode==='notes'?'notes':'todos')
   }
   async function transfer(act) {
@@ -901,19 +977,19 @@
         delete next.prefs.backupAt
         const count=rows=>rows.filter(r=>!r.deleted).length
         if(inPanel()) {
-          ask('确认恢复这份备份？','备份包含 '+count(next.todos)+' 条待办和 '+count(next.notes)+' 篇笔记。恢复会替换本机工作区并暂停同步。请先导出当前资料。','applyBackup','替换并恢复')
+          ask('确认恢复这份备份？','备份包含 '+count(next.todos)+' 条待办和 '+count(next.notes)+' 篇笔记。恢复会替换本机内容并关闭同步。请先导出当前资料。','applyBackup','替换并恢复')
           restoreDraft=next
         }
       } else if(act==='applyBackup' && restoreDraft) {
         const next=restoreDraft
         frozen=true
         document.body.inert=true
-        try { await call('save',{state:next}) } finally { frozen=false;document.body.inert=false }
+        try { if(await call('save',{state:next})===false) throw Error('恢复失败，未能写入本机') } finally { frozen=false;document.body.inert=false }
         restoreDraft=null
         syncError='';syncIssues={}
         dialog.close()
         hydrate(next)
-        toast('已恢复到本机，同步已暂停')
+        toast('已恢复到本机，同步已关闭')
       } else if(act==='login' || act==='logout') {
         const old=host.account
         await call(act)
@@ -954,7 +1030,7 @@
   let restoreDraft=null
   async function action(act,value,target) {
     const n=current()
-    const task=db.todos.find(r=>r.id===value)
+    const task=db.todos.find(r=>r.id===value && !r.deleted)
     const f=db.folders.find(r=>r.id===value)
     switch(act) {
       case 'cancel': dialog.close(); return
@@ -1003,7 +1079,10 @@
           choice('allow','允许所有旧待办同步','','todos')+choice('allow','允许所有旧笔记和附件同步','','notes'))
         return
       case 'allow':
-        ask('确认更改范围','已允许同步的记录在连接并启用对应栏目后会上传到 Google Drive。','allowConfirmed','允许同步',value);return
+        ask('允许全部本机'+(value==='todos'?'待办':'笔记和附件')+'同步？','先保存本机备份。开启该栏同步后，包括旧版遮挡内容在内的记录会上传到当前连接的 Google Drive。','allowConfirmed','允许同步',value);return
+      case 'reviewNotes':
+        if(activeScope('notes')) ask('允许全部本机笔记同步？','将先创建本机备份，再上传仅本机的笔记、文件夹、历史版本和附件，包括回收站及旧版遮挡内容。只想同步一篇时，请在该笔记的更多菜单中单独允许。','allowConfirmed','备份并同步','notes')
+        return
       case 'includeTodos':
         if(activeScope('todos') && db.todos.some(r=>r.local)) await shareLocal('todos')
         return
@@ -1011,11 +1090,12 @@
         await shareLocal(value)
         return
       case 'undo': $('toast').hidden=true;undo?.();undo=null;return
-      case 'taskMenu': pickDate(task); return
+      case 'taskMenu': if(task || !value) pickDate(task);return
       case 'quickTime':
         if(task) ToolboxPickers.inline(target,task.time,time=>{
           if(!M.validClock(time) || task.deleted) return
           task.time=time;touch(task);persistSchedule()
+          if(!M.nextAlarm(task,Date.now())) toast('所选时间已过，不会补发提醒')
         })
         return
       case 'toggle': case 'erase': {
@@ -1041,15 +1121,7 @@
       }
       case 'rail': toggleRail(!$('notes').classList.contains('shown')); return
       case 'dismiss': toggleRail(false);return
-      case 'read': {
-        const read=$('desk').classList.toggle('reading')
-        editor.element.contentEditable=String(!read)
-        $('title').readOnly=read
-        target.innerHTML=icon(read?'write':'book')+'<span>'+(read?'编辑':'阅读')+'</span>'
-        target.setAttribute('aria-label',read?'编辑笔记':'阅读模式')
-        target.title=read?'编辑笔记':'阅读模式'
-        return
-      }
+      case 'read': setReading(!$('desk').classList.contains('reading'));return
       case 'locate': {
         $('query').value=''
         folder=n?.deleted?':trash':n?.folder||':all'
@@ -1060,9 +1132,14 @@
         return
       }
       case 'all':
+        if(folder===':trash' && $('query').value.trim()) {$('query').value='';renderLibrary();return}
         $('query').value=''
+        if(folder===':trash') {
+          folder=':all'
+          selected=visibleNotes()[0]?.id
+          renderNote()
+        }
         folder=current()?.folder||':all'
-        if(current()?.deleted) {selected=visibleNotes()[0]?.id;renderNote()}
         reveal(current()?.folder)
         renderLibrary()
         change(false)
@@ -1087,17 +1164,22 @@
       }
       case 'saveFolder': {
         const name=$('name').value.trim(),parent=$('parent').value||null
-        if(!name) { $('name').focus();return }
+        if(!name) { $('name').setCustomValidity('请输入文件夹名称');$('name').reportValidity();$('name').oninput=()=>$('name').setCustomValidity('');return }
         const row=f||newRow(db.folders)
         M.moveFolder(db,row,parent,actor)
         row.name=name
-        if(!f) db.folders.push(row)
+        if(!f) {
+          row.local=!!db.folders.find(x=>x.id===parent)?.local
+          db.folders.push(row)
+        }
+        if(folder===':trash') selected=null
+        if(folder===':trash' || !f) $('query').value=''
         db.prefs.folded=(db.prefs.folded||[]).filter(k=>k!==parent)
         dialog.close()
         reveal(row.id)
         if(!f) folder=row.id
         renderLibrary()
-        if(f) renderNote()
+        if(f || !current()) renderNote()
         $('documents').querySelector('[data-folder="'+row.id+'"]')?.scrollIntoView({block:'nearest'})
         change()
         return
@@ -1126,7 +1208,7 @@
       }
       case 'shareNote':
         ask('允许这篇笔记同步','这篇笔记的正文、历史和附件会随笔记同步。仅本机文件夹的名称不会上传。','shareOne','允许');return
-      case 'shareOne': n.local=false;touch(n);dialog.close();change();return
+      case 'shareOne': n.local=false;dialog.close();change();toast(activeScope('notes')?'已允许同步，等待云端核对':'已允许同步，请在云同步中开启笔记');return
       case 'history':
         modal('历史版本',n.history.length?n.history.map((h,i)=>choice('version',date(h.updated)+'　'+(h.title||E.text(h.html).slice(0,30)),'history',i)).join(''):'<p class="quiet">还没有历史版本</p>')
         return
@@ -1142,10 +1224,10 @@
       }
       case 'delete':
         n.deleted=true;touch(n);dialog.close();change();select(visibleNotes()[0]?.id)
-        toast('已移至回收站',()=>{n.deleted=false;touch(n);change();folder=n.folder||':all';select(n.id)})
+        toast('已移至回收站',()=>restoreNote(n))
         return
       case 'undelete':
-        n.deleted=false;touch(n);change();folder=currentFolder()?.id || ':all';select(n.id);return
+        restoreNote(n);return
       case 'html': case 'md': {
         const title=label(n)
         const text=act==='md'?'# '+title.replace(/\n/g,' ')+'\n\n'+E.markdown(n.html):E.exportHTML(title,n.html)
@@ -1277,12 +1359,12 @@
       e.preventDefault()
       const text=$('capture').value.trim()
       if(text) {
-        if(!customTime) resetDraft()
+        if(!customTime && !M.validClock($('alarmTime').value)) resetDraft()
         if(draftCycle) draftDay=M.occurrence({day:draftDay,cycle:draftCycle},today())
-        const time=draftDay?$('alarmTime').value:null
-        if(draftDay && (!M.validClock(time) || (!draftCycle && Date.parse(draftDay+'T'+time)<=Date.now()))) {
-          toast('请选择未来的日期和提醒时间')
-          $('quickPick').querySelector('[data-timepicker-trigger]')?.click()
+        const time=draftDay?$('alarmTime').value||null:null
+        if(time && (!M.validClock(time) || (!draftCycle && Date.parse(draftDay+'T'+time)<=Date.now()))) {
+          pickDate()
+          $('nextDue').textContent='提醒时间已过，请重新选择时间或清除提醒'
           return
         }
         db.todos.push(touch({...newRow(db.todos),text,day:draftDay,time,cycle:draftCycle,done:false}))
@@ -1292,6 +1374,7 @@
         persistSchedule()
         document.querySelector('[data-task="'+added.id+'"]')?.scrollIntoView({block:'nearest'})
       }
+      else toast('请先输入待办内容')
       $('capture').focus()
     }
     $('capture').oninput=()=>change(false)
@@ -1418,8 +1501,10 @@
       run(flush)
     }
     const refreshDay=()=>{
+      if(mode==='todos' && !customTime && !$('capture').value && !dialog.open && !document.querySelector('[data-ui-popover]') &&
+        Date.parse(draftDay+'T'+$('alarmTime').value)<=Date.now()) {resetDraft();dateButton()}
       if(mode==='todos' && displayedDay!==today() && !document.activeElement?.dataset.task) {
-        if(draftDay===displayedDay) draftDay=today()
+        if(!customTime && !$('capture').value) resetDraft()
         renderTasks()
       }
     }
