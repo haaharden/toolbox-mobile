@@ -2,6 +2,8 @@
 
 ## 本机记录
 
+待办的 pinned 和 strongAlert 是可选布尔值。缺失时默认关闭。与不发送这两个字段的旧端合并时保留已有设置。置顶在同一日期分组内生效。强提醒在 Android 上使用单独的闹钟音量通知渠道，桌面端继续使用普通提醒。
+
 文件为 UTF-8 JSON。顶层 `schema` 为 2，`todos`、`folders` 和 `notes` 是相互独立的数组。`prefs` 存显示偏好和位置，`cloud` 存账号绑定摘要和授权开关，`migration` 存原记录映射、提醒、重试标识和异常。这三项只属于本机。恢复工作区备份会清空同步开关。
 
 同步开关只控制已允许上传的记录。云同步页分开显示参与同步和仅本机的数量。显式纳入整批旧记录前先建立本机恢复点。纳入待办不改变笔记权限，也不更新记录的编辑时间或版本向量。两端均未编辑过的同源待办按修改时间与完成时间的较晚者比较。每端独立授权。同源记录仍为仅本机时暂停该栏目合并。
@@ -12,7 +14,7 @@
 
 | 集合 | 专有字段 |
 | --- | --- |
-| todos | text、done、doneAt、day、time、cycle、parentId、categoryId、categoryName。旧待办原始记录和旧提醒规则留在本机迁移清单 |
+| todos | text、done、doneAt、day、time、cycle、pinned、strongAlert、parentId、categoryId、categoryName。旧待办原始记录和旧提醒规则留在本机迁移清单 |
 | folders | name、parent，顶层 parent 为空 |
 | notes | title、html、folder、history、attachments。历史项含 title、html、updated，归档附件含 name、data |
 

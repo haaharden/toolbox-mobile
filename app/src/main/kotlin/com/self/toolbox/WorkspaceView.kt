@@ -126,6 +126,7 @@ private class WorkspaceBridge(
     }
 
     private suspend fun execute(method: String, args: JsonObject): JsonElement = when (method) {
+        "editTask" -> activity.editTask(args)
         "alarmAccess" -> JsonPrimitive(app.alarms.access())
         "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }
         "startupError" -> withContext(Dispatchers.Main) { activity.presentWorkspace(view); JsonPrimitive(true) }

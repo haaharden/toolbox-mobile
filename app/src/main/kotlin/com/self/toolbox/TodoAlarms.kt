@@ -14,9 +14,10 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
 private const val CHANNEL = "workspace-todo-v2"
+private const val STRONG_CHANNEL = "workspace-todo-alarm-v2"
 private const val FIRE = "com.self.toolbox.TODO_DUE"
 
-internal data class DueTodo(val id: String, val text: String, val at: Long)
+internal data class DueTodo(val id: String, val text: String, val at: Long, val strong: Boolean = false)
 
 // Expand only the delivery window and the next occurrence. Never write a synthetic series to disk.
 internal fun dueTodos(state: JsonObject, zone: ZoneId = ZoneId.systemDefault(), since: Long = System.currentTimeMillis()): List<DueTodo> =
@@ -29,7 +30,8 @@ internal fun dueTodos(state: JsonObject, zone: ZoneId = ZoneId.systemDefault(), 
             require(clock.length == 5)
             val time = LocalTime.parse(clock)
             fun task(d: LocalDate) = DueTodo(row.getValue("id").jsonPrimitive.content,
-                row.getValue("text").jsonPrimitive.content, d.atTime(time).atZone(zone).toInstant().toEpochMilli())
+                row.getValue("text").jsonPrimitive.content, d.atTime(time).atZone(zone).toInstant().toEpochMilli(),
+                row["strongAlert"] == JsonPrimitive(true))
             val c = row["cycle"] as? JsonObject ?: return@runCatching listOf(task(day))
             val anchor = LocalDate.parse(c.getValue("anchor").jsonPrimitive.content)
             val interval = c.getValue("interval").jsonPrimitive.long.also { require(it in 1..999) }
@@ -101,18 +103,26 @@ internal class TodoAlarms(private val app: ToolboxApplication) {
         val tasks = dueTodos(state, since = if (previous in 1..now) maxOf(previous, now - 86400000L) else now)
         val next = tasks.filter { it.at > now }.minOfOrNull { it.at } ?: 0L
         if (!force && next == previous && (previous == 0L || previous > now)) return
-        if (previous in 1..now && noticesAllowed()) {
+        if (previous in 1..now && notices.areNotificationsEnabled()) {
             val due = tasks.filter { it.at in maxOf(previous, now - 86400000L)..now }
             if (due.isNotEmpty()) {
                 notices.createNotificationChannel(NotificationChannel(CHANNEL, "待办提醒", NotificationManager.IMPORTANCE_HIGH))
+                if (due.any { it.strong }) {
+                    notices.createNotificationChannel(NotificationChannel(STRONG_CHANNEL, "待办强提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                        setSound(Settings.System.DEFAULT_ALARM_ALERT_URI, android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                        enableVibration(true)
+                    })
+                }
                 val open = PendingIntent.getActivity(app, 8117, Intent(app, ToolboxActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 for (task in due) {
-                    val notice = Notification.Builder(app, CHANNEL)
+                    val notice = Notification.Builder(app, if (task.strong) STRONG_CHANNEL else CHANNEL)
                         .setSmallIcon(R.drawable.ic_stat_todo)
                         .setContentTitle("待办提醒").setContentText(task.text.take(240))
                         .setContentIntent(open).setAutoCancel(true).setWhen(task.at)
-                        .setCategory(Notification.CATEGORY_REMINDER).build()
+                        .setCategory(if (task.strong) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER).build()
                     notices.notify(task.id, 8117, notice)
                 }
             }

@@ -26,7 +26,6 @@
     <div id="switch" role="menu" hidden></div>
     <div class="fill"></div>
     <span id="status" role="status"></span>
-    <button id="cloud" data-act="panel" data-value="cloud" aria-label="云同步" title="云同步" data-icon="cloud"></button>
     <button id="updates" data-act="updates" aria-label="应用更新" title="应用更新" data-icon="box"></button>
     <button data-act="settings" data-icon="settings" aria-label="设置与同步" title="设置与同步"></button>
     <div id="window-tools" hidden></div>
@@ -35,21 +34,28 @@
     <strong id="loading"></strong>
     <button id="retry" hidden class="primary">重新载入</button>
   </section>
+  <main id="preferences" aria-label="设置" hidden></main>
   <main id="todos" hidden>
     <section class="list">
       <div class="heading">
-        <h1>待办<span id="count"></span></h1>
+        <div id="ranges" role="group" aria-label="待办范围">
+          <button data-act="range" data-value="today">今天 <span id="today-count"></span></button>
+          <button data-act="range" data-value="all">所有 <span id="count"></span></button>
+        </div>
         <div id="progress"></div><div class="fill"></div><span id="dateline"></span>
+        <div class="task-actions"><button data-act="compose" id="compose" class="primary"><span data-icon="plus"></span>添加待办</button>
+        <button data-act="fullCreate" id="fullCreate" aria-label="完整新建待办" title="完整新建待办" data-icon="more"></button></div>
       </div>
       <form id="quick">
         <span data-icon="plus"></span>
-        <input id="capture" aria-label="待办内容" placeholder="添加待办…" autocomplete="off" enterkeyhint="done">
+        <input id="capture" aria-label="待办内容" placeholder="添加待办…" autocomplete="off">
         <div class="tb-controls" id="quickPick"></div>
         <input type="hidden" id="alarmTime">
         <button type="button" id="cycle" data-act="taskMenu"></button>
         <button type="submit" class="return" aria-label="确认添加"><span>添加</span><span data-icon="enter"></span></button>
       </form>
       <button id="permission" data-act="permission" hidden></button>
+      <div id="overdue" hidden></div>
       <div id="active"></div>
       <details id="completed"><summary></summary><div id="done"></div></details>
     </section>

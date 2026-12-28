@@ -40,8 +40,11 @@
       check(optionalId(r.parentId) && (r.doneAt==null || time(r.doneAt)) &&
         (r.categoryId==null || string(r.categoryId)) && (r.categoryName==null || string(r.categoryName)))
       check(r.day==null || validDay(r.day))
+      for(const flag of ['pinned','strongAlert']) check(r[flag]===undefined || typeof r[flag]==='boolean')
       check(r.time==null || (validClock(r.time) && validDay(r.day)))
       return {...base,text:r.text,done:r.done,doneAt:r.doneAt??null,parentId:r.parentId??null,
+        ...(r.pinned===undefined?{}:{pinned:r.pinned}),
+        ...(r.strongAlert===undefined?{}:{strongAlert:r.strongAlert}),
         ...(r.day===undefined?{}:{day:r.day}),
         ...(r.time===undefined?{}:{time:r.time}),
         ...(r.cycle===undefined?{}:{cycle:rule(r.cycle,r.day)}),
@@ -205,6 +208,18 @@
       return rank(a.day).localeCompare(rank(b.day))
     })
   }
+  function taskView(rows,range,now=new Date()) {
+    const today=dayKey(now)
+    const ordered=orderedTodos(rows.filter(t=>!t.deleted)).map(t=>
+      t.cycle && !t.done?{...t,day:occurrence(t,today)}:t)
+    const all=taskGroups(ordered,false,now)
+    const due=all.filter(g=>g.day && g.day<=today)
+    const completed=taskGroups(ordered,true,now)
+    const count=groups=>groups.reduce((n,g)=>n+g.items.length,0)
+    const finished=completed.find(g=>g.day===today)?.items.length||0
+    return {active:range==='today'?due:all,done:range==='today'?completed.filter(g=>g.day===today):completed,
+      today:count(due),all:count(all),finished,overdue:due.filter(g=>g.day<today).flatMap(g=>g.items.map(x=>x.row.id))}
+  }
   function open(input) {
     if (input == null) return blank()
     check(input.schema === 2)
@@ -248,7 +263,7 @@
   // Only group visible rows. A hidden, completed or missing parent must never
   // make a child disappear. An iterative walk also handles malformed cycles.
   function orderedTodos(rows) {
-    const ordered=[...rows].sort(byOrder)
+    const ordered=[...rows].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||byOrder)
     const ids=new Set(ordered.map(r=>r.id)), children=new Map()
     for(const r of ordered) {
       if(!ids.has(r.parentId)) continue
@@ -329,6 +344,10 @@
     const a = portable(type,left), b = portable(type,right)
     // Older peers omit day. Only an explicit null clears a calendar assignment.
     if(type==='todos') {
+      for(const flag of ['pinned','strongAlert']) {
+        if(a[flag]===undefined && b[flag]!==undefined) a[flag]=b[flag]
+        if(b[flag]===undefined && a[flag]!==undefined) b[flag]=a[flag]
+      }
       if(a.day===undefined && b.day!==undefined) a.day=b.day
       if(b.day===undefined && a.day!==undefined) b.day=a.day
       if(a.day && a.cycle===undefined && b.cycle!==undefined) a.cycle=b.cycle
@@ -492,5 +511,5 @@
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
     return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,taskView,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
 })()

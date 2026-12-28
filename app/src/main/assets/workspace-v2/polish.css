@@ -143,18 +143,13 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 @media(max-width:370px){#quickPick button svg { display:none }}
 
 /* Shared application chrome and preferences */
-#bar #cloud,#bar #updates,#bar [data-act=settings] { color:var(--muted); width:34px; height:34px; padding:6px }
-#bar #cloud:hover,#bar #updates:hover,#bar [data-act=settings]:hover { color:var(--text) }
+#bar #updates,#bar [data-act=settings] { color:var(--muted); width:34px; height:34px; padding:6px }
+#bar #updates:hover,#bar [data-act=settings]:hover { color:var(--text) }
 #window-tools { border-left:1px solid var(--line); padding-left:5px }
 #window-tools button svg { width:16px; height:16px }
 #window-tools button[data-act=close] svg { width:19px;height:19px }
 #bar .badge,.section.badge { position:relative }
 .badge:after { content:""; position:absolute; width:7px; height:7px; border-radius:50%; background:var(--accent); right:3px; top:3px }
-#cloud.badge:after { background:var(--danger) }
-#cloud.spinning svg { animation:sync-turn 1s linear infinite }
-@keyframes sync-turn { to { transform:rotate(-360deg) } }
-#dialog:has(#control) { width:min(758px,94vw); height:min(550px,89vh); max-height:94vh; padding:0; border-radius:16px; overflow:hidden; background:var(--card) }
-#dialog:has(#control)::backdrop { background:#1816124a }
 #control,#control section { display:flex; height:100%; min-width:0 }
 #control nav { background:var(--panel); width:196px; padding:0 12px; border-right:1px solid var(--line); flex:none }
 #control nav h2 { padding:0 13px; line-height:68px }
@@ -223,10 +218,9 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #control progress { width:100%;height:8px;accent-color:var(--accent);display:block;margin:12px 0 }
 @media(max-width:720px),(hover:none) {
   #bar { gap:2px }
-  #bar #cloud,#bar #updates,#bar [data-act=settings] { width:38px; height:40px }
+  #bar #updates,#bar [data-act=settings] { width:38px; height:40px }
   #window-tools { margin-left:0; padding:0 }
   #status { display:none }
-  #dialog:has(#control) { width:100%; max-width:none; height:100%; max-height:none; border:none; border-radius:0 }
   #control nav { display:none }
   .panel-top { padding:0 10px; height:54px; border-bottom:1px solid var(--line) }
   #control .panel-top [data-act=panel] { display:flex }
@@ -248,3 +242,68 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #control .repo-edit { display:flex; gap:8px; margin:10px 0 }
 #control .repo-edit button { flex:none }
 #control summary { overflow-wrap:anywhere }
+
+/* Independent settings route. The underlying list and note retain their positions. */
+.settings-page #todos,.settings-page #notes,.settings-page #bar :is(#brand,#switch,#updates,[data-act=settings]) { display:none!important }
+#preferences { overflow:hidden; background:var(--bg) }
+#control nav { width:clamp(208px,24vw,296px); padding:10px 16px }
+#control nav>button:first-child { vertical-align:middle; margin:0 2px 0 0 }
+#control nav h2 { display:inline-block; vertical-align:middle; font-size:18px; margin:0; padding:0 6px }
+#control section { min-width:0; flex:1; display:flex; align-items:center }
+#control .panel-top,#pref-content { width:100%; max-width:824px }
+#pref-content { min-height:0; flex:1 }
+#control .panel-top { height:88px; flex:none }
+#control .panel-top h2 { font-size:21px; font-weight:600; margin:0 }
+#control .repo-edit input { flex:1; background:var(--well); padding:8px; border-radius:7px }
+#ranges,.task-actions { display:flex; align-items:center; gap:4px; flex:none }
+#ranges { padding:3px; background:var(--selected); border-radius:11px }
+#ranges button { padding:6px 14px; gap:7px; border-radius:8px; color:var(--muted); font-weight:500 }
+#ranges [aria-pressed=true] { color:var(--text); background:var(--card); box-shadow:0 1px 3px #00000014; font-weight:600 }
+#ranges span { font:500 12px/18px var(--sans); color:var(--muted); padding:0; background:none }
+#ranges [aria-pressed=true] span { color:var(--accent) }
+.task-actions button { font-size:13px; min-height:34px; border-radius:8px }
+#compose { gap:6px; padding:6px 13px }
+#fullCreate { border:1px solid var(--line); background:var(--card); width:34px }
+.task textarea[readonly] { cursor:pointer; user-select:none; pointer-events:none }
+.task textarea:not([readonly]) { outline:1px solid var(--border); border-radius:4px }
+#overdue { display:flex; align-items:center; justify-content:space-between; padding:6px 14px; background:var(--tint); color:var(--accent); border-radius:10px; font-size:13px }
+#overdue button { font-weight:550; padding-inline:10px }
+#task-title { width:100%; display:block; resize:none; margin:7px 0 16px; padding:11px 12px; min-height:68px; max-height:35vh; background:var(--well); border-radius:9px; line-height:1.6; border:1px solid var(--line); font-size:15px }
+#task-title:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 2px var(--tint) }
+#dialog label[for=task-title],.editor-labels { font-size:13px; color:var(--muted) }
+.editor-labels { display:grid; grid-template-columns:1.35fr 1fr; margin-bottom:7px }
+.task .due { border-radius:20px; background:var(--well); border:1px solid var(--line); font-size:11.5px }
+.android #fullCreate,.android #dateline,.android .empty-add { display:none }
+.android .task-actions { position:fixed; z-index:6; right:21px; bottom:24px }
+.android #compose { width:56px; height:56px; border-radius:18px; font-size:0; gap:0; padding:0; box-shadow:0 4px 14px #0002 }
+.android #compose svg { width:24px; height:24px }
+.android .heading { justify-content:space-between }
+.android #progress { margin-left:auto }
+.android #todos { scrollbar-gutter:auto; scroll-padding-bottom:90px }
+.android .list { padding-bottom:100px }
+.android .task .handle { display:none }
+.android .touch-edit { position:absolute; inset:0; user-select:none; -webkit-touch-callout:none }
+@media(max-width:720px),(hover:none) {
+  #control .panel-top { height:56px }
+  #control .panel-top h2 { font-size:17px }
+  #control .panel-top [data-act=leaveSettings] { display:flex }
+  .android.settings-page #bar { display:none }
+  #ranges button { padding:6px 12px; min-height:32px }
+  #progress { font-size:12px }
+  .heading { gap:8px }
+}
+@media(max-width:355px) {
+  #ranges button { padding:5px 8px; gap:4px }
+  #progress { font-size:11px }
+}
+
+.pinned { align-self:flex-start; padding:9px 3px; color:var(--accent) }
+.task-flags { display:flex; gap:18px; margin:12px 0 0 }
+#dialog .task-flags label { display:flex; flex-direction:row-reverse; align-items:center; gap:6px; font-size:13px; margin:0 }
+#dialog .task-flags input { margin:0 }
+#dialog .task-flags label:has(input:disabled) { opacity:.5 }
+
+#child-rows>div { display:flex; align-items:center; gap:8px; margin-bottom:6px }
+#child-rows input[type=checkbox] { accent-color:var(--accent); width:17px; height:17px }
+#child-rows input:checked+input { text-decoration:line-through; color:var(--muted) }
+#add-child { color:var(--accent); font-size:13px }

@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.self.toolbox.editor.*
 import com.self.toolbox.coreui.ToolboxTheme
 import com.self.toolbox.pluginapi.ToolboxThemeMode
 import kotlinx.coroutines.*
@@ -30,6 +31,16 @@ import kotlinx.serialization.json.*
 
 class ToolboxActivity : ComponentActivity() {
     private val app get() = application as ToolboxApplication
+    private var taskEditor by mutableStateOf<TaskEditorSession?>(null)
+
+    internal suspend fun editTask(fields: JsonObject): JsonElement = withContext(Dispatchers.Main) {
+        check(taskEditor == null && !updates && !isFinishing)
+        val session = TaskEditorSession(fields)
+        web?.clearFocus()
+        taskEditor = session
+        try { session.result.await() } finally { taskEditor = null }
+    }
+
     private var updates by mutableStateOf(false)
     private var workspaceTheme by mutableStateOf(ToolboxThemeMode.SYSTEM)
     internal fun applyTheme(mode: String) {
@@ -195,10 +206,18 @@ class ToolboxActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
                             factory = { workspace },
                         )
-                        BackHandler(enabled = !updates) {
+                        BackHandler(enabled = !updates && taskEditor == null) {
                             val page = web ?: return@BackHandler
                             page.evaluateJavascript("Boolean(window.toolboxBack && window.toolboxBack())") { handled ->
                                 if (handled != "true" && !isFinishing) moveTaskToBack(true)
+                            }
+                        }
+                        taskEditor?.let { session ->
+                            key(session) {
+                                PhoneToDoTheme(workspaceTheme == ToolboxThemeMode.DARK ||
+                                    (workspaceTheme == ToolboxThemeMode.SYSTEM && androidx.compose.foundation.isSystemInDarkTheme())) {
+                                    TaskEditor(session)
+                                }
                             }
                         }
                         UpdateCenter(app, updates) { updates = false }
@@ -209,6 +228,10 @@ class ToolboxActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        val draft = taskEditor?.snapshot?.invoke()
+        if (draft != null) {
+            web?.evaluateJavascript("window.toolboxTaskDraft?.($draft)", null)
+        }
         web?.evaluateJavascript("window.dispatchEvent(new Event('toolbox-pausing'))", null)
         super.onPause()
     }

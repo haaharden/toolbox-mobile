@@ -18,7 +18,7 @@
     repeat:'M3 11V9a4 4 0 0 1 4-4h13l-3-3M20 5l-3 3M21 13v2a4 4 0 0 1-4 4H4l3-3M4 19l3 3',
     clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2',
     calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 3v4M17 3v4M3 10h18M8 15h2',
-    plus:'M12 5v14M5 12h14', down:'M6 9l6 6 6-6', next:'M9 6l6 6-6 6',
+    pin:'m15 3 6 6-3 1-5 5v4l-8-8h4l5-5zM9 15l-6 6', plus:'M12 5v14M5 12h14', down:'M6 9l6 6 6-6', next:'M9 6l6 6-6 6',
     tick:'M4 12l5 5L20 6', square:'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z',
     enter:'M20 6v9H5m5-5-5 5 5 5', close:'M6 6l12 12M6 18 18 6', maximize:'M5 5h14v14H5z',
     minimize:'M5 12h14', grip:'M9 5h.1M9 12h.1M9 19h.1M15 5h.1M15 12h.1M15 19h.1',
@@ -50,10 +50,10 @@
   const touch=row=>M.touch(row,actor)
   const activeScope=s=>Boolean(host.account && db.cloud.account===host.account && db.cloud[s]===true)
   const newRow=rows=>({id:M.id(),created:Date.now(),updated:Date.now(),order:rows.reduce((max,r)=>Math.max(max,r.order),0)+1,deleted:false})
-  function toast(text,action) {
+  function toast(text,action,actionLabel='撤销') {
     clearTimeout(toastTimer)
     undo=action
-    $('toast').innerHTML=esc(text)+(action?btn('undo','撤销'):'')
+    $('toast').innerHTML=esc(text)+(action?btn('undo',actionLabel):'')
     $('toast').hidden=false
     toastTimer=setTimeout(()=>{$('toast').hidden=true;undo=null},action?6500:3400)
   }
@@ -68,14 +68,8 @@
   }
   const run=fn=>Promise.resolve().then(fn).catch(fail)
   function status() {
-    $('status').textContent=saveError?'本机保存失败':persisted<version?'正在保存…':syncBusy?'正在同步…':syncError?'同步待重试':''
-    $('status').title=saveError || syncError
-    const b=$('cloud')
-    b.title=syncLabel()
-    b.setAttribute('aria-label','云同步 · '+b.title)
-    b.classList.toggle('badge',!!syncError || !!saveError || (activeScope('todos') && db.todos.some(r=>r.local)))
-    b.classList.toggle('spinning',syncBusy)
-    b.innerHTML=icon(syncBusy?'rotate':'cloud',17)
+    $('status').textContent=saveError?'本机保存失败':''
+    $('status').title=saveError
   }
   function change(data=true,scope=mode) {
     if(data && scope) delete db.cloud[scope+'VerifiedAt']
@@ -128,7 +122,8 @@
     fields.forEach((f,i)=>{if(heights[i]) f.style.height=heights[i]+'px'})
   }
   const today=()=>M.dayKey(new Date())
-  let displayedDay, draftDay
+  let displayedDay, draftDay, nativeEdit=null, clickTimer
+  const isAndroid=()=>host.platform==='android' && !!window.NativeWorkspace
   let customTime=false, draftCycle=null
   function resetDraft() {
     const next=M.nextHour()
@@ -168,42 +163,128 @@
   function renderTasks() {
     displayedDay=today()
     dateButton()
-    const rows=M.orderedTodos(live(db.todos)).map(t=>t.cycle && !t.done?{...t,day:M.occurrence(t,displayedDay)}:t)
-    const completed=rows.filter(t=>t.done)
-    const count=rows.length-completed.length
-    $('count').textContent='共 '+count+' 项'
-    $('count').title='全部日期的未完成待办'
-    const now=new Date(), activeGroups=M.taskGroups(rows,false,now)
-    const finished=completed.filter(t=>t.doneAt && M.dayKey(new Date(t.doneAt))===displayedDay).length
-    const upcoming=activeGroups.find(g=>g.day===displayedDay)?.items.length || 0
-    $('dateline').textContent=(now.getMonth()+1)+'月'+now.getDate()+'日 · 星期'+'日一二三四五六'[now.getDay()]
-    $('progress').hidden=false
-    $('progress').title='今天已完成 '+finished+' 项，今天还剩 '+upcoming+' 项'
-    $('progress').innerHTML=(finished+upcoming?'<span class="ring" style="--sweep:'+Math.round(360*finished/(finished+upcoming))+'deg"></span>':'')+
-      (upcoming?'今天还剩 '+upcoming+' 项':finished?'今天已完成 '+finished+' 项':'今天无安排')
-    $('completed').hidden=!completed.length
-    $('completed').querySelector('summary').innerHTML=icon('next',15)+'已完成 <span>'+completed.length+'</span>'
+    const currentRange=db.prefs.range==='all'?'all':'today'
+    const view=M.taskView(db.todos,currentRange)
+    const focused=currentRange==='today'
+    $('count').textContent=view.all
+    $('today-count').textContent=view.today
+    for(const b of $('ranges').children) b.setAttribute('aria-pressed',b.dataset.value===currentRange)
+    const now=new Date(), total=view.finished+view.today
+    $('dateline').textContent=(now.getMonth()+1)+'月'+now.getDate()+'日 · 周'+'日一二三四五六'[now.getDay()]
+    $('progress').hidden=!focused || !total
+    $('progress').innerHTML='<span class="ring" style="--sweep:'+Math.round(360*view.finished/(total||1))+'deg"></span>今日完成 '+view.finished+' / '+total
+    $('overdue').hidden=!focused || !view.overdue.length
+    $('overdue').innerHTML='<span>'+view.overdue.length+' 项已逾期</span>'+btn('postpone','顺延今日')
+    const completed=view.done.reduce((n,g)=>n+g.items.length,0)
+    $('completed').hidden=!completed
+    $('completed').querySelector('summary').innerHTML=icon('next',15)+(focused?'今日已完成':'已完成')+' <span>'+completed+'</span>'
     function task({row:t,depth}) {
       return '<div class="task" data-key="'+t.id+'" style="--indent:'+depth+'" title="'+esc(t.categoryName||'')+'">'+
         (!t.done?btn('grip','拖动排序，或按 Alt 加上、下方向键','grip',t.id,'handle'):'')+
         btn('toggle',t.done?'恢复待办':'完成待办',t.done?'checked':'square',t.id)+
-        '<div class="task-text"><textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" enterkeyhint="done">'+esc(t.text)+'</textarea>'+(t.done?'':'<span class="touch-edit" aria-hidden="true"></span>')+'</div>'+
+        '<div class="task-text"><textarea rows="1" aria-label="编辑待办" data-task="'+t.id+'" readonly enterkeyhint="enter">'+esc(t.text)+'</textarea>'+(t.done?'':'<span class="touch-edit" aria-hidden="true"></span>')+'</div>'+
+        (t.pinned && !t.done?'<span class="pinned" title="已置顶">'+icon('pin',14)+'</span>':'')+
         (t.cycle && !t.done?'<button class="repeat-tag" data-act="taskMenu" data-value="'+t.id+'">'+icon('repeat',14)+M.frequency(t.cycle)+'</button>':'')+
-        (t.time && !t.done?'<button class="due" aria-label="调整提醒时间 '+t.time+'" data-act="quickTime" data-value="'+t.id+'">'+icon('clock',14)+t.time+'</button>':'')+
+        (t.time && !t.done?'<button class="due" aria-label="调整提醒时间 '+t.time+'" data-act="quickTime" data-value="'+t.id+'">'+icon('clock',14)+(t.strongAlert?'强提醒 ':'')+t.time+'</button>':'')+
         btn('taskMenu',t.done?'查看安排或删除':'调整日期、时间和重复，或删除','more',t.id,'options')+'</div>'
     }
     for(const done of [false,true]) {
       const el=$(done?'done':'active')
       if(done && !$('completed').open) {el.replaceChildren();continue}
-      const groups=done?M.taskGroups(rows,true,now):activeGroups
+      const groups=done?view.done:view.active
       el.innerHTML=groups.map(g=>'<section class="group'+(g.day===displayedDay?' today':'')+'" data-day="'+g.day+'">'+
         '<h2>'+groupTitle(g)+'<span class="fill"></span><span>'+g.items.length+' 项</span></h2>'+
         g.items.map(task).join('')+'</section>').join('')
     }
-    if(!count) $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+(completed.length?'待办都完成了':'还没有待办')+'</strong><span>'+(completed.length?'可以歇一会儿了':'在上方输入内容，选择时间后添加')+'</span></div>'
+    if(!view.active.length) {
+      const message=focused?(view.finished?'今日待办已清空':'今日暂无待办'):completed?'待办都完成了':'还没有待办'
+      $('active').innerHTML='<div class="clear">'+icon('checked',26)+'<strong>'+message+'</strong>'+
+        (focused && view.all?btn('range','所有 '+view.all+' 项','','all'):btn('fullCreate','添加待办','plus','','empty-add'))+'</div>'
+    }
     fitAll()
   }
-  function pickDate(task) {
+  function revealTask(t) {
+    if(!t.done && (!t.day || t.day>today())) db.prefs.range='all'
+    persistSchedule()
+    document.querySelector('[data-task="'+t.id+'"]')?.scrollIntoView({block:'nearest'})
+  }
+  const childrenOf=t=>t?live(db.todos).filter(r=>r.parentId===t.id).map(({id,text,done})=>({id,text,done})):[]
+  function saveChildren(parent,items) {
+    if(!items || parent.parentId) return []
+    const undo=[]
+    for(const item of items) {
+      const text=item.text.trim()
+      if(!item.id) {
+        if(!text || item.deleted) continue
+        const child=touch({...newRow(db.todos),parentId:parent.id,local:!!parent.local,text,done:!!item.done,doneAt:item.done?Date.now():null})
+        db.todos.push(child)
+        undo.push(()=>{child.deleted=true;touch(child)})
+        continue
+      }
+      const child=db.todos.find(t=>t.id===item.id && !t.deleted && t.parentId===parent.id)
+      if(!child) continue
+      const before={text:child.text,done:child.done,doneAt:child.doneAt,deleted:false}
+      if(item.deleted) child.deleted=true
+      else {
+        if(text && text!==child.text.trim()) child.text=text
+        if(!!item.done!==child.done) {child.done=!!item.done;child.doneAt=child.done?Date.now():null}
+      }
+      if(!child.deleted && before.text===child.text && before.done===child.done) continue
+      touch(child)
+      undo.push(()=>{Object.assign(child,before);touch(child)})
+    }
+    return undo
+  }
+  function submitTask(task,text,day,time,cycle,options={}) {
+    const flags={pinned:!!options.pinned,strongAlert:!!(time && options.strongAlert)}
+    if(task) {
+      const prior={text:task.text,day:task.day,time:task.time,cycle:task.cycle,pinned:!!task.pinned,strongAlert:!!task.strongAlert}
+      const next={text,day,time,cycle,...flags}
+      const revert=saveChildren(task,options.children)
+      const changed=JSON.stringify(prior)!==JSON.stringify(next)
+      if(!changed && !revert.length) return
+      if(changed) {Object.assign(task,next);touch(task)}
+      revealTask(task)
+      toast('已保存',()=>{
+        for(const restore of revert) restore()
+        if(changed) {Object.assign(task,prior);touch(task)}
+        revealTask(task)
+      })
+    } else {
+      const added=touch({...newRow(db.todos),text,day,time,cycle,...flags,done:false})
+      db.todos.push(added)
+      saveChildren(added,options.children)
+      $('capture').value=''
+      resetDraft()
+      revealTask(added)
+    }
+  }
+  window.toolboxTaskDraft=value=>{
+    if(!nativeEdit || !value?.text) return
+    db.prefs.editDraft={id:nativeEdit.id,updated:nativeEdit.updated,value}
+    change(false)
+  }
+  async function editMobile(task,resume) {
+    if(nativeEdit || frozen) return
+    const day=task?.cycle && !task.done?M.occurrence(task,today()):task?.day
+    const defaults=customTime || $('capture').value?{day:draftDay,time:$('alarmTime').value||null,cycle:draftCycle}:M.nextHour()
+    const fields=resume || (task?{text:task.text,day,time:task.time,cycle:task.cycle,pinned:task.pinned,strongAlert:task.strongAlert}:{...defaults,text:$('capture').value})
+    nativeEdit={id:task?.id||null,updated:task?.updated}
+    try {
+      document.activeElement?.blur()
+      const result=await call('editTask',{children:childrenOf(task),...fields,child:!!task?.parentId,creating:!task})
+      if(db.prefs.editDraft?.id===nativeEdit.id){delete db.prefs.editDraft;change(false)}
+      if(result?.delete && task) return action('erase',task.id)
+      if(!result?.text?.trim()) return
+      const sameDay=task && (result.day||null)===(day||null)
+      const cycle=M.rule({...result.cycle,anchor:sameDay && task.cycle?.kind===result.cycle?.kind?task.cycle?.anchor:result.day},result.day)
+      const unchanged=sameDay && JSON.stringify(cycle)===JSON.stringify(task.cycle||null)
+      const due=unchanged?task.day:cycle?M.occurrence({day:result.day,cycle},today()):result.day||null
+      submitTask(task,result.text.trim(),due,result.time||null,unchanged?task.cycle:cycle,result)
+      await flush()
+    } finally {nativeEdit=null;scheduleSync()}
+  }
+  function pickDate(task,full=false) {
     let day=task?(task.day===undefined?db.todos.find(t=>t.id===task.parentId)?.day:task.day):draftDay
     let time=task?task.time:$('alarmTime').value
     const prior=task?task.cycle:draftCycle
@@ -215,14 +296,48 @@
     const next=new Date()
     next.setDate(next.getDate()+1)
     const choices={none:'不重复',daily:'每天',weekly:'每周',monthly:'每月',yearly:'每年'}
-    modal(task?'调整待办':'安排待办',(task?'<p class="clip">'+esc(task.text)+'</p>':'')+
+    modal(full?(task?'编辑待办':'新建待办'):task?'调整待办':'安排待办',(full?
+      '<label for="task-title">标题</label><textarea id="task-title" rows="2" enterkeyhint="enter" placeholder="写下要做的事…"></textarea><div class="editor-labels"><span>执行日期</span><span>提醒时间</span></div>':
+      task?'<p class="clip">'+esc(task.text)+'</p>':'')+
       '<div id="pickers" class="tb-controls"></div>'+
       '<div class="date-options"><button>今天</button><button>明天</button><button>未定日期</button></div>'+
       '<h3>重复</h3><div class="repeat-options">'+Object.entries(choices).map(([k,v])=>'<button data-kind="'+k+'">'+v+'</button>').join('')+'</div>'+
       '<div id="weekdays">'+[1,2,3,4,5,6,0].map(d=>'<button data-week="'+d+'">'+'日一二三四五六'[d]+'</button>').join('')+'</div>'+
       '<div id="period">每 <input id="interval" type="number" min="1" max="999" value="'+(prior?.interval||1)+'" aria-label="重复间隔"> <span></span></div>'+
+      (full && !task?.parentId?'<section id="children"><h3>子任务</h3><div id="child-rows"></div><button type="button" id="add-child">＋ 添加子任务</button></section>':'')+
+      (full?'<div class="task-flags">'+checkbox('pinTask','置顶',!!task?.pinned)+checkbox('strongTask','手机强提醒',!!task?.strongAlert)+'</div>':'')+
       '<p id="nextDue" class="quiet"></p>'+
-      '<div class="actions">'+(task?choice('erase','删除待办','trash',task.id,'danger'):'')+'<span class="fill"></span>'+btn('cancel','取消')+'<button id="applyDate" class="primary">确定</button></div>')
+      '<div class="actions">'+(task?choice('erase','删除待办','trash',task.id,'danger'):'')+'<span class="fill"></span>'+btn('cancel','取消')+'<button id="applyDate" class="primary">'+(full?(task?'保存':'添加'):'确定')+'</button></div>')
+    const children=childrenOf(task)
+    if($('child-rows')){
+      const add=item=>{
+        const row=document.createElement('div')
+        row.innerHTML='<input type="checkbox" aria-label="完成子任务"><input type="text" placeholder="输入子任务…" aria-label="子任务内容"><button type="button" aria-label="移除子任务">'+icon('close',14)+'</button>'
+        const [toggle,title,remove]=row.children
+        toggle.checked=item.done
+        toggle.onchange=()=>{item.done=toggle.checked}
+        title.value=item.text
+        title.oninput=()=>{item.text=title.value}
+        title.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing && title.value.trim()) $('add-child').click()}
+        remove.onclick=()=>{item.deleted=true;row.remove()}
+        $('child-rows').append(row)
+        return title
+      }
+      children.forEach(add)
+      $('add-child').onclick=()=>{
+        const item={text:'',done:false}
+        children.push(item);add(item).focus()
+      }
+    }
+    const field=$('task-title')
+    if(full){
+      field.value=task?.text??$('capture').value
+      field.oninput=()=>{fit(field);$('applyDate').disabled=!field.value.trim()}
+      field.onkeydown=e=>{if(e.key==='Enter' && (e.ctrlKey||e.metaKey) && !e.isComposing){e.preventDefault();$('applyDate').click()}}
+      field.oninput()
+      field.focus()
+      field.setSelectionRange(field.value.length,field.value.length)
+    }
     const mount=$('pickers')
     dialog.addEventListener('close',()=>ToolboxPickers.dispose(mount),{once:true})
     function cycle() {
@@ -239,6 +354,7 @@
       for(const b of $('weekdays').children) b.setAttribute('aria-pressed',weekdays.has(+b.dataset.week))
       $('period').hidden=!c
       $('period').querySelector('span').textContent=choices[kind].slice(1)
+      if(full) dialog.querySelector('[data-option=strongTask]').disabled=!day||!time
       const at=day && time?M.nextAlarm({day,time,cycle:c},Date.now()):null
       $('nextDue').textContent=task?.done?'这条待办已完成，恢复后才会提醒':at?'下次提醒　'+date(at):time && day?'所选时间已过，不会补发提醒':day?'已设置日期，不提醒':'未安排日期，不提醒'
     }
@@ -277,10 +393,12 @@
         return
       }
       dialog.close()
-      if(task) {
+      if(full) {
+        const unchanged=task && initialDay===day && JSON.stringify(task.cycle||null)===JSON.stringify(c)
+        submitTask(task,field.value.trim(),unchanged?task.day:scheduled||null,scheduled?time||null:null,unchanged?task.cycle:c,{children,pinned:dialog.querySelector('[data-option=pinTask]').checked,strongAlert:dialog.querySelector('[data-option=strongTask]').checked})
+      } else if(task) {
         Object.assign(task,{day:scheduled||null,time:scheduled?time||null:null,cycle:c})
-        touch(task);persistSchedule()
-        document.querySelector('[data-task="'+task.id+'"]')?.scrollIntoView({block:'nearest'})
+        touch(task);revealTask(task)
       } else {
         draftDay=scheduled||null
         customTime=true
@@ -571,7 +689,16 @@
   let serviceBusy='', feedback='', serviceError='', syncStep='', syncIssues={}, access=''
   const groups={general:['通用','settings'],cloud:['云同步','cloud'],storage:['本机数据','folder'],updates:['应用更新','box']}
   const isWin=()=>host.platform==='windows'
-  const inPanel=()=>dialog.open && !!$('control')
+  const panel=$('preferences')
+  const inPanel=()=>!panel.hidden
+  function leaveSettings() {
+    if(installing) return
+    panel.hidden=true
+    panel.replaceChildren()
+    document.body.classList.remove('settings-page')
+    section=''
+    fitAll()
+  }
   const scopes=()=>['todos','notes'].filter(activeScope)
   const checkingLabel=()=>checking?'正在检查…':hasUpdate?'有新版本':'当前版本 '+(host.version||'')
   function badge(value) {
@@ -580,7 +707,7 @@
     b.classList.toggle('badge',hasUpdate)
     b.title=hasUpdate?'应用更新 · 发现新版本':'应用更新'
     b.setAttribute('aria-label',b.title)
-    dialog.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate)
+    panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate)
   }
   window.toolboxUpdateAvailable=badge
   function syncLabel() {
@@ -597,7 +724,7 @@
   }
   function refreshPanel() {
     status()
-    if(inPanel()) settings(section,true)
+    if(inPanel() && (section==='cloud' || !syncBusy || serviceBusy || installing)) settings(section,true)
   }
   function groupButton(key) {
     const [label,i]=groups[key]
@@ -637,7 +764,7 @@
     return '<div class="pref-list">'+item(esc(host.email||'Google Drive'),'账号核对码 '+host.account.slice(0,10),command('disconnect','断开',false,busy))+'</div>'+
       '<h3>同步内容</h3><div class="pref-list">'+line('todos','待办')+line('notes','笔记')+'</div>'+
       '<p class="quiet">请确认两台设备显示相同的账号核对码。仅本机记录需分别允许同步。</p>'+
-      '<div class="sync-footer"><span role="status">'+esc(syncLabel())+'</span>'+command('sync',syncBusy?'同步中…':syncError?'重试同步':'立即同步',true,busy||!scopes().length)+'</div>'
+      '<div class="sync-footer"><span role="status">'+esc(syncError?syncLabel():scopes().length?'已开启自动同步':'未开启同步')+'</span>'+(syncError?command('sync','重试',false,busy):'')+'</div>'
   }
   function storagePage() {
     const busy=!!serviceBusy||syncBusy
@@ -669,27 +796,28 @@
         command('saveRepo','保存',false,checking||!!serviceBusy)+'</div>'+command('defaultRepo','恢复默认',false,checking||!!serviceBusy)+'</details>')
   }
   function settings(next=mobile.matches?'':'general',refresh=false) {
-    if(!refresh) {feedback='';serviceError=''}
+    if(!refresh) {feedback='';serviceError='';menu(false)}
     if(!mobile.matches && !next) next='general'
     section=next
-    const focus=dialog.contains(document.activeElement)?document.activeElement:null
+    const focus=panel.contains(document.activeElement)?document.activeElement:null
     const repoDraft=refresh && $('repo')?.closest('details').open?$('repo').value:null
     const oldTop=refresh?$('pref-content')?.scrollTop:0
     const nav=Object.keys(groups).map(groupButton).join('')
     const title=groups[next]?.[0]||'设置'
     const body=({general:generalPage,cloud:cloudPage,storage:storagePage,updates:updatePage})[next]?.()||nav
-    dialog.innerHTML='<div id="control"><nav><h2>设置</h2>'+nav+'</nav><section><div class="panel-top">'+
-      (next?btn('panel','返回设置','back'):'')+'<h2 id="modal-title">'+title+'</h2><span class="fill"></span>'+btn('cancel','关闭','close')+'</div>'+
+    document.body.classList.add('settings-page')
+    panel.hidden=false
+    panel.innerHTML='<div id="control"><nav>'+btn('leaveSettings','返回','back')+'<h2>设置</h2>'+nav+'</nav><section><div class="panel-top">'+
+      (next?btn('panel','返回设置','back'):btn('leaveSettings','返回','back'))+'<h2>'+title+'</h2>'+'</div>'+
       '<div id="pref-content">'+body+'<p role="status" class="'+(serviceError?'danger':'quiet')+'">'+esc(serviceError||feedback)+'</p></div></section></div>'
-    if(!dialog.open) dialog.showModal()
     $('pref-content').scrollTop=oldTop||0
-    if(refresh && focus?.dataset.option) dialog.querySelector('[data-option="'+focus.dataset.option+'"]')?.focus({preventScroll:true})
+    if(refresh && focus?.dataset.option) panel.querySelector('[data-option="'+focus.dataset.option+'"]')?.focus({preventScroll:true})
     if($('shortcut')) $('shortcut').onclick=recordKey
     if(repoDraft!==null && $('repo') && !feedback) {
       $('repo').closest('details').open=true
       $('repo').value=repoDraft
     }
-    if(installing) for(const el of dialog.querySelectorAll('button:not([data-act=cancelDownload])')) el.disabled=true
+    if(installing) for(const el of panel.querySelectorAll('button:not([data-act=cancelDownload])')) el.disabled=true
   }
   function recordKey(e) {
     const field=e.currentTarget
@@ -769,11 +897,11 @@
     if(activeScope('todos') || activeScope('notes')) syncTimer=setTimeout(()=>run(()=>sync(false)),ms)
   }
   async function sync(manual,only) {
-    if(syncBusy || frozen || reading || installing || serviceBusy) {
+    if(syncBusy || frozen || reading || installing || serviceBusy || nativeEdit) {
       if(!manual) scheduleSync(3500)
       return
     }
-    if(!manual && ((dialog.open && !(inPanel() && section==='cloud')) || document.hidden)) {
+    if(!manual && (dialog.open || document.hidden)) {
       if(!document.hidden) scheduleSync(8000)
       return
     }
@@ -795,7 +923,7 @@
           const heads=await call('pull',request)
           if(!activeScope(scope) || host.account!==request.account || frozen) return
           // Keep editing uninterrupted while the network is in flight.
-          if(dialog.open && !inPanel()) {scheduleSync(8000);throw Error('操作结束后自动重试')}
+          if(dialog.open || nativeEdit) {scheduleSync(8000);return}
           const before=M.project(db,scope)
           const next=M.merge(db,scope,heads)
           const projected=M.project(next,scope)
@@ -806,7 +934,7 @@
             // A purely local change can still be published with the caret in place.
             if(document.activeElement?.closest(scope==='notes'?'#page':'.task') || document.querySelector('[data-ui-popover],.te-dialog[open]')) {
               scheduleSync(8000)
-              throw Error('编辑结束后自动重试')
+              return
             }
             const top=$('paper').scrollTop
             db=next
@@ -927,7 +1055,11 @@
     db=state
     undo=null;$('toast').hidden=true
     const p=db.prefs
+    document.body.classList.toggle('android',isAndroid())
     $('capture').value=p.draft || ''
+    $('compose').setAttribute('aria-label','添加待办')
+    $('quick').hidden=isAndroid() || !$('capture').value
+    $('capture').placeholder='输入待办，Enter 立即添加…'
     $('query').value=''
     folder=p.folder || ':all'
     selected=p.selected
@@ -1000,11 +1132,11 @@
           change(false)
           await flush()
         }
-        if(act==='logout' && dialog.open) settings('cloud')
+        if(act==='logout') {dialog.close();if(inPanel()) settings('cloud')}
       }
-      if(feedback && !dialog.open) toast(feedback)
+      if(feedback && !inPanel()) toast(feedback)
     } catch(e) {
-      if(!inPanel()) throw e
+      if(!inPanel() || dialog.open) throw e
       serviceError=e.message
     } finally {serviceBusy='';refreshPanel()}
   }
@@ -1023,7 +1155,7 @@
       serviceBusy=''
       refreshPanel()
     }
-    if(!inPanel()) dialog.close()
+    dialog.close()
     if(activeScope(scope)) await sync(true,scope)
     else toast('已更改同步范围')
   }
@@ -1033,11 +1165,31 @@
     const task=db.todos.find(r=>r.id===value && !r.deleted)
     const f=db.folders.find(r=>r.id===value)
     switch(act) {
+      case 'range':
+        db.prefs.range=value==='all'?'all':'today'
+        renderTasks();$('todos').scrollTop=0;change(false);return
+      case 'compose':
+        if(isAndroid()) return editMobile()
+        $('quick').hidden=!$('quick').hidden
+        if(!$('quick').hidden) $('capture').focus()
+        return
+      case 'fullCreate':
+        if(isAndroid()) return editMobile()
+        pickDate(null,true);return
+      case 'postpone': {
+        const ids=new Set(M.taskView(db.todos,'today').overdue)
+        const moved=db.todos.filter(t=>ids.has(t.id)).map(t=>[t,t.day])
+        for(const [t] of moved){t.day=today();touch(t)}
+        persistSchedule()
+        toast('已顺延到今天',()=>{for(const [t,day] of moved){t.day=day;touch(t)}persistSchedule()})
+        return
+      }
       case 'cancel': dialog.close(); return
       case 'switch': menu($('switch').hidden); return
       case 'todos': case 'notes': switchMode(act); return
       case 'fullscreen': case 'minimize': case 'maximize': case 'close': await call('window',{action:act}); return
       case 'permission': await call('alarmSettings');return
+      case 'leaveSettings': leaveSettings();return
       case 'settings': settings(); return
       case 'panel': if(value==='updates') await openUpdates();else settings(value);return
       case 'updates': await openUpdates();return
@@ -1090,8 +1242,10 @@
         await shareLocal(value)
         return
       case 'undo': $('toast').hidden=true;undo?.();undo=null;return
-      case 'taskMenu': if(task || !value) pickDate(task);return
+      case 'taskMenu': if(isAndroid()) return editMobile(task)
+        if(task || !value) pickDate(task,!!task);return
       case 'quickTime':
+        if(isAndroid() && task) return editMobile(task)
         if(task) ToolboxPickers.inline(target,task.time,time=>{
           if(!M.validClock(time) || task.deleted) return
           task.time=time;touch(task);persistSchedule()
@@ -1318,13 +1472,38 @@
       end(true)
     },{passive:false})
     window.addEventListener('blur',()=>end())
-    area.onclick=e=>{
-      const field=e.target.closest('.touch-edit')
-      if(field) field.previousElementSibling.focus()
-    }
+  }
+  function wireTaskEditing() {
+    $('todos').addEventListener('click',e=>{
+      const row=e.target.closest('.task')
+      if(!row || e.target.closest('button')) return
+      const field=row.querySelector('textarea')
+      if(!field.readOnly) return
+      const task=db.todos.find(t=>t.id===row.dataset.key && !t.deleted)
+      if(!task) return
+      if(isAndroid()) {run(()=>editMobile(task));return}
+      clearTimeout(clickTimer)
+      if(e.detail>=2) {
+        field.readOnly=false;field.focus();field.select()
+        return
+      }
+      clickTimer=setTimeout(()=>{if(row.isConnected && !dialog.open && mode==='todos' && !inPanel()) pickDate(task,true)},220)
+    })
+    $('todos').addEventListener('focusout',e=>{
+      const field=e.target
+      if(!field.dataset.task || field.readOnly) return
+      field.readOnly=true
+      const row=db.todos.find(t=>t.id===field.dataset.task)
+      if(!row) return
+      const text=field.value.trim()
+      if(text && text!==row.text) {row.text=text;touch(row);change(true,'todos');run(flush)}
+      field.value=row.text
+      fit(field)
+    })
   }
   function wire() {
     wireDrag()
+    wireTaskEditing()
     updateAccess()
     window.addEventListener('toolbox-resumed',updateAccess)
     $('alarmTime').onchange=()=>{customTime=true}
@@ -1345,10 +1524,7 @@
     })
     dialog.addEventListener('close',()=>{if(!dialog.open) restoreDraft=null})
     dialog.addEventListener('cancel',e=>{
-      if(installing || (inPanel() && mobile.matches && section)) {
-        e.preventDefault()
-        if(!installing) settings('')
-      }
+      if(installing) e.preventDefault()
     })
     dialog.addEventListener('click',e=>{
       if(e.target!==dialog || installing) return
@@ -1367,26 +1543,27 @@
           $('nextDue').textContent='提醒时间已过，请重新选择时间或清除提醒'
           return
         }
-        db.todos.push(touch({...newRow(db.todos),text,day:draftDay,time,cycle:draftCycle,done:false}))
-        const added=db.todos[db.todos.length-1]
-        $('capture').value=''
-        resetDraft()
-        persistSchedule()
-        document.querySelector('[data-task="'+added.id+'"]')?.scrollIntoView({block:'nearest'})
+        submitTask(null,text,draftDay,time,draftCycle)
       }
       else toast('请先输入待办内容')
       $('capture').focus()
     }
     $('capture').oninput=()=>change(false)
+    $('capture').onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing){e.stopPropagation();$('quick').hidden=true}}
+    let swipe
+    $('todos').addEventListener('touchstart',e=>{
+      swipe=e.touches.length===1 && !e.target.closest('button,form')?[e.touches[0].clientX,e.touches[0].clientY]:null
+    },{passive:true})
+    $('todos').addEventListener('touchend',e=>{
+      if(!swipe || e.defaultPrevented || document.querySelector('.drag-preview')) return
+      const dx=e.changedTouches[0].clientX-swipe[0],dy=e.changedTouches[0].clientY-swipe[1]
+      if(Math.abs(dx)>75 && Math.abs(dx)>Math.abs(dy)*2.5) run(()=>action('range',dx<0?'all':'today'))
+      swipe=null
+    },{passive:true})
     $('completed').ontoggle=()=>{if(mode==='todos') renderTasks()}
     $('todos').addEventListener('input',e=>{
       if(!e.target.dataset.task) return
-      const row=db.todos.find(r=>r.id===e.target.dataset.task)
       fit(e.target)
-      if(e.target.value.trim()) {row.text=e.target.value;touch(row);change()}
-    })
-    $('todos').addEventListener('focusout',e=>{
-      if(e.target.dataset.task && !e.target.value.trim()) e.target.value=db.todos.find(t=>t.id===e.target.dataset.task)?.text || ''
     })
     $('query').oninput=renderLibrary
     $('file').onchange=()=>run(async()=>{
@@ -1397,7 +1574,7 @@
       }
       $('file').value=''
     })
-    dialog.addEventListener('change',e=>run(async()=>{
+    document.addEventListener('change',e=>run(async()=>{
       const key=e.target.dataset.option
       if(!key) return
       if(key==='auto') {await configure({startOnLogin:e.target.checked});return}
@@ -1423,9 +1600,28 @@
     }))
     document.addEventListener('keydown',e=>{
       if(e.isComposing || dialog.open || document.querySelector('[data-ui-popover]')) return
+      if(inPanel()) {
+        if(e.key==='Escape') {e.preventDefault();window.toolboxBack()}
+        return
+      }
+      if(mode==='todos' && !e.target.matches('input,textarea,[contenteditable]') && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='n'){
+        e.preventDefault()
+        if(!$('quick').hidden) $('capture').focus()
+        else run(()=>action('compose'))
+        return
+      }
       if(e.altKey && ['1','2'].includes(e.key)) {e.preventDefault(); switchMode(e.key==='1'?'todos':'notes');return}
+      if(e.target.dataset.task) {
+        const field=e.target, task=db.todos.find(t=>t.id===field.dataset.task)
+        if(e.key==='Escape') {field.value=task.text;field.blur();return}
+        if(e.key==='Enter' && !e.shiftKey) {
+          e.preventDefault()
+          if(field.readOnly) run(()=>action('taskMenu',task.id))
+          else field.blur()
+          return
+        }
+      }
       if(e.key==='Escape') {window.toolboxBack();return}
-      if(e.key==='Enter' && e.target.dataset.task) {e.preventDefault();e.target.blur()}
       const key=e.target.dataset.task || (e.target.classList.contains('handle')?e.target.dataset.value:'')
       if(e.altKey && key && ['ArrowUp','ArrowDown'].includes(e.key)) {
         e.preventDefault()
@@ -1482,8 +1678,9 @@
       const editing=document.querySelector('.te-dialog[open]')
       if(editing) editing.close()
       else if(installing) return true
-      else if(inPanel() && section && mobile.matches) settings('')
       else if(dialog.open) dialog.close()
+      else if(inPanel() && section && mobile.matches) settings('')
+      else if(inPanel()) leaveSettings()
       else if(!$('switch').hidden) menu(false)
       else if(mode==='notes' && mobile.matches && $('notes').classList.contains('shown')) toggleRail(false)
       else return false
@@ -1549,6 +1746,12 @@
     }
     wire()
     hydrate(db)
+    const saved=db.prefs.editDraft
+    if(isAndroid() && saved?.value?.text){
+      const row=db.todos.find(t=>t.id===saved.id && !t.deleted)
+      if(!saved.id || (row && row.updated===saved.updated)) run(()=>editMobile(row,saved.value))
+      else {delete db.prefs.editDraft;change(false);run(()=>editMobile(null,saved.value))}
+    }
     startup.hidden=true
     status()
     if(isWin()) setTimeout(()=>{if(!update.checkedAt) checkUpdate()},4000)
