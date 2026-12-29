@@ -126,6 +126,15 @@ private class WorkspaceBridge(
     }
 
     private suspend fun execute(method: String, args: JsonObject): JsonElement = when (method) {
+        "visitNoteLink" -> withContext(Dispatchers.Main) {
+            val raw = args.str("url")
+            val url = java.net.URI(raw)
+            require(raw.length <= 4096 && url.scheme in setOf("https", "http") && !url.host.isNullOrBlank() && url.userInfo == null)
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
+                .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            activity.startActivity(intent)
+            JsonPrimitive(true)
+        }
         "editTask" -> activity.editTask(args)
         "alarmAccess" -> JsonPrimitive(app.alarms.access())
         "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }

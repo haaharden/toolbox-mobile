@@ -98,6 +98,10 @@
   }
 
   function text(html) {
+    // Most short notes are a single paragraph. No markup/entity parsing is
+    // needed for their plain-text search preview; rich content uses the allowlist.
+    const single = /^<p>([^<&\0]*)<\/p>$/.exec(html)
+    if (single) return single[1].replace(/\s+/g,' ').trim()
     const fragment = inert(clean(html))
     for (const img of fragment.querySelectorAll('img')) img.replaceWith(img.alt || '图片')
     for (const elem of fragment.querySelectorAll('br,hr,p,div,li,h1,h2,h3,h4,h5,h6,blockquote,pre,tr,td,th,figcaption')) elem.after(' ')
@@ -317,7 +321,7 @@
     return elem
   }
 
-  function mount(container, { html = '', onChange = () => {}, placeholder = '开始书写…' } = {}) {
+  function mount(container, { html = '', onChange = () => {}, onReadLink = () => {}, placeholder = '开始书写…' } = {}) {
     const root = el('div','te-root')
     const toolbar = el('div','te-tools')
     const moreTools = el('div','te-extra')
@@ -417,6 +421,27 @@
         sel.addRange(saved)
       } else sel.collapse(body,body.childNodes.length)
       remember()
+    }
+    // Store a structural cursor, not a character offset through the whole document.
+    function bookmark() {
+      if(!range || !inside(range.startContainer)) return null
+      const path=[]
+      for(let n=range.startContainer;n!==body;n=n.parentNode) {
+        if(!n?.parentNode||path.length>=64) return null
+        path.push(Array.prototype.indexOf.call(n.parentNode.childNodes,n))
+      }
+      return {path:path.reverse(),offset:range.startOffset}
+    }
+    function resume(cursor,activate) {
+      if(!Array.isArray(cursor?.path)||cursor.path.length>64||!Number.isInteger(cursor.offset)) return
+      let node=body
+      for(const index of cursor.path) {
+        if(!Number.isInteger(index)||!(node=node.childNodes[index])) return
+      }
+      if(cursor.offset<0||cursor.offset>(node.nodeType===3?node.length:node.childNodes.length))return
+      range=document.createRange()
+      range.setStart(node,cursor.offset);range.collapse(true)
+      if(activate && body.isContentEditable) focus()
     }
     function near(selector) {
       const node = range?.startContainer
@@ -621,7 +646,7 @@
       else if (plain) exec('insertText',plain)
     }
     function key(event) {
-      if (event.isComposing || composing || event.altKey) return
+      if (!body.isContentEditable || event.isComposing || composing || event.altKey) return
       remember()
       if (event.key === 'Tab') {
         const cell = near('th,td')
@@ -686,12 +711,14 @@
       const anchor = event.target.closest('a')
       if (anchor) {
         event.preventDefault()
-        link(anchor)
+        if(body.isContentEditable) link(anchor)
+        else onReadLink(urlOf(anchor.getAttribute('href')))
       }
     })
     listen(body,'auxclick',event => event.preventDefault())
     listen(body,'paste',event => {
       event.preventDefault()
+      if(!body.isContentEditable) return
       remember()
       transfer(event.clipboardData)
     })
@@ -709,7 +736,7 @@
     })
     emptyState()
     return {
-      element:body, focus, getHTML,
+      element:body, focus, getHTML, bookmark, resume,
       blur() { body.blur() },
       destroy() {
         owner.abort()
@@ -721,5 +748,38 @@
     }
   }
 
-  globalThis.ToolboxEditor = Object.freeze({ mount, clean, text, markdown, fromMarkdown, exportHTML })
+  // CSS Highlights use live Ranges, never <mark> nodes in the editable document.
+  // Join adjacent inline spans, but do not match across paragraph and cell boundaries.
+  function matches(root, term) {
+    if (!root || !term) return []
+    const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+    const hits = [], nodes = []
+    let block, content = ''
+    const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu')
+    function scan() {
+      let i=0, m
+      re.lastIndex=0
+      while (hits.length<5000 && (m=re.exec(content))) {
+        const end=m.index+m[0].length
+        while(nodes[i].end<=m.index) i++
+        const range=document.createRange()
+        range.setStart(nodes[i].node,m.index-nodes[i].start)
+        while(nodes[i].end<end) i++
+        range.setEnd(nodes[i].node,end-nodes[i].start)
+        hits.push(range)
+      }
+      nodes.length=0
+      content=''
+    }
+    for(let node; (node=walker.nextNode()) && hits.length<5000;) {
+      const parent=node.parentElement.closest('p,div,li,td,th,h1,h2,h3,pre,blockquote')
+      if(block!==parent||node.previousSibling?.nodeName==='BR') scan()
+      block=parent
+      nodes.push({node,start:content.length,end:content.length+node.length})
+      content+=node.data
+    }
+    scan()
+    return hits
+  }
+  globalThis.ToolboxEditor = Object.freeze({ mount, clean, text, markdown, fromMarkdown, exportHTML, matches })
 })()

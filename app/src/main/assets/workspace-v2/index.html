@@ -10,11 +10,14 @@
   <link rel="stylesheet" href="editor.css">
   <link rel="stylesheet" href="pickers.css">
   <link rel="stylesheet" href="polish.css">
+  <link rel="stylesheet" href="notebook.css">
   <script src="./android.js"></script>
   <script defer src="model.js"></script>
   <script defer src="migration.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="pickers.js"></script>
+  <script defer src="notebook.js"></script>
+  <script defer src="shelf.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
@@ -26,6 +29,7 @@
     <div id="switch" role="menu" hidden></div>
     <div class="fill"></div>
     <span id="status" role="status"></span>
+    <button hidden id="save-retry" data-act="retrySave">重试保存</button>
     <button id="updates" data-act="updates" aria-label="应用更新" title="应用更新" data-icon="box"></button>
     <button data-act="settings" data-icon="settings" aria-label="设置与同步" title="设置与同步"></button>
     <div id="window-tools" hidden></div>
@@ -69,19 +73,31 @@
         <button data-act="import" data-icon="import" aria-label="导入文件" title="导入 Markdown、HTML 或文本"></button>
         <button data-act="new" data-icon="write" aria-label="新建笔记" title="新建笔记"></button>
       </div>
-      <label id="searchbox"><span data-icon="search"></span><input type="search" id="query" aria-label="搜索全部笔记" placeholder="搜索笔记"></label>
+      <label id="searchbox"><span data-icon="search"></span><input type="search" id="query" aria-label="搜索全部笔记" placeholder="搜索全部笔记" autocomplete="off"><kbd>Ctrl ⇧ F</kbd></label>
       <div class="row caption"><span id="libraryTitle">文件夹</span><div class="fill"></div>
         <button id="returnTree" data-act="all" hidden>返回目录</button>
+        <button data-lib="multi" id="multiple">多选</button>
         <button data-act="folder" data-icon="folderPlus" aria-label="新建文件夹" title="新建文件夹"></button>
       </div>
+      <div id="batch-bar" class="row" hidden></div>
       <nav id="documents" aria-label="文件夹和笔记"></nav>
       <button id="trash" data-act="trash" class="nav"><span data-icon="trash"></span>回收站</button>
     </aside>
+    <div id="rail-grip" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" tabindex="0"></div>
     <section id="desk">
       <div id="trail" class="row"></div>
+      <div id="find-bar" hidden class="row" role="search" aria-label="文内查找">
+        <input id="find-text" aria-label="在本文中查找" placeholder="在本文中查找" autocomplete="off">
+        <span role="status" id="find-count"></span>
+        <button data-act="findPrev" data-icon="up" title="上一处 (Shift+Enter)" aria-label="上一处"></button>
+        <button data-act="findNext" data-icon="down" title="下一处 (Enter)" aria-label="下一处"></button>
+        <button data-act="findClose" data-icon="close" title="关闭查找 (Esc)" aria-label="关闭查找"></button>
+      </div>
       <div class="paper" id="paper"><article id="page"></article></div>
     </section>
   </main>
+  <div id="shelf-shade" hidden></div>
+  <div role="menu" id="shelf-menu" hidden></div>
   <div id="toast" role="status" hidden></div>
   <dialog id="dialog" aria-labelledby="modal-title"></dialog>
   <input type="file" accept=".txt,.md,.markdown,.html,.htm" id="file" hidden multiple>

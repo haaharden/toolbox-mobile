@@ -50,6 +50,11 @@
         ...(r.cycle===undefined?{}:{cycle:rule(r.cycle,r.day)}),
         categoryId:r.categoryId??null,categoryName:r.categoryName??null}
     }
+    // A batch is opaque: never attach a path or a list of private siblings.
+    if (r.deleted && r.trashBatch != null) {
+      check(string(r.trashBatch) && /^[a-f0-9]{32}$/.test(r.trashBatch))
+      base.trashBatch = r.trashBatch
+    }
     if (type === 'folders') {
       check(string(r.name) && optionalId(r.parent))
       return {...base,name:r.name,parent:r.parent ?? null}
@@ -362,6 +367,13 @@
       if(b.day && b.cycle===undefined && a.cycle!==undefined) b.cycle=a.cycle
       if(a.day && a.time===undefined && b.time!==undefined) a.time=b.time
       if(b.day && b.time===undefined && a.time!==undefined) b.time=a.time
+    }
+    // An old client may round-trip a tombstone without the optional field.
+    // Only repair identical revisions; do not infer membership after a new edit.
+    if (type!=='todos' && a.deleted && b.deleted && a.updated===b.updated &&
+      JSON.stringify(a.clock)===JSON.stringify(b.clock) && (a.trashBatch || b.trashBatch)) {
+      a.trashBatch ??= b.trashBatch
+      b.trashBatch ??= a.trashBatch
     }
     const x = ahead(a.clock,b.clock), y = ahead(b.clock,a.clock)
     if (x !== y) return x ? a : b

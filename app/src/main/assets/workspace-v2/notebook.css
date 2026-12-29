@@ -1,0 +1,107 @@
+/* Keep the existing paper and the rail's warm theme; use the same row for every entry point. */
+#rail {max-width:calc(100% - 380px)}
+#rail-grip {width:6px;flex:none;margin:0 -3px;cursor:col-resize;z-index:2;touch-action:none}
+#rail-grip:is(:hover,:focus-visible){background:var(--border)}
+#notes:not(.shown) #rail-grip {display:none}
+#searchbox kbd,#shelf-menu kbd {font:11px var(--sans);white-space:nowrap;color:var(--muted);flex:none}
+#searchbox.filled kbd,#searchbox:focus-within kbd {display:none}
+#query {min-width:0}
+#save-retry {color:var(--danger);font-size:12px}
+#rail .caption {gap:2px}
+#rail .caption button {padding-inline:5px}
+#batch-bar {background:var(--tint);border-radius:7px;padding:2px 5px 2px 9px;margin:0 1px 6px;font-size:13px;gap:3px}
+#documents .shelf-row {display:flex;align-items:center;border-radius:8px;margin:1px 0;min-width:0;gap:0;position:relative}
+#documents .shelf-row:hover {background:var(--hover)}
+#documents .shelf-row.chosen.note-row {background:var(--card);box-shadow:var(--shadow),0 0 0 1px var(--rule)}
+#documents .shelf-row:is(.aim,.marked) {background:var(--tint);box-shadow:inset 0 0 0 1px var(--border)}
+#documents .shelf-row :is(.doc,.nav) {display:flex;min-width:0;flex:1 1 0;width:0;gap:7px;margin:0;box-shadow:none;background:none;text-align:left;justify-content:flex-start}
+#documents .shelf-row :is(.doc,.nav)>span {flex:1;min-width:0}
+#documents .shelf-row b,#documents .shelf-row span small,.recycle span :is(b,small) {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#documents .shelf-row .nav b {font-weight:500}
+#documents .shelf-row .nav small {display:block}
+#documents .shelf-row .nav>span small,#documents .shelf-row .doc small,.recycle small {font-size:12px;line-height:1.5;margin:2px 0 0;color:var(--muted);font-weight:400;padding:0}
+#documents .shelf-row .nav {padding-left:4px}
+#documents .shelf-row:not(.detailed) .doc {padding-left:24px}
+#documents .shelf-row .favorite {color:var(--accent);flex:none}
+#documents .shelf-row :is(.row-tools,.add-here,.mark-item) {display:inline-flex;opacity:1;width:27px;min-width:27px;height:30px;min-height:0;flex:none;padding:0;color:var(--muted)}
+#documents .shelf-row .mark-item {color:var(--accent)}
+#documents .shelf-row .inline-name {background:var(--card);padding:5px 6px;border-radius:5px;width:100%;outline-offset:-1px}
+#documents mark {background:var(--border);color:inherit;padding-inline:1px;border-radius:2px}
+#documents .pins {border-bottom:1px solid var(--line);padding-bottom:6px;margin:0 0 6px}
+#documents .pins button {width:100%;justify-content:flex-start;font-size:13px;padding:7px}
+.pins svg,.recycle svg,.recycle-info svg,#places svg {color:var(--accent)}
+#documents .recycle {border-bottom:1px solid var(--line);padding:4px 0}
+#documents .recycle .group-name {flex:1;min-width:0;justify-content:flex-start;text-align:left;padding:6px 4px;line-height:1.55}
+#documents .recycle .group-name b {font-size:14px;font-weight:550}
+#documents .recycle .doc,#documents .bin-dir {padding-left:24px}
+#documents .bin-dir {color:var(--muted);display:flex;gap:5px;align-items:center;overflow-wrap:anywhere;font-size:12px}
+#documents .drop-in {box-shadow:inset 0 0 0 2px var(--accent);background:var(--tint)}
+#documents .drop-before::before,#documents .drop-after::after {position:absolute;left:4px;right:4px;top:-1px;border-top:2px solid var(--accent);content:"";pointer-events:none}
+#documents .drop-after::after {top:auto;bottom:-1px}
+#documents.drop-root {box-shadow:inset 0 -3px var(--accent)}
+#places {margin-top:10px;max-height:44vh;overflow:auto}
+#places button {width:100%;text-align:left;justify-content:flex-start;padding:10px 6px}
+#places button span {white-space:normal;overflow-wrap:anywhere;flex:1}
+#places small,#version-info {color:var(--muted)}
+#dialog h2 {overflow-wrap:anywhere}
+#dialog .confirm-trash {background:var(--danger);color:white}
+#dialog .recycle-info {display:flex;align-items:center;gap:8px;background:var(--well);padding:12px;border-radius:8px}
+#shelf-shade {display:none}
+#shelf-menu {position:fixed;z-index:45;width:224px;padding:5px;background:var(--card);box-shadow:0 8px 32px #17120b24,0 1px 4px #17120b0a;border:1px solid var(--line);border-radius:11px;max-height:calc(100% - 16px);overflow:auto}
+#shelf-menu .menu-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;margin:6px 10px;color:var(--muted)}
+#shelf-menu button {display:flex;width:100%;padding:8px 10px;gap:10px;justify-content:flex-start;text-align:left;font-size:13.5px}
+#shelf-menu button:focus-visible {background:var(--hover);outline-offset:-2px}
+#shelf-menu kbd {margin-left:auto}
+#shelf-menu hr {border:none;border-top:1px solid var(--line);margin:4px 5px}
+#trail .local-label {font-size:11px;flex:none;color:var(--accent)}
+#find-bar {justify-content:flex-end;border-bottom:1px solid var(--rule);padding:5px 18px;color:var(--muted);gap:3px}
+#find-bar input {width:min(240px,45vw);background:var(--well);border-radius:7px;color:var(--text);padding:7px 10px}
+#find-count {font-size:12px;min-width:45px;text-align:center}
+::highlight(note-matches) {color:#201d13;background:#fae59d}
+::highlight(note-match) {color:#201d13;background:#ffa462}
+#documents .recycle .doc {width:100%}
+#documents .branch .branch .branch .branch {padding-left:2px;margin-left:1px}
+#documents .branch .branch .branch .branch .branch {padding-left:0;margin-left:0;border-left:0}
+#rail .shelf-row .discard-blank {color:var(--muted);min-width:32px}
+@media (hover:none),(max-width:720px) {
+  #find-bar {padding:4px 8px}
+  #find-bar button {width:43px;height:44px}
+  #trail button {min-height:42px}
+  #trail .crumb {padding-inline:2px}
+  #documents .shelf-row .discard-blank {min-width:44px;height:44px}
+  #toast {bottom:68px}
+}
+@media (max-width:380px) {
+  #trail [data-act=read] span {display:none}
+  #trail button {padding-inline:6px}
+}
+#dialog .chapter {width:100%;text-align:left;justify-content:flex-start;line-height:1.5}
+#dialog .chapter span {white-space:normal;overflow-wrap:anywhere}
+.version-compare {margin-top:12px;overflow-wrap:anywhere;font-size:14px}
+.version-compare summary {display:block;color:var(--accent)}
+.version-compare pre {white-space:pre-wrap;max-height:26vh;overflow:auto;font:inherit}
+@media (hover:hover) and (min-width:721px) {
+  #documents .shelf-row:not(:hover,:focus-within,.aim,.chosen) .row-tools,#documents .folder-row:not(:hover,:focus-within) .add-here {display:none}
+  #documents .folder-row:is(:hover,:focus-within) .nav>small {display:none}
+}
+@media (hover:none),(max-width:720px) {
+  #rail {max-width:100%}
+  #rail-grip,#shelf-menu kbd,#searchbox kbd,#trail .local-label {display:none}
+  #shelf-shade {position:fixed;inset:0;background:#1113;z-index:44}
+  #shelf-menu {width:100%;border-radius:17px 17px 0 0;padding:10px 12px max(14px,env(safe-area-inset-bottom));top:auto!important;left:0!important;bottom:0}
+  #shelf-menu button {min-height:47px;padding:12px;font-size:15px}
+  #shelf-menu .menu-label {font-size:14px;margin-bottom:10px}
+  #rail #documents .shelf-row :is(.row-tools,.add-here,.mark-item),#rail :is(.rail-head,.caption,#batch-bar,.recycle) button {width:auto;min-width:44px;min-height:44px;display:flex}
+  #rail #documents .shelf-row :is(.row-tools,.add-here) {width:44px;opacity:1}
+  #documents .shelf-row .nav>small {display:none}
+  #documents .shelf-row :is(.nav,.doc) {min-height:45px}
+  #documents .shelf-row {touch-action:pan-y}
+  #rail .caption {margin-block:0}
+  #places button, #dialog .actions button {min-height:44px}
+}
+@media(max-height:530px) and (max-width:720px) {
+  #notes #rail {display:flex;padding-block:4px}
+  #notes:not(.shown) #rail {display:none}
+  #documents {min-height:46px}
+  #rail .rail-head {padding-bottom:0}
+}

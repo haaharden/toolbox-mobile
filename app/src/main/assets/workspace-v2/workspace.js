@@ -18,6 +18,7 @@
     repeat:'M3 11V9a4 4 0 0 1 4-4h13l-3-3M20 5l-3 3M21 13v2a4 4 0 0 1-4 4H4l3-3M4 19l3 3',
     clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2',
     calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 3v4M17 3v4M3 10h18M8 15h2',
+    outline:'M4 6h.1M8 6h12M4 12h.1M8 12h9M4 18h.1M8 18h12',
     pin:'m15 3 6 6-3 1-5 5v4l-8-8h4l5-5zM9 15l-6 6', plus:'M12 5v14M5 12h14', down:'M6 9l6 6 6-6', next:'M9 6l6 6-6 6',
     tick:'M4 12l5 5L20 6', square:'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z',
     enter:'M20 6v9H5m5-5-5 5 5 5', close:'M6 6l12 12M6 18 18 6', maximize:'M5 5h14v14H5z',
@@ -45,7 +46,7 @@
   let db,host={},mode,folder,selected,editor,undo,toastTimer,saveTimer,syncTimer
   let syncBusy=false, imported=null, version=0, persisted=0, pending=null, syncError='', saveError=''
   let baseRevision=null, firstEdit=0, frozen=false, reading=false
-  const current=()=>db.notes.find(n=>n.id===selected)
+  const current=()=>blank && blank.id===selected ? blank : db.notes.find(n=>n.id===selected)
   const currentFolder=()=>db.folders.find(f=>f.id===folder && !f.deleted)
   const touch=row=>M.touch(row,actor)
   const activeScope=s=>Boolean(host.account && db.cloud.account===host.account && db.cloud[s]===true)
@@ -68,19 +69,27 @@
   }
   const run=fn=>Promise.resolve().then(fn).catch(fail)
   function status() {
-    $('status').textContent=saveError?'本机保存失败':''
+    $('status').textContent=saveError?'本机保存失败':mode==='notes'?saveHint:''
     $('status').title=saveError
+    $('save-retry').hidden=!saveError
   }
   function change(data=true,scope=mode) {
     if(data && scope) delete db.cloud[scope+'VerifiedAt']
     version++
+    if(data && scope==='notes') {
+      dirtyNote=version
+      clearTimeout(savedTimer);clearTimeout(savingTimer)
+      saveHint='';status()
+      savingTimer=setTimeout(()=>{saveHint='保存中…';status()},650)
+    }
     clearTimeout(saveTimer)
     saveTimer=setTimeout(()=>flush().catch(fail),250)
     if (data) scheduleSync()
   }
   function remember() {
     if(!db) return
-    Object.assign(db.prefs,{mode,folder,selected,draft:$('capture').value})
+    Object.assign(db.prefs,{mode,folder,selected:blank?undefined:selected,draft:$('capture').value})
+    capture()
     if(db.prefs.draft.trim()) db.prefs.draftSchedule={day:draftDay,time:$('alarmTime').value,cycle:draftCycle}
     else delete db.prefs.draftSchedule
     if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
@@ -97,6 +106,11 @@
       if(result===false) throw Error('无法保存到本机')
       persisted=v
       saveError=''
+      if(dirtyNote && dirtyNote<=v) {
+        dirtyNote=0;clearTimeout(savingTimer)
+        saveHint='已存本机'
+        savedTimer=setTimeout(()=>{saveHint='';status()},1800)
+      }
     }).catch(e=>{saveError=e?.message||String(e);throw e}).finally(()=>{pending=null;status()})
     await pending
     if(persisted<version) await flush()
@@ -431,7 +445,7 @@
     rows.forEach((r,i)=>{ if(r.order!==i+1){r.order=i+1;touch(r)} })
     change()
     if(mode==='todos') renderTasks()
-    else renderLibrary()
+    else {shelf.invalidate();renderLibrary()}
   }
   function toggleRail(shown) {
     $('notes').classList.toggle('shown',shown)
@@ -451,7 +465,7 @@
     if(next===mode) return
     cancelSlide()
     if(!initial) {undo=null;$('toast').hidden=true}
-    if(mode==='notes') db.prefs.scroll=$('paper').scrollTop
+    if(mode==='notes') {capture();shelf.hide();shelf.clear();db.prefs.scroll=$('paper').scrollTop}
     if(mode==='todos') db.prefs.top=$('todos').scrollTop
     mode=next
     $('todos').hidden=mode!=='todos'
@@ -461,7 +475,7 @@
       else fit($('title'))
       renderLibrary()
       $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
-      $('paper').scrollTop=db.prefs.scroll || 0
+      if(!initial||!positions().some(r=>r?.id===selected)) $('paper').scrollTop=db.prefs.scroll || 0
     } else {
       renderTasks()
       $('todos').scrollTop=db.prefs.top || 0
@@ -477,57 +491,130 @@
     return value
   }
   const label=n=>n.title.trim() || plain(n).slice(0,42) || '无标题笔记'
-  const path=id=>M.ancestors(db,id).map(f=>f.name).join(' / ')
+  const N=globalThis.ToolboxNotebook
+  const inTrash=()=>folder===':trash'
+  const destination=()=>inTrash()?null:(current()?current().folder:currentFolder()?.id)||null
+  let blank=null, draftReturnId, returnId, importFolder, directoryWrite, dirtyNote=0, savedTimer, savingTimer, saveHint=''
+  const shelf=ToolboxShelf({
+    $,state:()=>db,current,draft:()=>blank,inTrash,destination,icon,esc,label,plain,modal,btn,choice,date,toast,run,change,mobile,
+    busy:()=>frozen||mode!=='notes'||inPanel(),rail:toggleRail,fit:()=>fitAll(),fold,locate,open:openNote,returnFromTrash,
+    newNote:id=>newNote('','',id),newFolder:createFolder,
+    importTo:id=>{importFolder=id;$('file').click()},
+    rename(row,name) {
+      if('parent' in row) {row.name=name;touch(row);change()}
+      else if(row===current()) {
+        $('title').value=name;fit($('title'));revise(row,{title:name})
+      } else {
+        const old={title:row.title,html:row.html,updated:row.updated}
+        row.title=name;M.addHistory(row,old);touch(row);change()
+      }
+      shelf.invalidate();refreshTrail()
+    },
+    commit:commitDirectory,
+    afterRemove(replacing,next,prev) {
+      if(replacing) {
+        folder=next?.folder || (shelf.index().live(prev.folder)?prev.folder:':all')
+        select(next?.id,false)
+      } else {
+        if(blank?.folder && !shelf.index().live(blank.folder)) blank.folder=null
+        if(!currentFolder()) folder=current()?.folder||':all'
+        renderLibrary();refreshTrail();change(false)
+      }
+    },
+    afterRestore(top,opened) {
+      if(inTrash()) {
+        $('query').value=''
+        folder=opened?.folder||':all'
+        reveal(opened?.folder)
+        select(opened?.id,false)
+      } else if(opened) openNote(opened)
+      else {renderLibrary();refreshTrail();change(false)}
+    },
+    afterMove(dest) {
+      reveal(dest)
+      if(current()) folder=current().folder||':all'
+      refreshTrail();renderLibrary();change(false)
+    }
+  })
+  async function commitDirectory(edits) {
+    if(frozen||directoryWrite) throw Error('正在保存目录，请稍后重试')
+    frozen=true
+    document.body.inert=true
+    clearTimeout(saveTimer)
+    const save=async()=>{
+      if(pending) await pending
+      remember()
+      const v=version
+      await N.commit(db,edits,actor,next=>call('save',{state:next}))
+      persisted=v
+      saveError=''
+      scheduleSync()
+    }
+    try {
+      directoryWrite=save()
+      await directoryWrite
+    } finally {
+      directoryWrite=null
+      frozen=false;document.body.inert=false
+      if(persisted<version) saveTimer=setTimeout(()=>run(flush),250)
+      status()
+    }
+  }
+  const path=id=>shelf.index().path(id)
   function visibleNotes() {
-    const search=$('query').value.trim().toLowerCase()
-    const rows=db.notes.filter(n=>Boolean(n.deleted)===(folder===':trash'))
-    if(search) return rows.filter(n=>(n.title+' '+plain(n)+' '+path(n.folder)).toLowerCase().includes(search)).sort((a,b)=>b.updated-a.updated)
-    if(currentFolder()) return rows.filter(n=>n.folder===folder).sort(M.byOrder)
-    return rows.sort((a,b)=>b.updated-a.updated)
+    const lib=shelf.index()
+    if(inTrash()) return db.notes.filter(r=>r.deleted).sort((a,b)=>b.updated-a.updated)
+    if(currentFolder()) return [...(lib.notes.get(folder)||[])]
+    return [...lib.documents].sort((a,b)=>b.updated-a.updated)
   }
   function reveal(id) {
     const parents=new Set(M.ancestors(db,id).map(f=>f.id))
     db.prefs.folded=db.prefs.folded.filter(k=>!parents.has(k))
   }
-  function renderLibrary() {
-    const folders=live(db.folders), folded=new Set(db.prefs.folded), visited=new Set()
-    const counts=new Map()
-    for(const n of db.notes) if(!n.deleted) {
-      for(const f of M.ancestors(db,n.folder)) counts.set(f.id,(counts.get(f.id)||0)+1)
-    }
-    const notes=live(db.notes), search=$('query').value.trim(), trash=folder===':trash'
-    const documents=$('documents'), scroll=documents.scrollTop
-    const doc=(n,details=false)=>'<button class="doc '+(selected===n.id?'current':'')+'" data-act="open" data-value="'+n.id+'" draggable="'+(!details)+'">'+
-      icon('file',16)+'<span><b>'+esc(label(n))+'</b>'+(details?'<small>'+esc(path(n.folder)||'笔记')+'</small>':'')+'</span></button>'
-    function branch(parent) {
-      let html=''
-      for(const f of folders.filter(f=>f.parent===parent || (!parent && !folders.some(p=>p.id===f.parent)))) {
-        if(visited.has(f.id)) continue
-        visited.add(f.id)
-        const closed=folded.has(f.id), rows=notes.filter(n=>n.folder===f.id)
-        html+='<div class="folder-row '+(f.id===folder?'chosen':'')+'" data-folder="'+f.id+'">'+
-          '<button class="nav" data-act="fold" data-value="'+f.id+'" aria-expanded="'+!closed+'">'+icon(closed?'next':'down',14)+icon(closed?'folder':'folderOpen',17)+
-          '<span>'+esc(f.name)+'</span><small>'+(counts.get(f.id)||'')+'</small></button>'+
-          btn('addHere','在此新建笔记','plus',f.id)+btn('manage','管理文件夹','more',f.id)+'</div>'
-        if(!closed) {
-          const nested=branch(f.id)+rows.map(n=>doc(n)).join('')
-          html+='<div class="branch">'+(nested||choice('addHere','写第一篇笔记','plus',f.id,'write-first'))+'</div>'
-        }
-      }
-      return html
-    }
-    const root=notes.filter(n=>!folders.some(f=>f.id===n.folder))
-    const rows=search || trash?visibleNotes():[]
-    $('query').placeholder=trash?'搜索回收站':'搜索全部笔记'
-    $('query').setAttribute('aria-label',$('query').placeholder)
-    $('libraryTitle').textContent=search?(trash?'回收站搜索':'搜索结果')+' · '+rows.length:trash?'回收站':'文件夹'
-    $('returnTree').textContent=search && trash?'清除搜索':'返回目录'
-    $('returnTree').hidden=!search && !trash
-    $('trash').classList.toggle('current',trash)
-    documents.innerHTML=search || trash?rows.map(n=>doc(n,true)).join('')||'<div class="quiet">'+(search?'没有匹配的笔记':'回收站为空')+'</div>':
-      branch(null)+(root.length?'<div class="roots">未归档</div>'+root.map(n=>doc(n)).join(''):'')||
-      '<div class="quiet">还没有笔记</div>'
-    documents.scrollTop=scroll
+  function renderLibrary(){shelf.render()}
+  function refreshTrail() {
+    const n=current(), crumb=$('trail').querySelector('.crumb span')
+    if(crumb) crumb.textContent=inTrash()?'回收站':path(n?n.folder:folder)||'笔记'
+    const local=$('trail').querySelector('.local-label')
+    if(local) local.hidden=!n?.local
+  }
+  function fold(id) {
+    const folded=new Set(db.prefs.folded)
+    if(folded.has(id)) folded.delete(id);else folded.add(id)
+    db.prefs.folded=[...folded]
+    renderLibrary();shelf.focus('f:'+id);change(false)
+  }
+  function locate(row) {
+    if(!row) return
+    $('query').value=''
+    shelf.clear()
+    reveal('parent' in row?row.id:row.folder)
+    toggleRail(true)
+    renderLibrary()
+    shelf.focus(N.key(row))
+    change(false)
+  }
+  // Positions and bookmarks are local preferences, not synchronized content.
+  function positions() {return Array.isArray(db.prefs.places)?db.prefs.places:[]}
+  function capture() {
+    if(!editor||!selected||blank||mode!=='notes'||$('notes').hidden||!$('paper').offsetHeight) return
+    const mark={id:selected,top:$('paper').scrollTop,read:$('desk').classList.contains('reading'),caret:editor.bookmark()}
+    db.prefs.places=[mark,...positions().filter(r=>r?.id!==selected)].slice(0,80)
+  }
+  function openNote(row,fromTree=false) {
+    if(!row) return
+    folder=row.deleted?':trash':row.folder||':all'
+    if(!row.deleted) reveal(row.folder)
+    select(row.id)
+    if(fromTree && !mobile.matches && !row.deleted) shelf.focus(N.key(row))
+  }
+  function returnFromTrash() {
+    const previous=db.notes.find(r=>!r.deleted&&r.id===returnId)
+    $('query').value=''
+    folder=previous?.folder||':all'
+    reveal(previous?.folder)
+    select(previous?.id,false)
+    returnId=null
   }
   function revise(n,edit) {
     if(!baseRevision || Date.now()-firstEdit>60000) {
@@ -535,6 +622,15 @@
       firstEdit=Date.now()
     }
     Object.assign(n,edit)
+    if(!$('find-bar').hidden) closeFind()
+    if(n===blank) {
+      if(!n.title.trim()&&!plain(n)&&!/<(?:img|table|hr)\b/i.test(n.html)) return
+      blank=null
+      db.notes.push(n);shelf.invalidate()
+      $('trail').querySelector('[data-act=more]').hidden=false
+      $('trail').querySelector('[data-act=discardDraft]')?.remove()
+      renderLibrary()
+    }
     if(baseRevision.title || baseRevision.html) M.addHistory(n,baseRevision)
     touch(n)
     change()
@@ -543,7 +639,7 @@
       if(n!==current()) return
       const meta=$('metadata')
       if(meta) meta.textContent=date(n.updated)+'　·　'+plain(n).replace(/\s/g,'').length+' 字'
-      renderLibrary()
+      shelf.update(n)
     },260)
   }
   function setReading(read) {
@@ -557,6 +653,7 @@
     target.setAttribute('aria-label',target.title)
   }
   function renderNote() {
+    closeFind()
     editor?.destroy()
     editor=null
     baseRevision=null
@@ -564,23 +661,26 @@
     $('desk').classList.remove('reading')
     $('trail').innerHTML=btn('rail','笔记目录',mobile.matches?'back':'panel')+
       '<button class="crumb" data-act="locate">'+icon('folder',15)+'<span>'+esc(n?.deleted?'回收站':(n?path(n.folder):path(folder)) || '笔记')+'</span></button><span class="fill"></span>'+
-      (n && !n.deleted ? '<button data-act="read" aria-label="阅读模式">'+icon('book')+'<span>阅读</span></button>'+btn('type','阅读与排版','type')+btn('more','笔记操作','more'):'')+
-      (n?.deleted?btn('undelete','恢复笔记','back'):'')+btn('new','新建笔记','write')
+      '<span class="local-label" '+(n?.local?'':'hidden')+'>仅本机</span>'+
+      (n && !n.deleted ? '<button data-act="read" aria-label="阅读模式">'+icon('book')+'<span>阅读</span></button>'+btn('outline','文章大纲','outline')+btn('type','阅读与排版','type')+btn('more','笔记操作','more'):'')+
+      (blank?btn('discardDraft','关闭空白草稿','close'):'')+
+      (n?.deleted?btn('undelete',restoreLabel(n),'back'):'')+btn('new','新建笔记','write')
+    if(blank) $('trail').querySelector('[data-act=more]').hidden=true
     const page=$('page')
     page.innerHTML=''
     if(!n) {
-      const empty=folder===':trash'?(db.notes.some(x=>x.deleted)?'选择一篇笔记查看':'回收站为空'):
+      const empty=folder===':trash'?(shelf.index().groups.size?'选择一篇笔记查看':'回收站为空'):
         db.notes.some(x=>!x.deleted)?'从目录选择一篇笔记':'从这里开始写'
       page.innerHTML='<div class="empty">'+icon('note',40)+'<h2>'+empty+'</h2>'+
         (folder===':trash'?'':btn('new','新建笔记','','','primary')+' '+btn('import','导入文件'))+'</div>'
     } else if(n.deleted) {
-      page.innerHTML='<h1>'+esc(label(n))+'</h1><div>'+E.clean(n.html)+'</div>'+btn('undelete','恢复这篇笔记','','','primary')
+      page.innerHTML='<h1>'+esc(label(n))+'</h1><div>'+E.clean(n.html)+'</div>'+btn('undelete',restoreLabel(n),'','','primary')
     } else {
       page.innerHTML='<textarea id="title" aria-label="笔记标题" placeholder="标题" rows="1"></textarea><div class="editor-host"></div><div id="files"></div>'
       $('title').value=n.title
       $('title').oninput=()=>{fit($('title'));revise(n,{title:$('title').value})}
       $('title').onkeydown=e=>{if(e.key==='Enter' && !e.isComposing){e.preventDefault();editor.focus()}}
-      editor=E.mount(page.querySelector('.editor-host'),{html:n.html,placeholder:'写点什么…',onChange:html=>{
+      editor=E.mount(page.querySelector('.editor-host'),{html:n.html,placeholder:'写点什么…',onReadLink:readLink,onChange:html=>{
         if(n===current() && !frozen && html!==n.html) revise(n,{html})
       }})
       const meta=document.createElement('div')
@@ -591,65 +691,112 @@
       $('files').innerHTML=(n.attachments||[]).map((f,i)=>choice('attachment',f.name,'import',i)).join('')
       fit($('title'))
     }
-    $('paper').scrollTop=0
+    const place=positions().find(r=>r?.id===selected)
+    if(place && editor) {
+      if(place.read) setReading(true)
+      editor.resume(place.caret,!place.read&&!mobile.matches&&document.activeElement!==$('query'))
+    }
+    $('paper').scrollTop=Number(place?.top)||0
   }
   function select(id,closeDrawer=true) {
+    if(id===selected && id && $('page').childElementCount && !!editor===!current()?.deleted) {
+      if(closeDrawer&&mobile.matches) toggleRail(false)
+      return
+    }
+    capture()
+    if(blank?.id!==id) blank=null
     selected=id
     if(closeDrawer && mobile.matches) toggleRail(false)
     renderNote()
     renderLibrary()
     change(false)
   }
-  function pick(id) {
-    folder=id
+  function newNote(title='',html='',at=destination()) {
+    if(frozen) return
+    const f=db.folders.find(r=>r.id===at&&!r.deleted)
+    folder=f?.id||':all'
+    shelf.clear()
     $('query').value=''
-    select(visibleNotes()[0]?.id,false)
-    $('documents').scrollTop=0
-  }
-  function restoreNote(note) {
-    note.deleted=false
-    const dest=db.folders.find(f=>f.id===note.folder && !f.deleted)
-    const missing=note.folder && !dest
-    note.folder=dest?.id||null
-    folder=note.folder||':all'
-    $('query').value=''
-    reveal(note.folder)
-    touch(note)
-    select(note.id)
-    change(true,'notes')
-    $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
-    toast(missing?'原文件夹已删除，已恢复到未归档':dest?'已恢复到「'+dest.name+'」':'已恢复到未归档')
-  }
-  function newNote(title='',html='') {
-    if(folder===':trash') folder=':all'
-    $('query').value=''
-    const f=currentFolder()
     reveal(f?.id)
     const n=touch({...newRow(db.notes),folder:f?.id||null,title,html,history:[],attachments:[],local:!!f?.local})
-    db.notes.push(n)
+    if(!title&&!html) {
+      if(!blank) {capture();draftReturnId=selected}
+      blank=n
+    } else {
+      db.notes.push(n);shelf.invalidate()
+    }
     select(n.id)
     $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
-    change()
-    if(!title && !html) $('title').focus()
+    if(blank) $('title').focus()
+    else change()
   }
-  function manage(id) {
-    const f=db.folders.find(r=>r.id===id)
-    modal(f?.name || '新建文件夹','<h3>名称</h3><input aria-label="文件夹名称" id="name" maxlength="160" placeholder="文件夹名称" value="'+esc(f?.name)+'">'+
-      '<h3>上级文件夹</h3>'+folderPicker(f?.parent??(f?null:currentFolder()?.id),id)+
-      '<div class="actions">'+(f?btn('removeFolder','删除空文件夹','',id,'danger'):'')+'<div class="fill"></div>'+btn('saveFolder',f?'保存':'新建','',id,'primary')+'</div>')
+  function createFolder(parent=null) {
+    modal('新建文件夹','<h3>名称</h3><input aria-label="文件夹名称" id="name" maxlength="160" placeholder="文件夹名称">'+
+      '<h3>上级文件夹</h3>'+folderPicker(parent)+
+      '<div class="actions">'+btn('cancel','取消')+btn('saveFolder','新建','','','primary')+'</div>')
     $('name').select()
     $('name').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing) dialog.querySelector('[data-act=saveFolder]').click()}
   }
-  function folderPicker(value,exclude) {
+  function folderPicker(value) {
     return '<select aria-label="选择文件夹" id="parent"><option value="">顶层</option>'+
-      live(db.folders).filter(f=>!exclude || !M.ancestors(db,f.id).some(r=>r.id===exclude)).map(f=>
+      shelf.index().folders.map(f=>
         '<option value="'+f.id+'" '+(value===f.id?'selected':'')+'>'+esc(path(f.id))+'</option>').join('')+'</select>'
+  }
+  function restoreLabel(n) {
+    const count=shelf.index().groups.get(N.batch(n))?.length||1
+    return count===1?'恢复笔记':'恢复整组（'+count+' 项）'
+  }
+  function readLink(href) {
+    if(!href) return
+    const web=/^https?:\/\//i.test(href)
+    modal('链接','<input id="link-address" aria-label="链接地址" readonly value="'+esc(href)+'">'+
+      '<div class="actions">'+btn('copyLink','复制链接')+(web?btn('visit','在浏览器中打开','','','primary'):'')+'</div>')
+    $('link-address').select()
+  }
+  let matches=[], matchAt=0
+  function closeFind() {
+    $('find-bar').hidden=true
+    CSS.highlights?.delete('note-matches')
+    CSS.highlights?.delete('note-match')
+    matches=[]
+  }
+  function showMatch(step=0) {
+    const n=matches.length
+    $('find-count').textContent=n?'':'无匹配'
+    CSS.highlights?.delete('note-match')
+    if(!n) return
+    matchAt=(matchAt+step+n)%n
+    $('find-count').textContent=(matchAt+1)+' / '+n+(n===5000?'+':'')
+    const found=matches[matchAt]
+    if(CSS.highlights) CSS.highlights.set('note-match',new Highlight(found))
+    const paper=$('paper')
+    paper.scrollTop+=found.getBoundingClientRect().top-paper.getBoundingClientRect().top-paper.clientHeight*.35
+  }
+  function findInNote() {
+    if(!editor) return
+    const input=$('find-text')
+    $('find-bar').hidden=false
+    input.oninput=()=>{
+      const q=input.value.trim()
+      matches=E.matches(editor?.element,q)
+      matchAt=0
+      if(CSS.highlights) CSS.highlights.set('note-matches',new Highlight(...matches))
+      showMatch()
+      if(!q) $('find-count').textContent=''
+    }
+    input.onkeydown=e=>{
+      if(e.key==='Enter'&&!e.isComposing) {e.preventDefault();showMatch(e.shiftKey?-1:1)}
+    }
+    input.focus();input.select();input.oninput()
+  }
+  function chapters() {
+    return Array.from($('page').querySelectorAll('.te-body :is(h1,h2,h3)'))
   }
   function more() {
     const n=current(), list=visibleNotes(), idx=list.indexOf(n)
     const ordered=currentFolder() && !$('query').value
     modal(label(n),'<p class="quiet">'+esc(date(n.updated))+(n.local?'　仅留在本机':'')+'</p>'+
-      choice('move','移动到文件夹','folder')+choice('history','历史版本（'+n.history.length+'）','history')+
+      choice('find','在本文中查找','search')+choice('move','移动到文件夹','folder')+choice('history','历史版本（'+n.history.length+'）','history')+
       (ordered && idx>0?choice('earlier','上移一篇','up'):'')+(ordered && idx>=0 && idx<list.length-1?choice('later','下移一篇','down'):'')+
       choice('md','导出 Markdown','import')+choice('html','导出 HTML','import')+
       (n.local?choice('shareNote','允许这篇笔记参与同步','tick'):'')+
@@ -774,7 +921,10 @@
   }
   function settings(next=mobile.matches?'':'general',refresh=false) {
     cancelSlide()
-    if(!refresh) {feedback='';serviceError='';menu(false)}
+    if(!refresh) {
+      feedback='';serviceError='';menu(false)
+      if(mode==='notes'&&shelf.busy()) {shelf.hide();shelf.clear();renderLibrary()}
+    }
     if(!mobile.matches && !next) next='general'
     section=next
     const focus=panel.contains(document.activeElement)?document.activeElement:null
@@ -901,7 +1051,7 @@
           const heads=await call('pull',request)
           if(!activeScope(scope) || host.account!==request.account || frozen) return
           // Keep editing uninterrupted while the network is in flight.
-          if(dialog.open || nativeEdit) {scheduleSync(8000);return}
+          if(dialog.open || nativeEdit || (scope==='notes'&&shelf.busy())) {scheduleSync(8000);return}
           const before=M.project(db,scope)
           const next=M.merge(db,scope,heads)
           const projected=M.project(next,scope)
@@ -915,15 +1065,20 @@
               return
             }
             const top=$('paper').scrollTop
+            if(scope==='notes') capture()
             db=next
+            shelf.invalidate()
             undo=null
             $('toast').hidden=true
             change(false)
             if(scope==='notes') {
               const previous=selected, read=$('desk').classList.contains('reading')
               if(folder!==':trash' && !currentFolder()) folder=':all'
-              if(!current() || !!current().deleted!==(folder===':trash')) selected=visibleNotes()[0]?.id
-              else if(!current().deleted && !currentFolder()) folder=current().folder||':all'
+              if(!current() || !!current().deleted!==inTrash()) selected=visibleNotes()[0]?.id
+              if(!inTrash()&&current()) {
+                folder=current().folder||':all'
+                if(!currentFolder()) folder=':all'
+              }
               renderLibrary()
               if(mode==='notes') {
                 renderNote()
@@ -1031,6 +1186,7 @@
   }
   function hydrate(state) {
     db=state
+    blank=null;draftReturnId=null;returnId=null;shelf.reset()
     undo=null;$('toast').hidden=true
     const p=db.prefs
     document.body.classList.toggle('android',isAndroid())
@@ -1042,7 +1198,7 @@
     folder=p.folder || ':all'
     selected=p.selected
     if(!current() || !!current().deleted!==(folder===':trash')) selected=visibleNotes()[0]?.id
-    if(folder!==':trash' && !currentFolder()) folder=current()?.folder||':all'
+    if(!inTrash()) folder=current()?.folder || currentFolder()?.id || ':all'
     if(!p.treeReady) {
       p.treeReady=true
       p.folded=live(db.folders).map(f=>f.id)
@@ -1160,6 +1316,7 @@
         toast('已顺延到今天',()=>{for(const [t,day] of moved){t.day=day;touch(t)}persistSchedule()})
         return
       }
+      case 'retrySave': await flush();return
       case 'cancel': dialog.close(); return
       case 'switch': menu($('switch').hidden); return
       case 'todos': case 'notes': switchMode(act); return
@@ -1217,7 +1374,12 @@
       case 'allowConfirmed':
         await shareLocal(value)
         return
-      case 'undo': $('toast').hidden=true;undo?.();undo=null;return
+      case 'undo': {
+        const fn=undo
+        $('toast').hidden=true;undo=null
+        await fn?.()
+        return
+      }
       case 'taskMenu': if(isAndroid()) return editMobile(task)
         if(task || !value) pickDate(task,!!task);return
       case 'quickTime':
@@ -1251,86 +1413,86 @@
       }
       case 'rail': toggleRail(!$('notes').classList.contains('shown')); return
       case 'dismiss': toggleRail(false);return
-      case 'read': setReading(!$('desk').classList.contains('reading'));return
-      case 'locate': {
-        $('query').value=''
-        folder=n?.deleted?':trash':n?.folder||':all'
-        reveal(n?.folder)
-        toggleRail(true)
-        renderLibrary()
-        $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
+      case 'read': setReading(!$('desk').classList.contains('reading'));change(false);return
+      case 'discardDraft': {
+        if(!blank) return
+        const prior=db.notes.find(r=>r.id===draftReturnId&&!r.deleted)
+        if(prior) openNote(prior)
+        else select(undefined,false)
         return
       }
+      case 'find': dialog.close();findInNote();return
+      case 'findPrev': showMatch(-1);return
+      case 'findNext': showMatch(1);return
+      case 'findClose': closeFind();return
+      case 'copyLink': {
+        const address=$('link-address')
+        address.select()
+        if(!document.execCommand('copy')) {toast('请手动复制选中的链接');return}
+        dialog.close();toast('已复制链接');return
+      }
+      case 'visit': {
+        const url=$('link-address').value
+        dialog.close();await call('visitNoteLink',{url});return
+      }
+      case 'outline': {
+        const headings=chapters()
+        modal('文章大纲',headings.length?headings.map((h,i)=>'<button class="chapter" data-act="chapter" data-value="'+i+
+          '" style="padding-left:'+(Number(h.tagName[1])*15-8)+'px"><span>'+esc(h.textContent.trim()||'无标题')+'</span></button>').join(''):
+          '<p class="quiet">将正文设为标题 1、2 或 3，就能从这里跳转。</p>')
+        return
+      }
+      case 'chapter': {
+        dialog.close()
+        const el=chapters()[Number(value)]
+        if(el) $('paper').scrollTop+=el.getBoundingClientRect().top-$('paper').getBoundingClientRect().top-($('page').querySelector('.te-tools')?.offsetHeight||0)-16
+        return
+      }
+      case 'locate':
+        if(inTrash()) {toggleRail(true);$('query').value='';renderLibrary();return}
+        if(n) locate(n);else toggleRail(true)
+        return
       case 'all':
-        if(folder===':trash' && $('query').value.trim()) {$('query').value='';renderLibrary();return}
-        $('query').value=''
-        if(folder===':trash') {
-          folder=':all'
-          selected=visibleNotes()[0]?.id
-          renderNote()
+        if(inTrash() && !$('query').value.trim()) returnFromTrash()
+        else {
+          $('query').value='';shelf.clear()
+          if(!inTrash()) reveal(n?.folder)
+          renderLibrary()
+          if(n) shelf.focus(N.key(n),false)
         }
-        folder=current()?.folder||':all'
-        reveal(current()?.folder)
-        renderLibrary()
-        change(false)
         return
-      case 'trash': pick(':trash');return
-      case 'addHere': folder=value;reveal(value);newNote();return
+      case 'trash':
+        if(inTrash()) {returnFromTrash();return}
+        returnId=selected
+        $('query').value='';shelf.clear()
+        folder=':trash'
+        select(visibleNotes()[0]?.id,false)
+        $('documents').scrollTop=0
+        return
+      case 'addHere': newNote('','',value);return
       case 'new': newNote();return
-      case 'open':
-        folder=db.notes.find(r=>r.id===value)?.deleted?':trash':db.notes.find(r=>r.id===value)?.folder||':all'
-        reveal(folder)
-        select(value)
-        return
-      case 'import': $('file').click();return
-      case 'folder': manage('');return
-      case 'manage': manage(value);return
-      case 'fold': {
-        const folded=new Set(db.prefs.folded)
-        if(folded.has(value)) {folded.delete(value);folder=value}
-        else {folded.add(value);folder=f?.parent||':all'}
-        db.prefs.folded=[...folded]
-        renderLibrary();change(false);return
-      }
+      case 'open': openNote(blank?.id===value?blank:db.notes.find(r=>r.id===value),true);return
+      case 'showFolder': locate(f);return
+      case 'import': importFolder=destination();$('file').click();return
+      case 'folder': createFolder();return
+      case 'fold': fold(value);return
       case 'saveFolder': {
         const name=$('name').value.trim(),parent=$('parent').value||null
         if(!name) { $('name').setCustomValidity('请输入文件夹名称');$('name').reportValidity();$('name').oninput=()=>$('name').setCustomValidity('');return }
-        const row=f||newRow(db.folders)
+        const row=newRow(db.folders)
         M.moveFolder(db,row,parent,actor)
         row.name=name
-        if(!f) {
-          row.local=!!db.folders.find(x=>x.id===parent)?.local
-          db.folders.push(row)
-        }
-        if(folder===':trash') selected=null
-        if(folder===':trash' || !f) $('query').value=''
-        db.prefs.folded=(db.prefs.folded||[]).filter(k=>k!==parent)
+        row.local=!!db.folders.find(x=>x.id===parent)?.local
+        db.folders.push(row)
+        shelf.invalidate()
+        if(!current()) folder=row.id
         dialog.close()
-        reveal(row.id)
-        if(!f) folder=row.id
-        renderLibrary()
-        if(f || !current()) renderNote()
-        $('documents').querySelector('[data-folder="'+row.id+'"]')?.scrollIntoView({block:'nearest'})
-        change()
+        locate(row)
+        refreshTrail();change()
         return
       }
-      case 'removeFolder':
-        if(db.notes.some(x=>!x.deleted && x.folder===value) || db.folders.some(x=>!x.deleted&&x.parent===value))
-          throw Error('请先移出其中的笔记和子文件夹')
-        f.deleted=true;touch(f);dialog.close()
-        if(folder===value) pick(':all')
-        else renderLibrary()
-        change()
-        toast('已删除空文件夹',()=>{f.deleted=false;touch(f);change();renderLibrary()})
-        return
       case 'more': more();return
-      case 'move': modal('移动笔记','<p>'+folderPicker(n.folder)+'</p>'+btn('moveHere','移到这里','','','primary'));return
-      case 'moveHere':
-        n.folder=$('parent').value||null
-        folder=n.folder || ':all'
-        reveal(n.folder)
-        $('query').value=''
-        touch(n);dialog.close();select(n.id);change();return
+      case 'move': shelf.moveDialog([N.key(n)]);return
       case 'earlier': case 'later': {
         const rows=visibleNotes()
         reorder(rows,n.id,rows.indexOf(n)+(act==='earlier'?-1:1))
@@ -1338,26 +1500,26 @@
       }
       case 'shareNote':
         ask('允许这篇笔记同步','这篇笔记的正文、历史和附件会随笔记同步。仅本机文件夹的名称不会上传。','shareOne','允许');return
-      case 'shareOne': n.local=false;dialog.close();change();toast(activeScope('notes')?'已允许同步，等待云端核对':'已允许同步，请在云同步中开启笔记');return
+      case 'shareOne': n.local=false;refreshTrail();dialog.close();change();toast(activeScope('notes')?'已允许同步，等待云端核对':'已允许同步，请在云同步中开启笔记');return
       case 'history':
-        modal('历史版本',n.history.length?n.history.map((h,i)=>choice('version',date(h.updated)+'　'+(h.title||E.text(h.html).slice(0,30)),'history',i)).join(''):'<p class="quiet">还没有历史版本</p>')
+        modal('历史版本',n.history.length?n.history.map((h,i)=>({h,i})).sort((a,b)=>b.h.updated-a.h.updated).map(({h,i})=>choice('version',date(h.updated)+'　'+(h.title||E.text(h.html).slice(0,30)),'history',i)).join(''):'<p class="quiet">还没有历史版本</p>')
         return
       case 'version': {
         const h=n.history[Number(value)]
-        modal(h.title || '历史版本','<p class="quiet">'+date(h.updated)+'</p><section style="overflow-wrap:anywhere;overflow:auto">'+E.clean(h.html)+'</section><div class="actions">'+btn('history','返回')+btn('restoreVersion','恢复此版本','',value,'primary')+'</div>')
+        const old=E.text(h.html), now=plain(n)
+        const diff=now.length-old.length
+        modal(h.title||'历史版本','<p id="version-info">'+date(h.updated)+' · 恢复后会保留当前稿</p>'+
+          '<details class="version-compare"><summary>对照当前稿（正文长度变化 '+(diff>0?'+':'')+diff+'）</summary><h3>'+esc(label(n))+'</h3><pre>'+esc(now)+'</pre></details>'+
+          '<hr><section style="overflow-wrap:anywhere;overflow:auto">'+E.clean(h.html)+'</section><div class="actions">'+btn('history','返回')+btn('restoreVersion','恢复此版本','',value,'primary')+'</div>')
         return
       }
       case 'restoreVersion': {
         const h=n.history[Number(value)], old={title:n.title,html:n.html,updated:n.updated}
         n.title=h.title;n.html=h.html
-        M.addHistory(n,old);touch(n);dialog.close();select(n.id);change();return
+        M.addHistory(n,old);touch(n);dialog.close();renderNote();renderLibrary();change();toast('已恢复，原稿保留在历史版本中');return
       }
-      case 'delete':
-        n.deleted=true;touch(n);dialog.close();change();select(visibleNotes()[0]?.id)
-        toast('已移至回收站',()=>restoreNote(n))
-        return
-      case 'undelete':
-        restoreNote(n);return
+      case 'delete': return shelf.askRemove([N.key(n)])
+      case 'undelete': return shelf.restore(N.batch(n))
       case 'html': case 'md': {
         const title=label(n)
         const text=act==='md'?'# '+title.replace(/\n/g,' ')+'\n\n'+E.markdown(n.html):E.exportHTML(title,n.html)
@@ -1590,12 +1752,11 @@
       if(!e.target.dataset.task) return
       fit(e.target)
     })
-    $('query').oninput=renderLibrary
     $('file').onchange=()=>run(async()=>{
       for(const file of $('file').files) {
         const text=await file.text(), name=file.name.replace(/\.[^.]+$/,'')
         const html=/\.html?$/i.test(file.name)?E.clean(text):/\.txt$/i.test(file.name)?'<p>'+esc(text).replace(/\r?\n/g,'<br>')+'</p>':E.fromMarkdown(text)
-        newNote(name,html)
+        newNote(name,html,importFolder)
       }
       $('file').value=''
     })
@@ -1624,7 +1785,8 @@
       }
     }))
     document.addEventListener('keydown',e=>{
-      if(e.isComposing || dialog.open || document.querySelector('[data-ui-popover]')) return
+      if(frozen || e.isComposing || dialog.open || document.querySelector('[data-ui-popover],.te-dialog[open]')) return
+      if(mode==='notes' && shelf.keyboard(e)) {e.preventDefault();return}
       if(inPanel()) {
         if(e.key==='Escape') {e.preventDefault();window.toolboxBack()}
         return
@@ -1634,6 +1796,11 @@
         if(!$('quick').hidden) $('capture').focus()
         else run(()=>action('compose'))
         return
+      }
+      if(mode==='notes' && editor && !e.shiftKey && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='f'){
+        e.preventDefault()
+        if(mobile.matches) toggleRail(false)
+        findInNote();return
       }
       if(e.altKey && ['1','2'].includes(e.key)) {e.preventDefault(); switchMode(e.key==='1'?'todos':'notes');return}
       if(e.target.dataset.task) {
@@ -1646,31 +1813,11 @@
           return
         }
       }
-      if(e.key==='Escape') {window.toolboxBack();return}
+      if(e.key==='Escape') {if(window.toolboxBack()) e.preventDefault();return}
       if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){e.preventDefault();run(flush)}
       if(mode==='notes' && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='n'){e.preventDefault();newNote()}
     })
-    $('documents').ondragstart=e=>{if(e.target.closest('.doc')) e.dataTransfer.setData('application/x-toolbox-note',e.target.closest('.doc').dataset.value)}
-    $('documents').ondragover=e=>{if(e.dataTransfer.types.includes('application/x-toolbox-note')) e.preventDefault()}
-    $('documents').ondrop=e=>{
-      e.preventDefault()
-      const key=e.dataTransfer.getData('application/x-toolbox-note')
-      const source=db.notes.find(r=>r.id===key && !r.deleted)
-      if(!source || $('query').value || folder===':trash') return
-      const dest=e.target.closest('[data-folder]')?.dataset.folder
-      const target=e.target.closest('.doc')?.dataset.value
-      const peer=db.notes.find(r=>r.id===target)
-      if(!dest && !peer) return
-      const to=dest||peer.folder
-      if(source.folder!==to) {
-        source.folder=to
-        touch(source);change()
-        if(selected===source.id) {folder=to||':all';renderNote()}
-        reveal(to);renderLibrary()
-      }
-      const rows=live(db.notes).filter(r=>r.folder===to)
-      if(peer) reorder(rows,key,rows.indexOf(peer))
-    }
+
     window.toolboxBack=()=>{
       if(document.querySelector('[data-ui-popover]')) {
         window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
@@ -1683,6 +1830,8 @@
       else if(inPanel() && section && mobile.matches) settings('')
       else if(inPanel()) leaveSettings()
       else if(!$('switch').hidden) menu(false)
+      else if(mode==='notes' && !$('find-bar').hidden) closeFind()
+      else if(mode==='notes' && shelf.back()) return true
       else if(mode==='notes' && mobile.matches && $('notes').classList.contains('shown')) toggleRail(false)
       else return false
       return true
@@ -1695,7 +1844,7 @@
     const savePosition=()=>{
       if(!db || frozen) return
       const p=db.prefs
-      if(mode==='notes'?$('paper').scrollTop!==(p.scroll||0):$('todos').scrollTop!==(p.top||0)) change(false)
+      if(mode==='notes'||$('todos').scrollTop!==(p.top||0)) change(false)
       run(flush)
     }
     const refreshDay=()=>{
@@ -1714,9 +1863,10 @@
     setInterval(()=>{if(!document.hidden && !syncBusy) scheduleSync(1000)},90000)
   }
   window.addEventListener('toolbox-closing',()=>run(async()=>{
+    if(directoryWrite) await directoryWrite
     if(db && mode && !frozen) {
       const p=db.prefs
-      if(mode==='notes'?$('paper').scrollTop!==(p.scroll||0):$('todos').scrollTop!==(p.top||0)) change(false)
+      if(mode==='notes'||$('todos').scrollTop!==(p.top||0)) change(false)
       await flush()
     }
     await call('window',{action:'closed'})
