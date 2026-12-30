@@ -197,12 +197,17 @@
 /* Lists & interactive task lists */
 .te-body :is(ul,ol) { margin: .55em 0 1em; padding-left: 1.65em }
 .te-body ul { list-style: disc }
+.te-body ul ul { list-style: circle }
+.te-body ul ul ul { list-style: square }
 .te-body ol { list-style: decimal }
-.te-body li { margin: .24em 0; padding-left: .18em }
+.te-body ol ol { list-style: lower-alpha }
+.te-body ol ol ol { list-style: lower-roman }
+.te-body li { margin: .26em 0; padding-left: .18em }
 .te-body li::marker { color: var(--te-accent) }
 .te-body li > p { margin: 0 0 .25em }
 .te-body li > p:last-child { margin-bottom: 0 }
-.te-body li :is(ol,ul) { margin: .2em 0 }
+.te-body li :is(ol,ul) { margin: .22em 0 }
+.te-body li > .te-fig-block { margin: .55em 0 .45em }
 
 .te-body ul[data-type="taskList"] {
   list-style: none;
@@ -461,24 +466,67 @@
 
 .te-body hr { border: none; border-top: 1px solid var(--te-line); margin: 2em 0 }
 
-/* Block Figure Image Card (eliminates inline/list misalignment & stuck cursors) */
+/* Block Figure Image Card with visible Left/Right Carets & non-obstructive inner hover capsule */
 .te-fig-block {
   position: relative;
-  margin: 1.25em 0 .6em;
+  margin: 1.1em 0 .55em;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   user-select: none;
 }
-.te-fig-block[data-align="left"] { align-items: flex-start }
-.te-fig-block[data-align="full"] { align-items: stretch }
+
+.te-fig-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+}
+.te-fig-block[data-align="left"] .te-fig-row {
+  justify-content: flex-start;
+  margin-left: -14px;
+  width: calc(100% + 14px);
+}
+.te-fig-block[data-align="full"] .te-fig-row { justify-content: stretch }
+
+.te-fig-side {
+  flex: 1 1 14px;
+  min-width: 12px;
+  cursor: text;
+}
+.te-fig-block[data-align="left"] .te-fig-side-l { flex: 0 0 6px; min-width: 6px }
+.te-fig-block[data-align="left"] .te-fig-side-r { flex: 1 1 28px; min-width: 24px }
+.te-fig-block[data-align="full"] .te-fig-side { flex: 0 0 10px; min-width: 10px }
+
+.te-fig-caret {
+  flex: none;
+  width: 2.5px;
+  margin: 6px 3px;
+  border-radius: 2px;
+  background: var(--te-accent);
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--te-accent) 45%, transparent);
+}
+.te-fig-block[data-caret="left"] .te-fig-caret-l,
+.te-fig-block[data-caret="right"] .te-fig-caret-r {
+  opacity: 1;
+  animation: te-caret-blink 1.05s steps(2, start) infinite;
+}
+@keyframes te-caret-blink {
+  0%, 49% { opacity: 1 }
+  50%, 100% { opacity: 0 }
+}
 
 .te-fig-card {
   position: relative;
   margin: 0;
-  max-width: 100%;
-  width: auto;
-  padding: 8px;
+  flex: 0 1 auto;
+  max-width: calc(100% - 28px);
+  width: fit-content;
+  padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--te-line);
   background: var(--te-fig-bg);
@@ -486,15 +534,23 @@
   transition: border-color .15s, box-shadow .15s;
 }
 :root[data-theme=dark] .te-fig-card {
-  border-color: rgba(245, 242, 235, .15);
+  border-color: rgba(245, 242, 235, .14);
   box-shadow: 0 6px 20px rgba(0, 0, 0, .32);
 }
-.te-fig-block[data-align="full"] .te-fig-card { width: 100% }
+.te-fig-block[data-align="full"] .te-fig-card {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: calc(100% - 24px);
+}
 .te-fig-card:hover { border-color: var(--te-border) }
-.te-fig-block.ProseMirror-selectednode .te-fig-card,
+.te-fig-block.ProseMirror-selectednode:not([data-caret="left"]):not([data-caret="right"]) .te-fig-card,
 .te-fig-card.te-resizing {
   border-color: var(--te-accent);
   box-shadow: 0 0 0 2px var(--te-tint), 0 8px 24px rgba(0, 0, 0, .2);
+}
+.te-fig-block[data-caret="left"] .te-fig-card,
+.te-fig-block[data-caret="right"] .te-fig-card {
+  border-color: var(--te-border);
 }
 
 .te-fig-media {
@@ -505,53 +561,70 @@
 .te-fig-media img {
   display: block;
   max-width: 100%;
-  width: 100%;
+  width: auto;
   height: auto;
   max-height: 76vh;
   object-fit: contain;
   border-radius: 6px;
   cursor: pointer;
 }
+.te-fig-card[data-sized="1"] .te-fig-media img {
+  width: 100%;
+}
 
 .te-fig-toolbar {
   position: absolute;
-  top: -38px;
-  left: 50%;
+  top: 8px;
+  right: 8px;
+  left: auto;
   z-index: 8;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 3px 4px;
   border-radius: 8px;
-  border: 1px solid var(--te-line);
-  background: var(--te-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .26);
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(24, 24, 22, .84);
+  backdrop-filter: blur(8px);
+  color: #f3f1ec;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .34);
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 3px);
+  transform: translateY(-2px);
   transition: opacity .14s, transform .14s;
   width: max-content;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100% - 16px);
 }
-.te-fig-block.ProseMirror-selectednode .te-fig-toolbar {
+:root:not([data-theme=dark]) .te-fig-toolbar {
+  background: rgba(255, 255, 255, .93);
+  border-color: var(--te-line);
+  color: var(--te-ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .14);
+}
+.te-fig-card:hover .te-fig-toolbar,
+.te-fig-block.ProseMirror-selectednode:not([data-caret="left"]):not([data-caret="right"]) .te-fig-toolbar {
   opacity: 1;
   pointer-events: auto;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 .te-fig-btn {
   border: 0;
   background: transparent;
-  color: var(--te-ink);
+  color: inherit;
   font: 500 11.5px/1.2 var(--te-font);
-  padding: 4px 7px;
+  padding: 4px 6px;
   min-height: 0;
   border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
 }
-.te-fig-btn:hover { background: var(--te-hover) }
-.te-fig-btn.on { background: var(--te-tint); color: var(--te-accent); font-weight: 600 }
-.te-fig-btn.danger:hover { color: var(--danger, #df6363); background: rgba(223, 99, 99, .14) }
+.te-fig-btn:hover { background: rgba(255, 255, 255, .14) }
+:root:not([data-theme=dark]) .te-fig-btn:hover { background: var(--te-hover) }
+.te-fig-btn.on { background: var(--te-accent); color: #fff; font-weight: 600 }
+:root[data-theme=dark] .te-fig-btn.on { color: #181310 }
+.te-fig-btn.danger:hover { color: #ff8c8c; background: rgba(223, 99, 99, .22) }
+:root:not([data-theme=dark]) .te-fig-btn.danger:hover { color: #c43c3c; background: rgba(223, 99, 99, .14) }
 
 .te-fig-handle {
   position: absolute;
@@ -569,7 +642,7 @@
 .te-fig-handle-l { left: -4px }
 .te-fig-handle-r { right: -4px }
 .te-fig-card:hover .te-fig-handle,
-.te-fig-block.ProseMirror-selectednode .te-fig-handle,
+.te-fig-block.ProseMirror-selectednode:not([data-caret="left"]):not([data-caret="right"]) .te-fig-handle,
 .te-fig-card.te-resizing .te-fig-handle { opacity: .92 }
 .te-fig-handle:hover { transform: translateY(-50%) scaleX(1.3) }
 
@@ -936,11 +1009,22 @@
 .te-preview-card p { margin: 0 0 7px; color: var(--te-ink); opacity: .88; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden }
 .te-preview-card small { display: block; font-size: 11px; color: var(--te-accent) }
 
-/* Left-margin block drag handle */
-.te-block-handle {
+/* Left-margin per-row + & drag gutter controls (Notion / Feishu style, zero overlap with fold icon) */
+.te-gutter-controls {
   position: absolute;
-  left: -26px;
-  z-index: 6;
+  left: -46px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 24px;
+  user-select: none;
+}
+.te-gutter-controls.te-gutter-heading {
+  left: -66px;
+}
+.te-block-add,
+.te-block-handle {
   width: 20px;
   height: 24px;
   min-height: 0;
@@ -949,15 +1033,84 @@
   border-radius: 5px;
   background: transparent;
   color: var(--te-muted);
-  font-size: 13px;
-  letter-spacing: -1px;
   display: inline-grid;
   place-items: center;
-  cursor: grab;
-  opacity: .55;
+  opacity: .56;
   transition: opacity .12s, background-color .12s, color .12s;
 }
-.te-block-handle:hover { opacity: 1; background: var(--te-hover); color: var(--te-accent) }
+.te-block-add {
+  font-size: 16px;
+  font-weight: 450;
+  line-height: 1;
+  cursor: pointer;
+}
+.te-block-handle {
+  font-size: 13px;
+  letter-spacing: -1px;
+  cursor: grab;
+}
+.te-gutter-controls:hover .te-block-add,
+.te-gutter-controls:hover .te-block-handle {
+  opacity: .92;
+}
+.te-block-add:hover,
+.te-block-handle:hover {
+  opacity: 1 !important;
+  background: var(--te-hover);
+  color: var(--te-accent);
+}
+.te-block-handle:active { cursor: grabbing }
+
+/* Context-aware Right-Click Context Menu */
+.te-ctx-menu {
+  position: fixed;
+  z-index: 68;
+  min-width: 196px;
+  max-width: 260px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #dfe5e1);
+  background: var(--card, #fff);
+  color: var(--text, #1a1918);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .28), 0 2px 6px rgba(0, 0, 0, .1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font: 12.5px/1.35 var(--sans, system-ui, sans-serif);
+  user-select: none;
+}
+.te-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 10px;
+  min-height: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.te-ctx-item:hover:not(:disabled) { background: var(--hover, #eff3f0) }
+.te-ctx-item.on { color: var(--accent, #bd5635); font-weight: 560 }
+.te-ctx-item.danger:hover:not(:disabled) { color: var(--danger, #df6363); background: rgba(223, 99, 99, .14) }
+.te-ctx-item:disabled { opacity: .42; cursor: default }
+.te-ctx-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.te-ctx-kbd {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted, #6b6860);
+  font-variant-numeric: tabular-nums;
+}
+.te-ctx-sep {
+  height: 1px;
+  background: var(--line, #dfe5e1);
+  margin: 4px 6px;
+}
 .te-block-menu {
   position: absolute;
   z-index: 30;
@@ -1051,9 +1204,9 @@
   .te-root { --te-size: 38px }
   .te-root .te-format { width: 74px }
   .te-root .te-btn svg { width: 19px; height: 19px }
-  .te-block-handle { display: none !important }
+  .te-gutter-controls { display: none !important }
   .te-fold-btn { left: -1.1em; opacity: .7 }
-  .te-fig-toolbar { top: auto; bottom: 8px; right: 8px; flex-wrap: wrap; max-width: calc(100% - 16px) }
+  .te-fig-toolbar { top: 6px; right: 6px; max-width: calc(100% - 12px) }
   .te-body :is(td,th) { padding: .42em .54em }
   .te-body table { table-layout: auto }
 }

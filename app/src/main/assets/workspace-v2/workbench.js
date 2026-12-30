@@ -593,9 +593,17 @@
         syncNoteAcrossPanes(note.id, group.id)
       }
       titleEl.onkeydown = e => {
-        if (e.key === 'Enter' && !e.isComposing) {
+        if (e.isComposing) return
+        if (e.key === 'Enter') {
           e.preventDefault()
-          pane.editor?.focus()
+          pane.editor?.focusStart?.()
+          return
+        }
+        const atEnd = titleEl.selectionStart === titleEl.value.length && titleEl.selectionEnd === titleEl.value.length
+        const noNewlineAfter = titleEl.selectionStart === titleEl.selectionEnd && !titleEl.value.slice(titleEl.selectionEnd).includes('\n')
+        if ((e.key === 'ArrowRight' && atEnd) || (e.key === 'ArrowDown' && noNewlineAfter)) {
+          e.preventDefault()
+          pane.editor?.focusStart?.()
         }
       }
 
@@ -612,6 +620,13 @@
         initialState: useCached,
         onReadLink,
         onFocus: () => setFocusGroup(group.id),
+        onFocusTitle: () => {
+          if (!tab.reading && pane.titleEl) {
+            pane.titleEl.focus()
+            const len = pane.titleEl.value.length
+            pane.titleEl.setSelectionRange(len, len)
+          }
+        },
         onOpenNote: (targetId, opts) => {
           const target = getNote(targetId)
           if (!target || target.deleted) return
@@ -794,6 +809,23 @@
       rootEl.addEventListener('pointerdown', () => {
         if (activeGroupId !== group.id) setFocusGroup(group.id)
       }, true)
+
+      // Clicking blank canvas below editor focuses end of document immediately (Feishu / Notion / Obsidian UX)
+      paperEl.addEventListener('mousedown', e => {
+        if (e.button !== 0) return
+        if (e.target !== paperEl && e.target !== pageEl) return
+        if (pane.rootEl.classList.contains('reading') || !pane.editor) return
+        const bodyRect = pane.editor.element.getBoundingClientRect()
+        if (e.clientY >= bodyRect.bottom - 18) {
+          e.preventDefault()
+          pane.editor.focusEnd?.()
+        } else if (pane.titleEl && e.clientY <= pane.titleEl.getBoundingClientRect().bottom + 8) {
+          e.preventDefault()
+          pane.titleEl.focus()
+          const len = pane.titleEl.value.length
+          pane.titleEl.setSelectionRange(len, len)
+        }
+      })
 
       // Outline scroll-spy
       let scrollSpyTimer = null
