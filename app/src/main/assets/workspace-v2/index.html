@@ -4,8 +4,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Toolbox</title>
+  <script src="boot.js"></script>
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="editor.css">
   <link rel="stylesheet" href="pickers.css">
@@ -14,7 +15,6 @@
   <link rel="stylesheet" href="workbench.css">
   <script src="./android.js"></script>
   <script defer src="model.js"></script>
-  <script defer src="migration.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="knowledge.js"></script>
   <script defer src="workbench.js"></script>

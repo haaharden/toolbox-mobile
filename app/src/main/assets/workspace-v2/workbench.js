@@ -261,6 +261,17 @@
       recentIds = [noteId, ...recentIds.filter(id => id !== noteId)].slice(0, 30)
     }
 
+    const MAX_TAB_STATES = 16
+    function saveTabState(tabId, editorState) {
+      if (tabStates.has(tabId)) tabStates.delete(tabId)
+      tabStates.set(tabId, editorState)
+      while (tabStates.size > MAX_TAB_STATES) {
+        const oldest = tabStates.keys().next().value
+        if (oldest === undefined) break
+        tabStates.delete(oldest)
+      }
+    }
+
     function captureActiveTabState(groupId) {
       const pane = panes.get(groupId)
       if (!pane || !pane.tabId) return
@@ -269,11 +280,15 @@
       if (tab && pane.paperEl) tab.scrollTop = pane.paperEl.scrollTop
       if (pane.editor && tab?.kind === 'note' && !isBlank(tab.noteId)) {
         try {
-          tabStates.set(tab.id, pane.editor.getState())
+          saveTabState(tab.id, pane.editor.getState())
         } catch {
           // Ignore destroyed editor
         }
       }
+    }
+
+    function flushActive() {
+      for (const pane of panes.values()) pane.editor?.flush?.()
     }
 
     function captureAll() {
@@ -433,8 +448,9 @@
     function renderMetaTags(metaEl, n) {
       if (!metaEl || !n) return
       const words = plain(n).replace(/\s/g, '').length
-      const kIdx = getKnowledge()
-      const tags = kIdx.noteTags.get(n.id) || []
+      // Parse tags for ONLY this note in O(1) — never rebuild the full library knowledge graph on every edit!
+      const found = globalThis.ToolboxKnowledge?.extractFromHtml(n.html)?.tags
+      const tags = found ? [...found].sort((a, b) => a.localeCompare(b, 'zh-CN')) : []
       const tagsHtml = tags.length
         ? '<span class="wb-meta-tags">' + tags.map(t => '<button type="button" class="wb-meta-tag" data-tag-jump="' + esc(t) + '">#' + esc(t) + '</button>').join('') + '</span>'
         : ''
@@ -658,12 +674,19 @@
     function syncNoteAcrossPanes(noteId, sourceGroupId = null) {
       const note = getNote(noteId)
       if (!note) return
+      const nextTitle = label(note)
       for (const group of allGroups(layout)) {
         const pane = panes.get(group.id)
         if (!pane) continue
-        // Refresh tab title in every group holding this note
-        if (group.tabs.some(t => t.kind === 'note' && t.noteId === noteId)) {
-          renderTabbar(group, pane)
+        // Patch tab titles in place ONLY when changed (no full strip.innerHTML rebuild on every keystroke)
+        for (const tab of group.tabs) {
+          if (tab.kind !== 'note' || tab.noteId !== noteId) continue
+          const tabEl = pane.tabStripEl.querySelector('.wb-tab[data-tid="' + tab.id + '"]')
+          const titleSpan = tabEl?.querySelector('.wb-tab-title')
+          if (titleSpan && titleSpan.textContent !== nextTitle) {
+            titleSpan.textContent = nextTitle
+            tabEl.title = nextTitle
+          }
         }
         if (group.id === sourceGroupId || pane.noteId !== noteId) continue
         if (pane.titleEl && pane.titleEl.value !== note.title) {
@@ -1701,6 +1724,7 @@
       toggleDock,
       renderDock,
       captureAll,
+      flushActive,
       fitAllTitles,
       activeGroup,
       activeTab,

@@ -241,7 +241,13 @@
     state.migration.reviewed = input.migration?.reviewed === true
     if (!Array.isArray(state.prefs.folded)) state.prefs.folded=[]
     normalizeTree(state.folders)
-    return recoverDays(state)
+    if (!state.migration.reviewed || (state.migration.manifest.length && state.todos.some(t =>
+      t.day === undefined || t.cycle === undefined || t.time === undefined ||
+      (t.local && !t.done && !t.deleted && t.time && t.strongAlert === undefined && !Object.keys(t.clock || {}).length)
+    ))) {
+      recoverDays(state)
+    }
+    return state
   }
   // Concurrent valid moves (A into B on one device, B into A on another)
   // can form a cycle. Promote the same member on every device without deleting
@@ -354,6 +360,7 @@
     if (prev.title === note.title && prev.html === note.html) return
     if (!note.history.some(r=>r.title===prev.title && r.html===prev.html && r.updated===prev.updated)) {
       note.history.push(revision(prev))
+      if (note.history.length > 30) note.history.splice(0, note.history.length - 30)
     }
   }
   // Per-record version vectors separate a true offline fork from a later undo.

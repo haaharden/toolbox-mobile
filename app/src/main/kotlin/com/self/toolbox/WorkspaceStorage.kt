@@ -20,7 +20,9 @@ private val articleImage = Regex("""articles/([0-9a-f]{64})\.(jpeg|jpg|webp|gif|
 private val mealImage = Regex("""meals/images/[a-zA-Z0-9_-]+\.jpg""")
 private const val LOCAL_BLOB_MIN_LENGTH = 16384
 private val inlineDataImage = Regex("""data:image/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*""", RegexOption.IGNORE_CASE)
+private val singleDataImage = Regex("""^data:(image/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/]+=*)$""", RegexOption.IGNORE_CASE)
 private val localBlobRef = Regex("""toolbox-local-blob://(b-[0-9a-f]{64})""")
+private val blobKeyPattern = Regex("""^b-[0-9a-f]{64}$""")
 
 /**
  * No repository from v1 is instantiated. The v2 subtree is included in the transactional
@@ -75,21 +77,43 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         return compact
     }
 
+    private fun readVerifiedBlobUri(key: String): String {
+        require(blobKeyPattern.matches(key))
+        val file = File(blobsDir, key)
+        check(regular(file))
+        val bytes = file.readBytes()
+        check(cloudHash(bytes) == key.substring(2))
+        val uri = bytes.decodeToString(throwOnInvalidSequence = true)
+        check(singleDataImage.matches(uri))
+        knownBlobs.add(key)
+        return uri
+    }
+
+    fun readBlobBinary(key: String): Pair<String, ByteArray>? {
+        if (!blobKeyPattern.matches(key)) return null
+        return runCatching {
+            val uri = readVerifiedBlobUri(key)
+            val m = singleDataImage.matchEntire(uri) ?: return null
+            val rawMime = m.groupValues[1].lowercase()
+            val mime = if (rawMime == "image/jpg") "image/jpeg" else rawMime
+            mime to Base64.getDecoder().decode(m.groupValues[2])
+        }.getOrNull()
+    }
+
+    fun rehydrateText(text: String): String = rehydrateBlobs(text)
+
+    fun rehydrateJson(value: JsonObject): JsonObject {
+        val raw = value.toString()
+        if (!raw.contains("toolbox-local-blob://b-")) return value
+        return wire.parseToJsonElement(rehydrateBlobs(raw)).jsonObject
+    }
+
     private fun rehydrateBlobs(text: String): String {
         if (!text.contains("toolbox-local-blob://b-")) return text
         val cache = hashMapOf<String, String>()
         return localBlobRef.replace(text) { m ->
             val key = m.groupValues[1]
-            cache.getOrPut(key) {
-                val file = File(blobsDir, key)
-                check(regular(file))
-                val bytes = file.readBytes()
-                check(cloudHash(bytes) == key.substring(2))
-                val uri = bytes.decodeToString(throwOnInvalidSequence = true)
-                check(inlineDataImage.matches(uri))
-                knownBlobs.add(key)
-                uri
-            }
+            cache.getOrPut(key) { readVerifiedBlobUri(key) }
         }
     }
 
@@ -114,6 +138,26 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         return text
     }
 
+    // Compact page load: keeps toolbox-local-blob:// refs small so WebView loads images lazily via /blobs/<key>.
+    fun loadCompactForPage(onLoaded: (JsonObject) -> Unit): String {
+        if (!regular(state)) {
+            choice = null
+            return "null"
+        }
+        val rawText = state.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val data = Json.parseToJsonElement(rawText).jsonObject.checkedWorkspace()
+        if (rawText.contains("toolbox-local-blob://b-")) {
+            val keys = localBlobRef.findAll(rawText).map { it.groupValues[1] }.toSet()
+            for (key in keys) {
+                check(regular(File(blobsDir, key)))
+                knownBlobs.add(key)
+            }
+        }
+        choice = data["cloud"] as? JsonObject
+        onLoaded(data)
+        return rawText
+    }
+
     fun permits(account: String, scope: String): Boolean {
         val current = choice ?: return false
         return current["account"] == JsonPrimitive(account) && current[scope] == JsonPrimitive(true)
@@ -134,7 +178,7 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         value.checkedWorkspace()
         val migration = value["migration"] as? JsonObject
         val manifest = migration?.get("manifest") as? JsonArray
-        val verifyImport = !reported && !manifest.isNullOrEmpty() && migration?.get("reviewed") == JsonPrimitive(true)
+        val verifyImport = !reported && !manifest.isNullOrEmpty() && migration["reviewed"] == JsonPrimitive(true)
         val compact = dehydrateBlobs(text)
         state.parentFile!!.mkdirs()
         val draft = Files.createTempFile(state.parentFile!!.toPath(), "workspace-", ".new")
@@ -153,7 +197,7 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         if (!verifyImport) return null
         reported = true
         val mapped = manifest.orEmpty().count { (it as? JsonObject)?.get("state") == JsonPrimitive("mapped") }
-        val warnings = (migration?.get("warnings") as? JsonArray).orEmpty().size
+        val warnings = (migration["warnings"] as? JsonArray).orEmpty().size
         return "committed todos=" + value.getValue("todos").jsonArray.size +
             " notes=" + value.getValue("notes").jsonArray.size + " folders=" + value.getValue("folders").jsonArray.size +
             " mapped=$mapped warnings=$warnings"

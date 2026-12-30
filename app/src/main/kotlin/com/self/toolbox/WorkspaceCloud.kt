@@ -114,7 +114,9 @@ internal class WorkspaceCloud(private val app: ToolboxApplication) {
         when (method) {
             "pull" -> replica.pull(open)
             "push" -> {
-                replica.push(args.getValue("state").jsonObject, open)
+                val rawState = args.getValue("state").jsonObject
+                val payload = if (scope == "notes") app.storage.rehydrateJson(rawState) else rawState
+                replica.push(payload, open)
                 JsonPrimitive(true)
             }
             else -> throw IllegalArgumentException()

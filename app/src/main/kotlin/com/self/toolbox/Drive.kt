@@ -220,33 +220,6 @@ internal class Drive(
             throw DriveIssue("未取得云端明细的版本标识，已暂停覆盖，稍后自动重试", true)
         return tag
     }
-    private fun checkReceiptProgress(id: String, checksum: String, content: String) {
-        val previous = download(id)
-        if (cloudHash(previous) != checksum)
-            throw DriveIssue("Dot 回执在同步期间发生变化，稍后自动重试", true)
-        fun invalid(): Nothing = throw DriveIssue("Dot 回执格式异常，已暂停覆盖")
-        fun parse(text: String): Map<String, DotCloudReceipt> {
-            if (text.isEmpty()) return emptyMap()
-            val rows = mutableMapOf<String, DotCloudReceipt>()
-            for (line in text.removeSuffix("\n").splitToSequence('\n')) {
-                val row = try {
-                    wire.decodeFromString<DotCloudReceipt>(line)
-                } catch (_: IllegalArgumentException) { invalid() }
-                if (!row.valid() || row.line() != line || rows.put(row.requestId, row) != null) invalid()
-            }
-            return rows
-        }
-        val current = try {
-            parse(previous.decodeToString(throwOnInvalidSequence = true))
-        } catch (_: CharacterCodingException) { invalid() }
-        val next = parse(content)
-        for ((requestId, old) in current) {
-            // Another device published a newer snapshot before our ETag read.
-            // A full sync must merge its immutable records before retrying this export.
-            val replacement = next[requestId] ?: throw LocalEdit()
-            if (receiptOrder.compare(replacement, old) > 0) throw LocalEdit()
-        }
-    }
     fun detail(index: DriveIndex, path: List<String>, key: String, title: String, content: String) {
         val parent = directory(index,*path.toTypedArray())
         val bytes = content.toByteArray()
@@ -257,8 +230,6 @@ internal class Drive(
         if (checksum == null || !checksum.matches(Regex("[a-f0-9]{64}")) || checksum != file.property("digest"))
             throw DriveIssue("云端明细「$title」与上次写入不一致，已暂停覆盖")
         if (checksum != digest) {
-            if (key.startsWith("dot.receipts.") && checksum != cloudHash(byteArrayOf()))
-                checkReceiptProgress(id, checksum, content)
             val tag = detailEtag(id, parent, key, checksum)
             val meta = buildJsonObject {
                 put("mimeType", "text/plain")

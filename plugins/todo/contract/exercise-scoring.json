@@ -1,8 +1,0 @@
-{
-  "dailyRateEnabled": true,
-  "dailyUnitMinutes": { "default": 10, "min": 1, "max": 180 },
-  "dailyUnitPoints": { "default": 5, "min": 0, "max": 1000 },
-  "anaerobicEnabled": true,
-  "anaerobicMinMinutes": { "default": 20, "min": 1, "max": 300 },
-  "anaerobicPoints": { "default": 10, "min": 0, "max": 1000 }
-}

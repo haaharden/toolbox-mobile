@@ -276,6 +276,7 @@ class WorkspaceV2Test {
 
     @Test fun webViewOnlyServesPackagedAssets() {
         val url = "https://workspace.toolbox.invalid/"
+        assertEquals("boot.js", workspaceAsset(url + "boot.js"))
         assertEquals("workspace.js", workspaceAsset(url + "workspace.js"))
         assertEquals("workbench.js", workspaceAsset(url + "workbench.js"))
         assertEquals("knowledge.js", workspaceAsset(url + "knowledge.js"))
@@ -310,7 +311,18 @@ class WorkspaceV2Test {
         assertEquals(payload, WorkspaceStorage(root, temp.newFolder()).load())
 
         val key = Regex("""toolbox-local-blob://(b-[0-9a-f]{64})""").find(rawState)!!.groupValues[1]
+        // Compact page load keeps blob references tiny while binary reader & rehydrators serve verified image data
+        val compact = WorkspaceStorage(root, temp.newFolder()).loadCompactForPage {}
+        assertTrue(compact.contains("toolbox-local-blob://$key"))
+        assertFalse(compact.contains("A".repeat(2000)))
+        val bin = storage.readBlobBinary(key)
+        assertNotNull(bin)
+        assertEquals("image/png", bin!!.first)
+        assertEquals("A".repeat(24000), java.util.Base64.getEncoder().encodeToString(bin.second))
+        assertEquals("<img src=\"$bigImage\">", storage.rehydrateText("<img src=\"toolbox-local-blob://$key\">"))
+
         File(root, "phone-todo-data/workspace-v2/blobs/$key").writeText("corrupt")
+        assertNull(storage.readBlobBinary(key))
         assertThrows(IllegalStateException::class.java) { WorkspaceStorage(root, temp.newFolder()).load() }
     }
 }

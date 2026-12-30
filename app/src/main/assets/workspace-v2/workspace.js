@@ -80,14 +80,16 @@
       dirtyNote=version
       clearTimeout(savedTimer);clearTimeout(savingTimer)
       saveHint='';status()
-      savingTimer=setTimeout(()=>{saveHint='保存中…';status()},650)
+      savingTimer=setTimeout(()=>{saveHint='保存中…';status()},1100)
     }
     clearTimeout(saveTimer)
-    saveTimer=setTimeout(()=>flush().catch(fail),250)
+    const delay=data && scope==='notes'?800:250
+    saveTimer=setTimeout(()=>flush().catch(fail),delay)
     if (data) scheduleSync()
   }
   function remember() {
     if(!db) return
+    workbench?.flushActive?.()
     Object.assign(db.prefs,{mode,folder,selected:blank?undefined:selected,draft:$('capture').value})
     capture()
     if(db.prefs.draft.trim()) db.prefs.draftSchedule={day:draftDay,time:$('alarmTime').value,cycle:draftCycle}
@@ -98,6 +100,7 @@
   async function flush() {
     clearTimeout(saveTimer)
     if(!db || !mode || frozen) return
+    workbench?.flushActive?.()
     if(pending) { await pending; if(persisted<version) return flush(); return }
     if(persisted===version) return
     remember()
@@ -117,14 +120,20 @@
   }
   function theme() {
     const p=db.prefs, root=document.documentElement
-    root.dataset.theme=p.theme==='dark' || (p.theme!=='light' && systemDark.matches)?'dark':'light'
-    if(window.NativeWorkspace) call('theme',{mode:p.theme||'system'}).catch(()=>{})
-    root.style.setProperty('--body-size',([15,17,19,21].includes(p.size)?p.size:17)+'px')
-    root.style.setProperty('--body-font',p.serif?'var(--serif)':'var(--sans)')
+    const modeVal=p.theme==='dark'?'dark':p.theme==='light'?'light':'system'
+    root.dataset.theme=modeVal==='dark' || (modeVal!=='light' && systemDark.matches)?'dark':'light'
+    call('theme',{mode:modeVal}).catch(()=>{})
+    const size=[15,17,19,21].includes(p.size)?p.size:17
     const measure=p.measure || (p.wide?'wide':'narrow')
+    root.style.setProperty('--body-size',size+'px')
+    root.style.setProperty('--body-font',p.serif?'var(--serif)':'var(--sans)')
     root.dataset.measure=measure
     root.style.setProperty('--measure',measure==='full'?'100%':measure==='wide'?'940px':'720px')
     root.style.setProperty('--leading',p.loose?'2.1':'1.85')
+    try {
+      localStorage.setItem('toolbox.theme',modeVal)
+      localStorage.setItem('toolbox.typo',JSON.stringify({size,serif:Boolean(p.serif),measure,loose:Boolean(p.loose)}))
+    } catch { /* ignore storage restrictions */ }
   }
   function fit(el) {
     if(!el?.offsetWidth) return
@@ -1525,10 +1534,24 @@
     reading=true
     try { await prepareImport(automatic,scopes) } finally { reading=false }
   }
+  let migrationLoader=null
+  function ensureMigration() {
+    if(globalThis.ToolboxMigration) return Promise.resolve(globalThis.ToolboxMigration)
+    return migrationLoader ??= new Promise((resolve,reject)=>{
+      const s=document.createElement('script')
+      s.src='migration.js'
+      s.onload=()=>{
+        if(globalThis.ToolboxMigration) resolve(globalThis.ToolboxMigration)
+        else { migrationLoader=null; reject(Error('迁移模块未能载入')) }
+      }
+      s.onerror=()=>{ migrationLoader=null; reject(Error('迁移模块未能载入')) }
+      document.head.append(s)
+    })
+  }
   async function prepareImport(automatic,scopes) {
     if(syncBusy) throw Error('正在同步，请稍后再整理旧记录')
     if(!automatic) modal('整理旧版记录','<p>正在核对'+(scopes.length?'旧版云端和':'')+'本机旧文件…</p>')
-    const files=await call('legacy')
+    const [migrationApi,files]=await Promise.all([ensureMigration(),call('legacy')])
     if(scopes.length) {
       const cloudFiles=await call('legacyCloud',{account:host.account,scopes})
       for(const [name,doc] of Object.entries(cloudFiles)) {
@@ -1538,7 +1561,7 @@
     }
     let processed=0
     if(automatic) stage('正在整理旧版记录…')
-    const data=await ToolboxMigration.convert(files,path=>{
+    const data=await migrationApi.convert(files,path=>{
       if(automatic) stage('正在核验第 '+(++processed)+' 个附件…')
       return call('legacyFile',{path})
     })
@@ -1597,7 +1620,6 @@
     toggleRail(!mobile.matches)
     invalidateKnowledge()
     workbench.hydrate(selected)
-    workbench.destroyAll()
     $('wb-canvas').innerHTML='<article id="page"></article>'
     resetDraft()
     const draft=p.draftSchedule
@@ -2299,18 +2321,23 @@
   }
   async function start() {
     const platform=window.NativeWorkspace?'android':'windows'
-    if(platform==='windows') stage('正在打开本机记录…')
-    const [data,statusInfo]=await Promise.all([call('load'),call('status').catch(()=>({account:null,platform}))])
-    host={platform,...statusInfo}
+    const slowHint=setTimeout(()=>{if(!startup.hidden && !$('loading').textContent) stage('正在打开工作区…')},2200)
+    const [data,winPrefs]=await Promise.all([
+      call('load'),
+      platform==='windows'?call('preferences').catch(()=>({})):Promise.resolve({}),
+    ])
+    clearTimeout(slowHint)
+    host={platform,account:null}
     db=M.open(data)
-    if(isWin()) {
-      prefs=await call('preferences').catch(()=>({}))||{}
+    if(platform==='windows') {
+      prefs=winPrefs||{}
       if(!db.prefs.theme && ['dark','light'].includes(prefs.theme)) db.prefs.theme=prefs.theme
     }
     theme()
     if(!db.migration.reviewed) {
       // Never write an empty library before the verified migration snapshot.
       frozen=true
+      if(platform==='windows') call('ready').catch(()=>{})
       stage('正在备份旧版记录…')
       try { await preview(true) }
       catch(error) { db=null; throw error }
@@ -2331,10 +2358,16 @@
       change(false)
       run(flush)
     }
-    if(window.NativeWorkspace) requestAnimationFrame(()=>{
+    requestAnimationFrame(()=>{
       call('ready',{height:innerHeight,content:$(mode).clientHeight}).catch(()=>{})
     })
-    scheduleSync(1500)
+    // Resolve account credentials asynchronously after first paint (avoids blocking boot on DPAPI).
+    call('status').then(statusInfo=>{
+      if(!statusInfo) return
+      host={platform,...statusInfo}
+      if(inPanel()) refreshPanel()
+      scheduleSync(1500)
+    }).catch(()=>{})
   }
   start().catch(e=>{
     frozen=true
@@ -2343,6 +2376,6 @@
     startup.hidden=false
     stage(e?.message || '工作区未能载入，原有记录仍在本机')
     $('retry').hidden=false
-    if(window.NativeWorkspace) call('startupError').catch(()=>{})
+    call('startupError').catch(()=>{})
   })
 })()

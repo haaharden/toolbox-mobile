@@ -1,8 +1,6 @@
 package com.self.toolbox
 
 import android.app.Application
-import com.self.toolbox.pluginapi.ToolboxPlugin
-import java.util.ServiceLoader
 import kotlinx.coroutines.*
 
 class ToolboxApplication : Application() {
@@ -31,8 +29,3 @@ class ToolboxApplication : Application() {
         if (!recovery.maintenance) localIo.launch { retireLegacyAlarms(this@ToolboxApplication) }
     }
 }
-
-// Only v1 interoperability tests supply a ServiceLoader descriptor.
-internal fun discoverBuiltInPlugins(loader: ClassLoader): List<ToolboxPlugin> =
-    ServiceLoader.load(ToolboxPlugin::class.java, loader).toList().distinctBy { it.id }
-        .sortedWith(compareBy<ToolboxPlugin> { it.order }.thenBy { it.id })

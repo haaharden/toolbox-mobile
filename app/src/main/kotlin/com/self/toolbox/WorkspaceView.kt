@@ -61,7 +61,7 @@ private const val BOOT = """
 })()
 """
 
-private fun ToolboxApplication.loadWorkspacePage() = storage.loadForPage { state ->
+private fun ToolboxApplication.loadWorkspacePage() = storage.loadCompactForPage { state ->
     runCatching { alarms.update(state, force = true) }
         .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
 }
@@ -172,7 +172,7 @@ private class WorkspaceBridge(
             activity.exportDocument("Toolbox-${java.time.LocalDate.now()}.json", state.toString())
         }
         "restore" -> activity.restoreDocument()
-        "export" -> activity.exportDocument(args.str("name"), args.str("text"))
+        "export" -> activity.exportDocument(args.str("name"), app.storage.rehydrateText(args.str("text")))
         "status" -> app.cloud.status()
         "legacyCloud" -> app.cloud.legacyCloud(args)
         "login" -> activity.connect()
@@ -183,6 +183,8 @@ private class WorkspaceBridge(
         else -> throw IllegalArgumentException()
     }
 }
+
+private val blobRoute = Regex("""^blobs/(b-[0-9a-f]{64})$""")
 
 internal fun workspaceAsset(url: String): String? {
     if (!url.startsWith(ORIGIN)) return null
@@ -218,7 +220,19 @@ private fun buildWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicatio
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
             fun reject() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             if (request.method != "GET") return reject()
-            val file = workspaceAsset(request.url.toString()) ?: return reject()
+            val url = request.url.toString()
+            if (url.startsWith(ORIGIN)) {
+                val blobMatch = blobRoute.matchEntire(url.removePrefix(ORIGIN))
+                if (blobMatch != null && !request.isForMainFrame) {
+                    val binary = app.storage.readBlobBinary(blobMatch.groupValues[1]) ?: return reject()
+                    val blobHeaders = mapOf(
+                        "Cache-Control" to "public, max-age=31536000, immutable",
+                        "X-Content-Type-Options" to "nosniff",
+                    )
+                    return WebResourceResponse(binary.first, null, 200, "OK", blobHeaders, ByteArrayInputStream(binary.second))
+                }
+            }
+            val file = workspaceAsset(url) ?: return reject()
             if (request.isForMainFrame != (file == "index.html")) return reject()
             val mime = when (file.substringAfterLast('.')) {
                 "html" -> "text/html"
@@ -230,7 +244,7 @@ private fun buildWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicatio
                 else runCatching { app.assets.open("workspace-v2/$file") }.getOrNull() ?: return reject()
             val headers = mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
                 "Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-                    "img-src data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                    "img-src 'self' data: blob:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             return WebResourceResponse(mime, "utf-8", 200, "OK", headers, stream)
         }
     }

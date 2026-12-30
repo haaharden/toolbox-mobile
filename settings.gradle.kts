@@ -18,6 +18,4 @@ dependencyResolutionManagement {
 rootProject.name = "Toolbox"
 include(":platform:sdk")
 include(":platform:ui")
-include(":platform:shell-components")
-include(":plugins:todo")
 include(":app")

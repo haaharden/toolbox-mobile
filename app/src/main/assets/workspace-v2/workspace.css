@@ -16,6 +16,14 @@
   --accent:#e18767; --tint:#d9775722; --border:#d9775757; --hover:#f5f2eb0d;
   --selected:#f5f2eb18; --shadow:0 2px 4px #0002,inset 0 1px #fffaF209; --danger:#ed8985
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    color-scheme:dark; --bg:#151513; --panel:#111110; --card:#1d1c1a; --well:#22211f;
+    --text:#f3f1ec; --muted:#aaa69c; --line:#f5f2eb1a; --rule:#f5f2eb10; --check:#f5f2eb61;
+    --accent:#e18767; --tint:#d9775722; --border:#d9775757; --hover:#f5f2eb0d;
+    --selected:#f5f2eb18; --shadow:0 2px 4px #0002,inset 0 1px #fffaF209; --danger:#ed8985
+  }
+}
 * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:var(--line) transparent }
 [hidden] { display:none!important }
 ::selection { background:var(--selected); color:var(--text) }
@@ -68,8 +76,6 @@ kbd { font:12px var(--sans); color:var(--muted) }
 #quick:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--tint) }
 #quick input,.task textarea { flex:1; padding:0; outline:none; font-size:15px; line-height:24px }
 #quick button { padding:6px 11px; font-size:13px; border-radius:8px; gap:6px; min-height:34px }
-#when { color:var(--muted) }
-#when:hover { color:var(--accent) }
 .return,.primary { background:var(--text); color:var(--bg); font-weight:600 }
 .return:hover,.primary:hover { background:var(--text); filter:brightness(.92) }
 .return svg { opacity:.7; width:15px }
@@ -112,7 +118,6 @@ dialog .clip { white-space:pre-wrap; overflow:auto; max-height:96px; color:var(-
 #searchbox { display:flex; align-items:center; margin:4px 5px 10px; padding:6px 10px; gap:6px; background:var(--bg); color:var(--muted); border:1px solid var(--line); border-radius:7px }
 #searchbox:focus-within { border-color:var(--accent) }
 #searchbox input { flex:1; outline:none; color:var(--text) }
-#library { overflow:auto; max-height:43%; min-height:112px; flex-shrink:0 }
 #rail button { flex-shrink:0 }
 #rail .nav, .folder-row { display:flex; width:100%; align-items:center; justify-content:flex-start; padding:6px 10px; gap:9px; border-radius:6px }
 #rail .folder-row { padding:0; gap:0 }
@@ -123,7 +128,6 @@ dialog .clip { white-space:pre-wrap; overflow:auto; max-height:96px; color:var(-
 #rail .folder-row:is(:hover,:focus-within)>button:last-child { opacity:1 }
 #rail .current,#rail .current:hover { background:var(--selected); color:var(--accent); font-weight:600 }
 .caption { color:var(--muted); font-size:12px; padding:0 4px 0 11px; margin:9px 0 3px; min-height:32px }
-#list-heading { border-top:1px solid var(--line); margin-top:12px; padding-top:6px }
 #documents { flex:1; min-height:56px; overflow:auto }
 #documents .doc { display:block; width:100%; text-align:left; padding:9px 11px; margin-bottom:2px; cursor:pointer }
 .doc b,.doc small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
@@ -161,7 +165,7 @@ dialog .actions button,.primary { padding:7px 14px }
 #desk { background:var(--card) }
 #trail { border-bottom:1px solid var(--rule) }
 #rail .current,#rail .current:hover { color:var(--text) }
-#rail .current .nav>svg,#filters .current svg,#trail [data-act=new],.rail-head [data-act=new] { color:var(--accent) }
+#rail .current .nav>svg,#trail [data-act=new],.rail-head [data-act=new] { color:var(--accent) }
 #documents .doc { padding:11px 12px; border-radius:9px; margin:2px 0 }
 #documents .doc.current { background:var(--card); box-shadow:var(--shadow),inset 0 0 0 1px var(--line) }
 #documents .doc.current b { color:var(--accent) }
