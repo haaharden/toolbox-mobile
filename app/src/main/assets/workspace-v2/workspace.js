@@ -567,7 +567,7 @@
       {title:'打开右侧笔记信息与历史',group:'右侧面板',keywords:'info history diff xinxi lishi',run:()=>workbench.toggleDock('info',true)},
       {title:'切换左侧目录栏',group:'视图',keywords:'rail sidebar mulu',run:()=>toggleRail(!$('notes').classList.contains('shown'))},
       {title:'切换阅读 / 编辑模式',group:'编辑',keywords:'read edit yuedu bianji',run:()=>run(()=>action('read'))},
-      {title:'切换顶部固定工具栏',group:'编辑',keywords:'toolbar classic gongjulan',run:()=>{db.prefs.showToolbar=!db.prefs.showToolbar;workbench.setShowToolbarAll(Boolean(db.prefs.showToolbar));change(false);toast(db.prefs.showToolbar?'已显示顶部固定工具栏':'已切换为简洁无干扰模式')}},
+      {title:'切换顶部编辑工具栏',group:'编辑',keywords:'toolbar classic gongjulan',run:()=>{const next=!(db.prefs.showToolbar!==false);db.prefs.showToolbar=next;workbench.setShowToolbarAll(next);change(false);toast(next?'已显示顶部编辑工具栏':'已隐藏顶部编辑工具栏')}},
       {title:'折叠全部章节标题',group:'编辑',keywords:'fold all headings zhedie',run:()=>activeEd()?.foldAll()},
       {title:'展开全部章节标题',group:'编辑',keywords:'unfold expand all zhankai',run:()=>activeEd()?.unfoldAll()},
       {title:'在本文中查找',group:'导航',shortcut:'Ctrl+F',keywords:'find search chazhao',run:()=>findInNote()},
@@ -592,7 +592,7 @@
     isBlank:id=>Boolean(blank && blank.id===id),
     inTrash,
     getRestoreLabel:restoreLabel,
-    getShowToolbar:()=>Boolean(db?.prefs?.showToolbar),
+    getShowToolbar:()=>db?.prefs?.showToolbar!==false,
     getKnowledge,
     isFrozen:()=>frozen,
     onReadLink:readLink,
@@ -928,7 +928,7 @@
       '</div>'+
       checkbox('serif','宋体正文',db.prefs.serif)+
       checkbox('loose','宽松行距',db.prefs.loose)+
-      checkbox('showToolbar','顶部固定工具栏',db.prefs.showToolbar))
+      checkbox('showToolbar','顶部编辑工具栏',db.prefs.showToolbar!==false))
   }
   function checkbox(key,text,value,disabled=false) {
     return '<label>'+esc(text)+'<input type="checkbox" data-option="'+key+'" '+(value?'checked':'')+(disabled?' disabled':'')+'></label>'
@@ -960,21 +960,22 @@
   }
   const scopes=()=>['todos','notes'].filter(activeScope)
   const checkingLabel=()=>{
-    const u=update.host||{}
+    const u=update.host||{}, isBundle=u.updateMode==='bundle'
     if(checking) return '正在检查…'
     if(u.status==='downloading') {
       if(u.phase==='backup') return '正在备份…'
-      if(u.phase==='launch') return '启动安装…'
+      if(u.phase==='extract') return '正在解压…'
+      if(u.phase==='launch') return isBundle?'正在重启…':'启动安装…'
       if(u.phase==='verify') return '正在校验…'
       return u.total?Math.min(100,Math.floor(100*(u.received||0)/u.total))+'%':'下载中…'
     }
-    if(u.status==='downloaded') return '已就绪 · 重启安装'
-    return hasUpdate?'有新版本':'当前版本 '+(host.version||'')
+    if(u.status==='downloaded') return isBundle?'已就绪 · 重启生效':'已就绪 · 重启安装'
+    return hasUpdate?(isBundle?'轻量更新':'有新版本'):'当前版本 '+(host.version||'')
   }
   function renderTopUpdatePill() {
     const b=$('updates')
     if(!b) return
-    const u=update.host||{}
+    const u=update.host||{}, isBundle=u.updateMode==='bundle'
     if(!isWin()) {
       b.className=hasUpdate?'badge':''
       b.title=hasUpdate?'应用更新 · 发现新版本':'应用更新'
@@ -983,19 +984,19 @@
       return
     }
     const ratio=u.total&&u.received!=null?Math.min(100,Math.floor(100*u.received/u.total)):null
-    const modeKey=u.status==='downloading'?(u.phase?'phase:'+u.phase:'down'):u.status==='downloaded'?'ready':hasUpdate?'avail':'idle'
+    const modeKey=u.status==='downloading'?(u.phase?'phase:'+u.phase+(isBundle?':b':''):'down'):u.status==='downloaded'?(isBundle?'ready:b':'ready'):hasUpdate?'avail':'idle'
     if(b.dataset.pillMode!==modeKey) {
       b.dataset.pillMode=modeKey
       if(modeKey==='down') {
         b.className='up-pill up-pill-down'
         b.innerHTML=icon('import',14)+'<span id="updates-pct"></span><i id="updates-bar" class="up-pill-bar"></i>'
       } else if(modeKey.startsWith('phase:')) {
-        const label=({verify:'校验中',backup:'备份中',launch:'启动中'})[u.phase]||'处理中'
+        const label=({verify:'校验中',extract:'解压中',backup:'备份中',launch:isBundle?'重启中':'启动中'})[u.phase]||'处理中'
         b.className='up-pill up-pill-down'
         b.innerHTML='<span class="up-spin">'+icon('rotate',13)+'</span><span>'+label+'</span>'
-      } else if(modeKey==='ready') {
+      } else if(modeKey.startsWith('ready')) {
         b.className='up-pill up-pill-ready'
-        b.innerHTML=icon('import',14)+'<span>重启安装</span>'
+        b.innerHTML=icon('import',14)+'<span>'+(isBundle?'重启生效':'重启安装')+'</span>'
       } else {
         b.className=modeKey==='avail'?'badge':''
         b.innerHTML=icon('box',18)
@@ -1014,10 +1015,10 @@
         }
       }
     }
-    b.title=modeKey==='down'?'应用更新 · 正在下载'+(ratio!==null?' '+ratio+'%':''):modeKey==='ready'?'应用更新 · 已就绪，点击重启安装':hasUpdate?'应用更新 · 发现新版本':'应用更新'
+    b.title=modeKey==='down'?'应用更新 · 正在下载'+(ratio!==null?' '+ratio+'%':''):modeKey.startsWith('ready')?'应用更新 · 已就绪，点击'+(isBundle?'重启生效':'重启安装'):hasUpdate?'应用更新 · 发现新版本':'应用更新'
     b.setAttribute('aria-label',b.title)
     b.setAttribute('aria-expanded',String(updatePopOpen))
-    panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate||modeKey==='ready')
+    panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate||modeKey.startsWith('ready'))
   }
   function badge(value) {
     hasUpdate=!!value
@@ -1125,14 +1126,24 @@
     const m=Math.floor(sec/60), s=Math.round(sec%60)
     return '约 '+m+' 分'+(s?' '+s+' 秒':'')
   }
+  function formatSize(bytes) {
+    if(!bytes || bytes<=0) return '0 KB'
+    if(bytes>=1048576) return (bytes/1048576).toFixed(1)+' MB'
+    return Math.max(1,Math.round(bytes/1024))+' KB'
+  }
   function patchUpdateMetrics(container) {
     if(!container) return
-    const u=update.host||{}
+    const u=update.host||{}, isBundle=u.updateMode==='bundle'
     const fill=container.querySelector('[data-up-fill]')
     const bytesEl=container.querySelector('[data-up-bytes]')
     const speedEl=container.querySelector('[data-up-speed]')
     if(!fill || !bytesEl || !speedEl) return
-    const phaseText=({verify:'正在核验 SHA-512 摘要…',backup:'正在备份本机资料…',launch:'正在启动安装程序…'})[u.phase]
+    const phaseText=({
+      verify:isBundle?'正在核验 Ed25519 签名与摘要…':'正在核验 SHA-512 摘要…',
+      extract:'正在校验并解压轻量更新包…',
+      backup:'正在备份本机资料…',
+      launch:isBundle?'正在重启以应用轻量更新…':'正在启动安装程序…',
+    })[u.phase]
     if(phaseText) {
       fill.classList.add('indet')
       fill.style.removeProperty('transform')
@@ -1140,16 +1151,15 @@
       speedEl.textContent='请勿关闭窗口'
       return
     }
-    const mb=n=>(n/1048576).toFixed(1)+' MB'
     const ratio=u.total && u.received!=null ? Math.min(1, u.received/u.total) : null
     if(ratio!==null) {
       fill.classList.remove('indet')
       fill.style.transform='scaleX('+ratio+')'
-      bytesEl.textContent=mb(u.received)+' / '+mb(u.total)+' · '+Math.floor(ratio*100)+'%'
+      bytesEl.textContent=formatSize(u.received)+' / '+formatSize(u.total)+' · '+Math.floor(ratio*100)+'%'
     } else {
       fill.classList.add('indet')
       fill.style.removeProperty('transform')
-      bytesEl.textContent=u.received?'已下载 '+mb(u.received):'正在连接下载服务…'
+      bytesEl.textContent=u.received?'已下载 '+formatSize(u.received):'正在连接下载服务…'
     }
     const spd=formatSpeed(u.speedBps), eta=formatEta(u.etaSeconds)
     speedEl.textContent=[spd,eta].filter(Boolean).join(' · ')
@@ -1158,36 +1168,39 @@
     const u=update.host||{}
     return [
       popover?'pop':'page', checking?1:0, u.status||'idle', u.phase||'',
-      u.isNewer?1:0, u.latestVersion||'', u.assetUrl?1:0, u.error||'',
-      cancellingDownload?1:0, launching?1:0, syncBusy?1:0, serviceBusy||'',
-      prefs.updateRepo||'', update.checkedAt?date(update.checkedAt):'', feedback||'', serviceError||'',
+      u.isNewer?1:0, u.latestVersion||'', u.updateMode||'', u.fallbackReason||'',
+      u.assetUrl?1:0, u.error||'', cancellingDownload?1:0, launching?1:0, syncBusy?1:0,
+      serviceBusy||'', prefs.updateRepo||'', update.checkedAt?date(update.checkedAt):'', feedback||'', serviceError||'',
     ].join('|')
   }
   function buildUpdateCardHtml(popover) {
-    const u=update.host||{}, newer=!!u.isNewer
+    const u=update.host||{}, newer=!!u.isNewer, isBundle=u.updateMode==='bundle'
     const downloading=u.status==='downloading', downloaded=u.status==='downloaded', ready=u.status==='ready'
     const phase=u.phase
-    const badgeInfo=checking?['检查中…','']:downloading?[({verify:'校验中',backup:'备份中',launch:'启动中'})[phase]||'下载中','warm']:downloaded?['已就绪','ok']:ready?['启动安装','ok']:newer&&u.error?['更新未完成','err']:newer?['有新版本','warm']:u.error?['检查失败','err']:u.latestVersion?['已是最新','ok']:['应用更新','']
+    const badgeInfo=checking?['检查中…','']:downloading?[({verify:'校验中',extract:'解压中',backup:'备份中',launch:isBundle?'重启中':'启动中'})[phase]||'下载中','warm']:downloaded?['已就绪','ok']:ready?[isBundle?'重启生效':'启动安装','ok']:newer&&u.error?['更新未完成','err']:newer?[isBundle?'轻量更新':'有新版本','warm']:u.error?['检查失败','err']:u.latestVersion?['已是最新','ok']:['应用更新','']
     const verHtml=newer && u.latestVersion
-      ?'<code>v'+esc(host.version)+'</code><span>→</span><code>v'+esc(u.latestVersion)+'</code>'
+      ?'<code>v'+esc(host.version)+'</code><span>→</span><code>v'+esc(u.latestVersion)+'</code>'+(u.total?'<span>· '+esc(formatSize(u.total))+'</span>':'')
       :'<code>v'+esc(host.version)+'</code>'
     const checkedHtml=update.checkedAt?'<span>· '+esc(date(update.checkedAt))+'</span>':''
     let stepsHtml=''
     if(downloading || downloaded || ready) {
       const s1=downloading && !phase?'cur':'done'
-      const s2=downloading && phase==='verify'?'cur':(downloaded || ready || phase==='backup' || phase==='launch')?'done':''
+      const s2=downloading && (phase==='verify'||phase==='extract')?'cur':(downloaded || ready || phase==='backup' || phase==='launch')?'done':''
       const s3=phase==='backup'?'cur':(ready || phase==='launch')?'done':''
       const s4=(phase==='launch' || ready)?'cur':''
       stepsHtml='<div class="up-steps">'+
         '<div class="up-step '+s1+'"><i></i>下载</div>'+
         '<div class="up-step '+s2+'"><i></i>校验</div>'+
         '<div class="up-step '+s3+'"><i></i>备份</div>'+
-        '<div class="up-step '+s4+'"><i></i>安装</div></div>'
+        '<div class="up-step '+s4+'"><i></i>'+(isBundle?'重启':'安装')+'</div></div>'
     }
     const progHtml=downloading
       ?'<div class="up-prog-box" role="status"><div class="up-track"><div class="up-fill" data-up-fill></div></div><div class="up-prog-meta"><strong data-up-bytes></strong><span data-up-speed></span></div></div>'
       :downloaded
-      ?'<div class="up-banner ok" role="status">安装包已下载并通过 SHA-512 校验。重启前将自动保存并备份本机资料。</div>'
+      ?'<div class="up-banner ok" role="status">'+(isBundle?'轻量更新包已通过 Ed25519 签名与 SHA-512 校验。重启前将自动保存并备份本机资料，启动异常将自动回滚。':'安装包已下载并通过 SHA-512 校验。重启前将自动保存并备份本机资料。')+'</div>'
+      :''
+    const fallbackHtml=(!isBundle && u.fallbackReason && newer && !downloading && !downloaded && !ready)
+      ?'<div class="up-hint">'+esc(u.fallbackReason)+'</div>'
       :''
     const errText=u.error?(u.error==='fetch failed'?'无法连接更新服务，请检查网络后重试。':u.error):''
     const errHtml=errText?'<div class="up-banner danger" role="alert">'+esc(errText)+'</div>':''
@@ -1200,13 +1213,14 @@
         :'<button type="button" data-act="leaveSettings" class="up-btn up-btn-sec">返回工作区（后台下载）</button>'
       actsHtml=bgBtn+'<span class="fill"></span><button type="button" data-act="cancelDownload" class="up-btn up-btn-cancel" '+(cancellingDownload?'disabled':'')+'>'+(cancellingDownload?'正在取消…':'取消下载')+'</button>'
     } else if(downloading && phase) {
-      actsHtml='<span class="up-hint">安全校验与备份阶段不可中断，完成后将自动启动安装程序…</span>'
+      actsHtml='<span class="up-hint">'+(isBundle?'安全校验与备份阶段不可中断，完成后将自动重启应用…':'安全校验与备份阶段不可中断，完成后将自动启动安装程序…')+'</span>'
     } else if(downloaded) {
-      actsHtml='<button type="button" data-act="launchUpdate" class="up-btn up-btn-warm" '+(launching||syncBusy?'disabled':'')+'>'+icon('import',14)+(launching?'正在准备安装…':'立即备份并重启安装')+'</button>'+
+      actsHtml='<button type="button" data-act="launchUpdate" class="up-btn up-btn-warm" '+(launching||syncBusy?'disabled':'')+'>'+icon('import',14)+(launching?'正在准备…':(isBundle?'立即备份并重启生效':'立即备份并重启安装'))+'</button>'+
         (popover?'<button type="button" data-act="closeUpdatePop" class="up-btn up-btn-ghost" '+(launching?'disabled':'')+'>稍后</button>':
           '<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+icon('rotate',13)+'重新检查</button>')
     } else if(newer) {
-      actsHtml='<button type="button" data-act="installUpdate" class="up-btn up-btn-warm" '+(checking||launching?'disabled':'')+'>'+icon('import',14)+(u.assetUrl?'下载并更新':'打开发布页')+'</button>'+
+      const actionLabel=u.assetUrl?(isBundle?'轻量更新':'下载并更新'):'打开发布页'
+      actsHtml='<button type="button" data-act="installUpdate" class="up-btn up-btn-warm" '+(checking||launching?'disabled':'')+'>'+icon('import',14)+actionLabel+'</button>'+
         '<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+(checking?'<span class="up-spin">'+icon('rotate',13)+'</span>':icon('rotate',13))+(checking?'检查中…':'重新检查')+'</button>'
     } else {
       actsHtml='<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+(checking?'<span class="up-spin">'+icon('rotate',13)+'</span>':icon('rotate',13))+(checking?'正在检查…':u.error?'重新检查':'检查更新')+'</button>'
@@ -1227,7 +1241,7 @@
         '</div>'+
         (popover?'<button type="button" data-act="closeUpdatePop" class="up-close" aria-label="关闭更新面板" title="关闭" '+(launching?'disabled':'')+'>'+icon('close',15)+'</button>':'')+
       '</div>'+
-      stepsHtml+progHtml+errHtml+notesHtml+
+      stepsHtml+progHtml+fallbackHtml+errHtml+notesHtml+
       '<div class="up-acts">'+actsHtml+'</div>'+
       noteStatus+repoHtml+
     '</div>'
@@ -1397,7 +1411,7 @@
         if(watching) {
           await startLaunchUpdate()
         } else {
-          toast('v'+version+' 已下载并校验完成',()=>run(startLaunchUpdate),'重启安装')
+          toast('v'+version+' 已下载并校验完成',()=>run(startLaunchUpdate),update.host?.updateMode==='bundle'?'重启生效':'重启安装')
         }
       }
     } catch(e) {

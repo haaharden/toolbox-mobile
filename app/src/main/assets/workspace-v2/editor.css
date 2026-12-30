@@ -13,7 +13,7 @@
   --te-surface: var(--card, #fff);
   --te-fig-bg: var(--well, #f5f4ef);
   --te-font: var(--sans, system-ui, sans-serif);
-  --te-size: 31px;
+  --te-size: 29px;
   position: relative;
   min-width: 0;
   width: 100%;
@@ -25,31 +25,33 @@
   --te-fig-bg: #171715;
 }
 .te-root [hidden] { display: none !important }
-.te-root.te-toolbar-hidden .te-tools { display: none }
+.te-root.te-toolbar-hidden .te-tools,
+.te-root.te-readonly .te-tools { display: none }
 
-/* Optional classic formatting toolbar */
+/* Always-accessible grouped formatting toolbar (Feishu / Notion / Typora inspired) */
 .te-root .te-tools {
   position: sticky;
   top: 0;
-  z-index: 5;
+  z-index: 6;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  padding: 5px 0;
-  margin: 0 0 1.2rem;
+  padding: 5px 2px;
+  margin: 0 0 1.05rem;
   background: var(--te-base);
   border-bottom: 1px solid var(--te-line);
   color: var(--te-muted);
   font: 13px/1.2 var(--te-font);
   user-select: none;
 }
-.te-extra { width: 100%; display: flex; flex-wrap: wrap; gap: 2px; padding-top: 3px }
+.te-extra { width: 100%; display: flex; flex-wrap: wrap; gap: 2px; padding-top: 4px; margin-top: 4px; border-top: 1px dashed var(--te-line) }
 .te-root .te-btn, .te-root .te-format {
   flex: none;
   display: inline-grid;
   place-items: center;
   min-width: 0;
+  min-height: 0;
   width: var(--te-size);
   height: var(--te-size);
   padding: 0;
@@ -62,22 +64,43 @@
   box-shadow: none;
   cursor: pointer;
   touch-action: manipulation;
+  position: relative;
 }
+.te-root .te-btn.te-group-start:not(.te-in-extra) { margin-left: 9px }
+.te-root .te-btn.te-group-start:not(.te-in-extra)::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--te-line);
+  pointer-events: none;
+}
+.te-root .te-btn:disabled { opacity: .36; cursor: default }
+.te-root .te-btn[data-active-color="gray"] { color: #76726a }
+.te-root .te-btn[data-active-color="red"] { color: #d14848 }
+.te-root .te-btn[data-active-color="orange"] { color: #d17a26 }
+.te-root .te-btn[data-active-color="green"] { color: #2b8a5c }
+.te-root .te-btn[data-active-color="blue"] { color: #367bc4 }
+.te-root .te-btn[data-active-color="purple"] { color: #8256cc }
+.te-root .te-btn[data-active-color="pink"] { color: #cc4a87 }
 .te-root .te-format {
-  width: 78px;
+  width: 76px;
   color: var(--te-ink);
   text-align: left;
-  padding-left: 4px;
+  padding: 0 4px;
+  font-weight: 500;
 }
 .te-root .te-format option { color: var(--te-ink); background: var(--te-base) }
-.te-root .te-btn svg { display: block; width: 17px; height: 17px }
+.te-root .te-btn svg { display: block; width: 16px; height: 16px }
 .te-root .te-btn:is([aria-pressed=true],[aria-expanded=true]) {
   background: var(--te-tint);
   color: var(--te-accent);
 }
 .te-root :is(button,select,input):focus-visible { outline: 2px solid var(--te-accent); outline-offset: 1px }
 @media (hover:hover) {
-  .te-root :is(.te-btn,.te-format):hover, .te-root .te-actions button:hover {
+  .te-root :is(.te-btn:not(:disabled),.te-format):hover, .te-root .te-actions button:hover {
     color: var(--te-ink);
     background: var(--te-hover);
   }
@@ -378,6 +401,30 @@
 :root[data-theme=dark] .te-body mark[data-color="blue"] { background: rgba(116, 178, 240, .26); color: #d0e7fc }
 :root[data-theme=dark] .te-body mark[data-color="pink"] { background: rgba(237, 137, 150, .26); color: #fbd6db }
 :root[data-theme=dark] .te-body mark[data-color="purple"] { background: rgba(186, 148, 238, .28); color: #e9dbfc }
+
+/* Adaptive semantic text colors (light & dark mode safe) */
+.te-body span[data-color="gray"] { color: #76726a }
+.te-body span[data-color="red"] { color: #c43c3c }
+.te-body span[data-color="orange"] { color: #c46d1f }
+.te-body span[data-color="green"] { color: #257a52 }
+.te-body span[data-color="blue"] { color: #2b6cb0 }
+.te-body span[data-color="purple"] { color: #7349b8 }
+.te-body span[data-color="pink"] { color: #c03f7a }
+
+:root[data-theme=dark] .te-body span[data-color="gray"] { color: #9c978d }
+:root[data-theme=dark] .te-body span[data-color="red"] { color: #ef7c7c }
+:root[data-theme=dark] .te-body span[data-color="orange"] { color: #f0a45d }
+:root[data-theme=dark] .te-body span[data-color="green"] { color: #6fcf97 }
+:root[data-theme=dark] .te-body span[data-color="blue"] { color: #7cb7f4 }
+:root[data-theme=dark] .te-body span[data-color="purple"] { color: #c29cf0 }
+:root[data-theme=dark] .te-body span[data-color="pink"] { color: #f08cb8 }
+
+/* Paragraph & heading alignment + sub/sup */
+.te-body :is(p,h1,h2,h3,h4,h5,h6)[data-align="center"] { text-align: center }
+.te-body :is(p,h1,h2,h3,h4,h5,h6)[data-align="right"] { text-align: right }
+.te-body sub, .te-body sup { font-size: .74em; line-height: 0; position: relative; vertical-align: baseline }
+.te-body sup { top: -.45em }
+.te-body sub { bottom: -.22em }
 
 /* External links, internal [[wikilinks]], and #tags */
 .te-body a {
@@ -704,7 +751,64 @@
 .te-pop-btn.on { background: var(--te-tint); color: var(--te-accent) }
 .te-pop-btn.danger:hover { color: var(--danger, #df6363); background: rgba(223, 99, 99, .14) }
 
-.te-color-tray { gap: 6px; padding: 6px 8px; z-index: 28 }
+.te-color-tray {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 10px;
+  z-index: 28;
+}
+.te-tool-pop {
+  position: absolute;
+  z-index: 29;
+  display: flex;
+  border-radius: 10px;
+  border: 1px solid var(--te-line);
+  background: var(--te-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .24), 0 1px 4px rgba(0, 0, 0, .08);
+  font: 12.5px/1.2 var(--te-font);
+  user-select: none;
+}
+.te-align-pop { flex-direction: column; gap: 2px; padding: 5px; min-width: 118px }
+.te-align-item { display: inline-flex; align-items: center; gap: 7px; width: 100%; justify-content: flex-start }
+.te-tray-label { font-size: 11px; color: var(--te-muted); font-weight: 550; padding: 0 2px }
+.te-tray-row { display: flex; align-items: center; gap: 6px }
+.te-text-swatch {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--te-line);
+  background: var(--te-code);
+  font: 700 12px/1 var(--te-font);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.te-text-swatch:hover { transform: scale(1.1); border-color: var(--te-accent) }
+.te-text-swatch[data-text-swatch="gray"] { color: #8c877d }
+.te-text-swatch[data-text-swatch="red"] { color: #dc5b5b }
+.te-text-swatch[data-text-swatch="orange"] { color: #dc8634 }
+.te-text-swatch[data-text-swatch="green"] { color: #369e6a }
+.te-text-swatch[data-text-swatch="blue"] { color: #4a90d9 }
+.te-text-swatch[data-text-swatch="purple"] { color: #956ae0 }
+.te-text-swatch[data-text-swatch="pink"] { color: #d95d96 }
+
+.te-bubble-select {
+  border: 0;
+  background: transparent;
+  color: var(--te-ink);
+  font: 550 12px/1.2 var(--te-font);
+  padding: 4px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 82px;
+}
+.te-bubble-select:hover { background: var(--te-hover) }
+.te-bubble-select option { background: var(--te-surface); color: var(--te-ink) }
+.te-bubble-sep { width: 1px; height: 16px; background: var(--te-line); margin: 0 2px; flex: none }
+
 .te-swatch {
   width: 20px;
   height: 20px;
@@ -721,6 +825,27 @@
 .te-swatch[data-swatch="purple"] { background: #c5a3f0 }
 .te-swatch-clear { background: var(--te-hover); color: var(--te-muted); font-size: 13px; display: inline-grid; place-items: center }
 .te-swatch:hover { transform: scale(1.14) }
+
+/* Visual table dimension grid picker inside table dialog */
+.te-table-grid-wrap { margin-bottom: 14px }
+.te-table-grid-cap { font-size: 12px; color: var(--te-muted); margin-bottom: 7px }
+.te-table-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 24px);
+  gap: 4px;
+}
+.te-table-cell {
+  width: 24px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--te-line);
+  background: var(--te-code);
+  cursor: pointer;
+  transition: background-color .08s, border-color .08s;
+}
+.te-table-cell.on { background: var(--te-tint); border-color: var(--te-accent) }
 
 .te-link-pop { max-width: min(360px, 90vw); gap: 4px; padding: 5px 7px }
 .te-link-url {
