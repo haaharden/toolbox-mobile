@@ -5,6 +5,7 @@ import android.app.*
 import android.content.*
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import java.time.Instant
 import java.time.LocalDate
@@ -13,8 +14,11 @@ import java.time.ZoneId
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
-private const val CHANNEL = "workspace-todo-v2"
-private const val STRONG_CHANNEL = "workspace-todo-alarm-v2"
+internal const val CHANNEL = "workspace-todo-v2"
+internal const val LEGACY_ALARM_CHANNEL = "workspace-todo-alarm-v2"
+internal const val RING_CHANNEL = "workspace-todo-ring"
+private const val NORMAL_ID = 8117
+private const val ALARM_ID = 8118
 private const val FIRE = "com.self.toolbox.TODO_DUE"
 
 internal data class DueTodo(val id: String, val text: String, val at: Long, val strong: Boolean = false)
@@ -70,82 +74,152 @@ internal class TodoAlarms(private val app: ToolboxApplication) {
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val notices = app.getSystemService(NotificationManager::class.java)
     private val prefs = app.getSharedPreferences("workspace-alarms", Context.MODE_PRIVATE)
+    private val packageUri = Uri.parse("package:" + app.packageName)
     private fun exact() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
-    private fun noticesAllowed() = notices.areNotificationsEnabled() &&
-        notices.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    private val open by lazy {
+        PendingIntent.getActivity(app, NORMAL_ID, Intent(app, ToolboxActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
 
-    fun access(): String = when {
-        !noticesAllowed() -> "notifications"
-        !exact() -> "exact"
-        else -> "ready"
+    // One-shot notifications keep their original channel. The foreground notification is
+    // only a control surface: never play a second ringtone over the service's alarm audio.
+    private val channels by lazy {
+        notices.createNotificationChannel(NotificationChannel(CHANNEL, "待办提醒", NotificationManager.IMPORTANCE_HIGH))
+        notices.createNotificationChannel(NotificationChannel(RING_CHANNEL, "闹钟强提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "强提醒响铃时显示停止和推迟按钮，使用手机闹钟音量"
+            setSound(null, null)
+            enableVibration(false)
+        })
+    }
+
+    private fun blocked(id: String) = notices.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    private fun restrictedAlarmChannel(): String? {
+        val old = notices.getNotificationChannel(LEGACY_ALARM_CHANNEL)
+        if (old != null && (old.importance < NotificationManager.IMPORTANCE_DEFAULT || old.sound == null))
+            return LEGACY_ALARM_CHANNEL
+        val channel = notices.getNotificationChannel(RING_CHANNEL)
+        return RING_CHANNEL.takeIf { channel == null || channel.importance < NotificationManager.IMPORTANCE_HIGH }
+    }
+
+    fun fullScreenAllowed() = Build.VERSION.SDK_INT < 34 || notices.canUseFullScreenIntent()
+
+    fun access(): String {
+        channels
+        return when {
+            !notices.areNotificationsEnabled() -> "notifications"
+            blocked(CHANNEL) -> "ordinary"
+            !exact() -> "exact"
+            restrictedAlarmChannel() != null -> "strong"
+            !fullScreenAllowed() -> "fullscreen"
+            app.getSystemService(android.media.AudioManager::class.java)
+                .getStreamVolume(android.media.AudioManager.STREAM_ALARM) == 0 -> "volume"
+            else -> "ready"
+        }
     }
 
     fun settings(activity: Activity) {
-        val page = if (!noticesAllowed())
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
-        else Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + app.packageName))
+        val page = when (access()) {
+            "ordinary", "strong" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, if (blocked(CHANNEL)) CHANNEL else restrictedAlarmChannel())
+            "exact" -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri)
+            "fullscreen" -> if (Build.VERSION.SDK_INT >= 34)
+                Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri) else Intent(Settings.ACTION_SETTINGS)
+            "volume" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+        }
         runCatching { activity.startActivity(page) }.onFailure {
-            activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.packageName)))
+            activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
         }
     }
 
-    private fun token(at: Long) = PendingIntent.getBroadcast(app, 8117,
-        Intent(app, TodoAlarmReceiver::class.java).setAction(FIRE).putExtra("at", at),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    // Separate tokens: an earlier ordinary reminder must never hide the phone's next alarm.
+    @SuppressLint("ScheduleExactAlarm")
+    private fun schedule(at: Long, strong: Boolean) {
+        val pending = PendingIntent.getBroadcast(app, if (strong) ALARM_ID else NORMAL_ID,
+            Intent(app, TodoAlarmReceiver::class.java).setAction(FIRE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (at == 0L) return alarms.cancel(pending)
+        if (exact()) {
+            if (strong && runCatching {
+                alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, open), pending)
+            }.isSuccess) return
+            if (runCatching {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+            }.isSuccess) return
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+    }
 
-    // Called on localIo only. One alarm wakes the app for the next minute with any due tasks.
-    // Keep titles in the library; no user text goes into the alarm or log.
-    @SuppressLint("ScheduleExactAlarm", "MissingPermission")
-    fun update(state: JsonObject?, force: Boolean = false) {
+    // Serialized with saves, refresh broadcasts and snooze actions. Persist only occurrence
+    // keys, not titles; revalidate against the current workspace even after a cold start.
+    fun update(state: JsonObject?, force: Boolean = false, snooze: List<DueTodo> = emptyList()) {
         if (app.recovery.maintenance || state == null) return
         val now = System.currentTimeMillis()
         val previous = prefs.getLong("next", 0L)
-        val tasks = dueTodos(state, since = if (previous in 1..now) maxOf(previous, now - 86400000L) else now)
-        val next = tasks.filter { it.at > now }.minOfOrNull { it.at } ?: 0L
-        if (!force && next == previous && (previous == 0L || previous > now)) return
-        if (previous in 1..now && notices.areNotificationsEnabled()) {
-            val due = tasks.filter { it.at in maxOf(previous, now - 86400000L)..now }
-            if (due.isNotEmpty()) {
-                notices.createNotificationChannel(NotificationChannel(CHANNEL, "待办提醒", NotificationManager.IMPORTANCE_HIGH))
-                if (due.any { it.strong }) {
-                    notices.createNotificationChannel(NotificationChannel(STRONG_CHANNEL, "待办强提醒", NotificationManager.IMPORTANCE_HIGH).apply {
-                        setSound(Settings.System.DEFAULT_ALARM_ALERT_URI, android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                        enableVibration(true)
-                    })
-                }
-                val open = PendingIntent.getActivity(app, 8117, Intent(app, ToolboxActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                for (task in due) {
-                    val notice = Notification.Builder(app, if (task.strong) STRONG_CHANNEL else CHANNEL)
-                        .setSmallIcon(R.drawable.ic_stat_todo)
-                        .setContentTitle("待办提醒").setContentText(task.text.take(240))
-                        .setContentIntent(open).setAutoCancel(true).setWhen(task.at)
-                        .setCategory(if (task.strong) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER).build()
-                    notices.notify(task.id, 8117, notice)
-                }
-            }
+        val pending = readSnoozes(prefs.getString("snoozes", null)) +
+            snooze.map { Snooze(it.id, it.at, now + SNOOZE_MS) }
+        val since = minOf(now, previous.takeIf { it > 0 } ?: now,
+            pending.minOfOrNull { it.at } ?: now, app.ringing.value?.tasks?.minOfOrNull { it.at } ?: now)
+        val tasks = dueTodos(state, since = maxOf(now - DAY_MS, since))
+        app.ringing.reconcile(tasks)
+        val plan = alarmPlan(tasks, now, previous, pending)
+        val regularChanged = prefs.getLong("regular", -1L) != plan.regular
+        val strongChanged = prefs.getLong("strong", -1L) != plan.strong
+        if (!force && !regularChanged && !strongChanged && plan.snoozes == pending && snooze.isEmpty()) return
+
+        if (force || regularChanged) schedule(plan.regular, false)
+        if (force || strongChanged) schedule(plan.strong, true)
+        prefs.edit().putLong("regular", plan.regular).putLong("strong", plan.strong)
+            .putLong("next", plan.next).putString("snoozes", writeSnoozes(plan.snoozes)).commit()
+
+        if (!notices.areNotificationsEnabled()) return
+        channels
+        plan.notifications.forEach { notify(it, quiet = it.strong && app.inCall()) }
+        if (plan.ring.isNotEmpty()) {
+            val quiet = restrictedAlarmChannel() != null || app.inCall()
+            if (quiet || !app.ringing.start(plan.ring)) plan.ring.forEach { notify(it, quiet) }
         }
-        val pending = token(next)
-        if (next == 0L) alarms.cancel(pending)
-        else if (!exact() || runCatching {
-            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-        }.isFailure) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
-        prefs.edit().putLong("next", next).commit()
-        android.util.Log.i("ToolboxAlarms", "scheduled=" + (next != 0L) + " access=" + access())
+    }
+
+    @SuppressLint("MissingPermission")
+    fun notify(task: DueTodo, quiet: Boolean = false) {
+        val notice = androidx.core.app.NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_todo)
+            .setContentTitle(if (task.strong) "错过的强提醒" else "待办提醒").setContentText(task.text.take(240))
+            .setContentIntent(open).setAutoCancel(true).setWhen(task.at)
+            .setCategory(Notification.CATEGORY_REMINDER).setSilent(quiet).build()
+        runCatching { notices.notify(task.id, NORMAL_ID, notice) }
     }
 }
 
 class TodoAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action !in setOf(FIRE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
-                Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED,
-                AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED)) return
         val app = context.applicationContext as ToolboxApplication
+        val snooze = when (intent.action) {
+            STOP_RING, SNOOZE_RING -> {
+                val session = app.ringing.take(intent.dataString) ?: return
+                if (intent.action == STOP_RING) return
+                session.tasks
+            }
+            FIRE, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> emptyList()
+            else -> return
+        }
+        // AlarmManager's wake lock only covers onReceive, not the asynchronous disk read.
+        val wake = if (intent.action == FIRE) {
+            app.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Toolbox:ReadAlarms").apply { acquire(10_000L) }
+        } else null
         val pending = goAsync()
         app.localIo.launch {
-            try { app.refreshAlarms() } finally { pending.finish() }
+            try {
+                app.refreshAlarms(snooze)
+            } finally {
+                pending.finish()
+                if (wake?.isHeld == true) wake.release()
+            }
         }
     }
 }

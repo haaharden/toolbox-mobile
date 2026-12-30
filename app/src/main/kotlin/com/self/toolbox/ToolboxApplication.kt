@@ -12,9 +12,10 @@ class ToolboxApplication : Application() {
         }
     }
     internal val alarms by lazy { TodoAlarms(this) }
-    internal fun refreshAlarms() {
+    internal val ringing by lazy { RingingSession(this) }
+    internal fun refreshAlarms(snooze: List<DueTodo> = emptyList()) {
         if (recovery.maintenance) return
-        runCatching { alarms.update(storage.load(), force = true) }
+        runCatching { alarms.update(storage.load(), force = true, snooze = snooze) }
             .onFailure { android.util.Log.w("ToolboxAlarms", "schedule unavailable") }
     }
     internal val storage by lazy { WorkspaceStorage(filesDir, noBackupFilesDir) }

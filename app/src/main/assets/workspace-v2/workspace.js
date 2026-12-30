@@ -151,10 +151,20 @@
     call('alarmAccess').then(value=>{
       access=value || ''
       const btn=$('permission')
-      btn.textContent=access==='notifications'?'开启通知，接收待办提醒':access==='exact'?'允许准时提醒，避免通知延迟':''
-      btn.hidden=!btn.textContent
+      const messages={
+        notifications:'开启通知，接收待办提醒', ordinary:'开启「待办提醒」通知', exact:'允许闹钟和提醒，避免延迟',
+        strong:'开启强提醒渠道的声音和弹出通知', fullscreen:'允许全屏通知，锁屏时显示闹钟',
+        volume:'闹钟音量为零，点此调高音量'
+      }
+      btn.textContent=messages[access]||''
+      showAccessHint()
       if(inPanel() && section==='general') settings(section,true)
     }).catch(()=>{})
+  }
+  function showAccessHint() {
+    const btn=$('permission')
+    btn.hidden=!btn.textContent || ['strong','fullscreen','volume'].includes(access) &&
+      !db.todos.some(t=>t.strongAlert && t.time && !t.done && !t.deleted)
   }
   function persistSchedule() {
     change(true,'todos')
@@ -188,6 +198,7 @@
   function renderTasks() {
     cancelSlide()
     displayedDay=today()
+    if(isAndroid()) showAccessHint()
     dateButton()
     const currentRange=range()
     const view=M.taskView(db.todos,currentRange)
@@ -866,7 +877,8 @@
       '<h3>启动与快捷键</h3><div class="pref-list">'+toggle('auto','开机自启','登录 Windows 后启动 Toolbox',prefs.startOnLogin,!!serviceBusy)+
       item('全局唤起',prefs.registered===false?'快捷键已被占用，请重新设置':'点击右侧后按下新的组合键','<button id="shortcut" class="secondary" aria-label="录制唤起快捷键">'+esc(prefs.accelerator||'设置快捷键')+'</button>')+
       item('全屏','切换窗口与全屏模式','<kbd>F11</kbd>')+'</div>':
-      '<h3>待办提醒</h3><div class="pref-list">'+item('通知与闹钟',$('permission').textContent|| (access==='ready'?'已允许通知与准时提醒':'正在检查权限'),access==='ready'?icon('tick'):command('permission','去设置'))+'</div>')
+      '<h3>待办提醒</h3><div class="pref-list">'+item('通知与闹钟',$('permission').textContent|| (access==='ready'?'已允许通知、准时提醒和锁屏全屏提醒':'正在检查权限'),access==='ready'?icon('tick'):command('permission','去设置'))+
+      item('闹钟强提醒','编辑待办时选择「强提醒」。到点按闹钟音量响铃，最多 1 分钟。关闭全屏通知后仍可在通知栏停止或推迟。','')+'</div>')
   }
   function cloudPage() {
     if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。关闭同步不会移除已有的云端副本。</p>'+
@@ -1906,7 +1918,7 @@
     startup.hidden=true
     status()
     if(isWin()) setTimeout(()=>{if(!update.checkedAt) checkUpdate()},4000)
-    if(data?.migration?.reviewed && db.todos.some((t,i)=>JSON.stringify(t.cycle)!==JSON.stringify(data.todos[i]?.cycle) || t.time!==data.todos[i]?.time || t.day!==data.todos[i]?.day)) {
+    if(data?.migration?.reviewed && db.todos.some((t,i)=>JSON.stringify(t.cycle)!==JSON.stringify(data.todos[i]?.cycle) || t.time!==data.todos[i]?.time || t.day!==data.todos[i]?.day || t.strongAlert!==data.todos[i]?.strongAlert)) {
       change(false)
       run(flush)
     }

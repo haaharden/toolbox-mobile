@@ -176,6 +176,11 @@
           ? String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
           : reminder.time
       }
+      // Recover only a still-private, unedited v1 alarm. An explicit choice (including
+      // false) or a newer edit always wins over the historical manifest.
+      if(row.local && !row.done && !row.deleted && row.time && row.strongAlert===undefined &&
+        !Object.keys(row.clock||{}).length && reminder && old.original.strongAlert===true)
+        row.strongAlert=true
     }
     return state
   }

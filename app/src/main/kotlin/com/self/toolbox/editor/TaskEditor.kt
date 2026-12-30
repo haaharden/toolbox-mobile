@@ -275,7 +275,7 @@ internal fun TaskEditor(session: TaskEditorSession) {
                             }
                         }
                         if (strong && dated && reminderEnabled) {
-                            Text("使用手机的闹钟音量和振动，受系统通知设置限制。", style = MaterialTheme.typography.bodySmall)
+                            Text("到点按闹钟音量响铃并振动，最长 1 分钟。可在锁屏或通知中停止或推迟 10 分钟。", style = MaterialTheme.typography.bodySmall)
                         }
                         if (dated && !reminderEnabled) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
