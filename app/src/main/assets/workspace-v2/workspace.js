@@ -2222,6 +2222,7 @@
       }
     }))
     document.addEventListener('keydown',e=>{
+      if(e.defaultPrevented) return
       if(e.key==='Escape' && !e.isComposing && !frozen && palette.isOpen()) {
         e.preventDefault();palette.close(true);return
       }

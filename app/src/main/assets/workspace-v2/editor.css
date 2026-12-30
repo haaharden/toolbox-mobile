@@ -763,15 +763,29 @@
   z-index: 29;
   display: flex;
   border-radius: 10px;
-  border: 1px solid var(--te-line);
-  background: var(--te-surface);
+  border: 1px solid var(--line, var(--te-line));
+  background: var(--card, var(--te-surface));
+  color: var(--text, var(--te-ink));
   box-shadow: 0 12px 32px rgba(0, 0, 0, .24), 0 1px 4px rgba(0, 0, 0, .08);
-  font: 12.5px/1.2 var(--te-font);
+  font: 12.5px/1.2 var(--sans, var(--te-font));
   user-select: none;
+}
+.te-tool-pop.te-tool-pop-fixed {
+  position: fixed;
+  z-index: 40;
+  --te-ink: var(--text, #1a1918);
+  --te-muted: var(--muted, #6b6860);
+  --te-surface: var(--card, #fff);
+  --te-code: var(--well, #f5f4ef);
+  --te-line: var(--line, #dfe5e1);
+  --te-hover: var(--hover, #eff3f0);
+  --te-tint: var(--tint, #bd563518);
+  --te-accent: var(--accent, #bd5635);
+  --te-font: var(--sans, system-ui, sans-serif);
 }
 .te-align-pop { flex-direction: column; gap: 2px; padding: 5px; min-width: 118px }
 .te-align-item { display: inline-flex; align-items: center; gap: 7px; width: 100%; justify-content: flex-start }
-.te-tray-label { font-size: 11px; color: var(--te-muted); font-weight: 550; padding: 0 2px }
+.te-tray-label { font-size: 11px; color: var(--muted, var(--te-muted)); font-weight: 550; padding: 0 2px }
 .te-tray-row { display: flex; align-items: center; gap: 6px }
 .te-text-swatch {
   width: 22px;
@@ -779,14 +793,14 @@
   min-height: 0;
   padding: 0;
   border-radius: 6px;
-  border: 1px solid var(--te-line);
-  background: var(--te-code);
-  font: 700 12px/1 var(--te-font);
+  border: 1px solid var(--line, var(--te-line));
+  background: var(--well, var(--te-code));
+  font: 700 12px/1 var(--sans, var(--te-font));
   display: inline-grid;
   place-items: center;
   cursor: pointer;
 }
-.te-text-swatch:hover { transform: scale(1.1); border-color: var(--te-accent) }
+.te-text-swatch:hover { transform: scale(1.1); border-color: var(--accent, var(--te-accent)) }
 .te-text-swatch[data-text-swatch="gray"] { color: #8c877d }
 .te-text-swatch[data-text-swatch="red"] { color: #dc5b5b }
 .te-text-swatch[data-text-swatch="orange"] { color: #dc8634 }

@@ -445,16 +445,16 @@
       el.style.height = el.scrollHeight + 'px'
     }
 
-    function renderMetaTags(metaEl, n) {
+    function renderMetaTags(metaEl, n, fastWordCount = null) {
       if (!metaEl || !n) return
-      const words = plain(n).replace(/\s/g, '').length
+      const words = typeof fastWordCount === 'number' ? fastWordCount : plain(n).replace(/\s/g, '').length
       // Parse tags for ONLY this note in O(1) — never rebuild the full library knowledge graph on every edit!
       const found = globalThis.ToolboxKnowledge?.extractFromHtml(n.html)?.tags
       const tags = found ? [...found].sort((a, b) => a.localeCompare(b, 'zh-CN')) : []
       const tagsHtml = tags.length
         ? '<span class="wb-meta-tags">' + tags.map(t => '<button type="button" class="wb-meta-tag" data-tag-jump="' + esc(t) + '">#' + esc(t) + '</button>').join('') + '</span>'
         : ''
-      metaEl.innerHTML = '<span>' + esc(date(n.updated)) + '　·　' + words + ' 字</span>' + tagsHtml
+      metaEl.innerHTML = '<span class="wb-meta-count">' + esc(date(n.updated)) + '　·　' + words + ' 字</span>' + tagsHtml
     }
 
     function renderDockedTodosInto(container) {
@@ -527,6 +527,11 @@
 
       const page = pane.pageEl
       page.innerHTML = ''
+      clearTimeout(pane.metaTimer)
+      if (pane.toolbarEl) {
+        pane.toolbarEl.replaceChildren()
+        pane.toolbarEl.hidden = true
+      }
 
       if (tab.kind === 'todos') {
         page.innerHTML = '<h2 style="margin:0 0 14px;font-size:22px">今日待办（同屏视图）</h2><div class="wb-todos-host"></div>'
@@ -602,6 +607,7 @@
         html: note.html,
         editable: !tab.reading,
         showToolbar: getShowToolbar(),
+        toolbarContainer: pane.toolbarEl,
         useLinkPopover: true,
         initialState: useCached,
         onReadLink,
@@ -650,7 +656,15 @@
           if (isFrozen() || html === note.html) return
           pane.lastSyncedHtml = html
           onRevise(note, { html }, group.id)
-          renderMetaTags(metaEl, note)
+          const countEl = metaEl.querySelector('.wb-meta-count')
+          const fastWords = pane.editor?.getWordCount?.()
+          if (countEl && typeof fastWords === 'number') {
+            countEl.textContent = date(note.updated) + '　·　' + fastWords + ' 字'
+            clearTimeout(pane.metaTimer)
+            pane.metaTimer = setTimeout(() => renderMetaTags(metaEl, note, pane.editor?.getWordCount?.()), 450)
+          } else {
+            renderMetaTags(metaEl, note)
+          }
           syncNoteAcrossPanes(note.id, group.id)
           if (group.id === activeGroupId && dockState.open && (dockState.tab === 'backlinks' || dockState.tab === 'info')) {
             clearTimeout(pane.dockTimer)
@@ -660,9 +674,7 @@
       })
 
       pane.lastSyncedHtml = note.html
-      const tools = hostEl.querySelector('.te-tools')
-      if (tools) tools.after(titleEl, metaEl)
-      renderMetaTags(metaEl, note)
+      renderMetaTags(metaEl, note, pane.editor?.getWordCount?.())
       filesEl.innerHTML = (note.attachments || []).map((f, i) => choice('attachment', f.name, 'import', i)).join('')
       fitTitle(titleEl)
       pane.paperEl.scrollTop = Number(tab.scrollTop) || 0
@@ -725,6 +737,10 @@
       const trailEl = document.createElement('div')
       trailEl.className = 'wb-trail row'
 
+      const toolbarEl = document.createElement('div')
+      toolbarEl.className = 'wb-toolbar-slot'
+      toolbarEl.hidden = true
+
       const findEl = document.createElement('div')
       findEl.className = 'wb-find row'
       findEl.hidden = true
@@ -747,13 +763,14 @@
       dropOverlay.className = 'wb-drop-overlay'
       dropOverlay.innerHTML = '<div class="wb-drop-ghost"></div>'
 
-      rootEl.append(tabbarEl, trailEl, findEl, paperEl, dropOverlay)
+      rootEl.append(tabbarEl, trailEl, toolbarEl, findEl, paperEl, dropOverlay)
 
       const pane = {
         rootEl,
         tabbarEl,
         tabStripEl: tabbarEl.querySelector('.wb-tabs-strip'),
         trailEl,
+        toolbarEl,
         findEl,
         findInput: findEl.querySelector('.wb-find-input'),
         findCount: findEl.querySelector('.wb-find-count'),
@@ -770,6 +787,7 @@
         deleted: false,
         lastSyncedHtml: '',
         dockTimer: null,
+        metaTimer: null,
       }
 
       // Focus this pane on pointerdown
@@ -1660,7 +1678,7 @@
       if (!ed) return
       const tool = b.dataset.mtool
       if (tool === 'h1' || tool === 'h2') {
-        const sel = ed.root.querySelector('.te-format')
+        const sel = panes.get(activeGroupId)?.toolbarEl?.querySelector('.te-format') || ed.root.querySelector('.te-format')
         if (sel) {
           sel.value = tool
           sel.dispatchEvent(new Event('change'))
