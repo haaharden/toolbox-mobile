@@ -820,14 +820,25 @@
   function checkbox(key,text,value,disabled=false) {
     return '<label>'+esc(text)+'<input type="checkbox" data-option="'+key+'" '+(value?'checked':'')+(disabled?' disabled':'')+'></label>'
   }
-  let prefs={}, section='', update={}, checking=false, installing=false, hasUpdate=false
+  let prefs={}, section='', update={}, checking=false, launching=false, cancellingDownload=false, updatePopOpen=false, hasUpdate=false
   let serviceBusy='', feedback='', serviceError='', syncStep='', syncIssues={}, access=''
   const groups={general:['通用','settings'],cloud:['云同步','cloud'],storage:['本机数据','folder'],updates:['应用更新','box']}
   const isWin=()=>host.platform==='windows'
   const panel=$('preferences')
+  const updatePop=$('update-pop')
   const inPanel=()=>!panel.hidden
+  const isUpdateDownloading=()=>update.host?.status==='downloading'
+  const isUpdateDownloaded=()=>update.host?.status==='downloaded'
+  function closeUpdatePop() {
+    if(!updatePopOpen) return
+    updatePopOpen=false
+    updatePop.hidden=true
+    updatePop.replaceChildren()
+    delete updatePop.dataset.layout
+    $('updates')?.setAttribute('aria-expanded','false')
+  }
   function leaveSettings() {
-    if(installing) return
+    if(launching) return
     panel.hidden=true
     panel.replaceChildren()
     document.body.classList.remove('settings-page')
@@ -835,14 +846,69 @@
     fitAll()
   }
   const scopes=()=>['todos','notes'].filter(activeScope)
-  const checkingLabel=()=>checking?'正在检查…':hasUpdate?'有新版本':'当前版本 '+(host.version||'')
+  const checkingLabel=()=>{
+    const u=update.host||{}
+    if(checking) return '正在检查…'
+    if(u.status==='downloading') {
+      if(u.phase==='backup') return '正在备份…'
+      if(u.phase==='launch') return '启动安装…'
+      if(u.phase==='verify') return '正在校验…'
+      return u.total?Math.min(100,Math.floor(100*(u.received||0)/u.total))+'%':'下载中…'
+    }
+    if(u.status==='downloaded') return '已就绪 · 重启安装'
+    return hasUpdate?'有新版本':'当前版本 '+(host.version||'')
+  }
+  function renderTopUpdatePill() {
+    const b=$('updates')
+    if(!b) return
+    const u=update.host||{}
+    if(!isWin()) {
+      b.className=hasUpdate?'badge':''
+      b.title=hasUpdate?'应用更新 · 发现新版本':'应用更新'
+      b.setAttribute('aria-label',b.title)
+      panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate)
+      return
+    }
+    const ratio=u.total&&u.received!=null?Math.min(100,Math.floor(100*u.received/u.total)):null
+    const modeKey=u.status==='downloading'?(u.phase?'phase:'+u.phase:'down'):u.status==='downloaded'?'ready':hasUpdate?'avail':'idle'
+    if(b.dataset.pillMode!==modeKey) {
+      b.dataset.pillMode=modeKey
+      if(modeKey==='down') {
+        b.className='up-pill up-pill-down'
+        b.innerHTML=icon('import',14)+'<span id="updates-pct"></span><i id="updates-bar" class="up-pill-bar"></i>'
+      } else if(modeKey.startsWith('phase:')) {
+        const label=({verify:'校验中',backup:'备份中',launch:'启动中'})[u.phase]||'处理中'
+        b.className='up-pill up-pill-down'
+        b.innerHTML='<span class="up-spin">'+icon('rotate',13)+'</span><span>'+label+'</span>'
+      } else if(modeKey==='ready') {
+        b.className='up-pill up-pill-ready'
+        b.innerHTML=icon('import',14)+'<span>重启安装</span>'
+      } else {
+        b.className=modeKey==='avail'?'badge':''
+        b.innerHTML=icon('box',18)
+      }
+    }
+    if(modeKey==='down') {
+      const pctEl=$('updates-pct'), barEl=$('updates-bar')
+      if(pctEl) pctEl.textContent=ratio!==null?ratio+'%':'下载中'
+      if(barEl) {
+        if(ratio!==null) {
+          barEl.classList.remove('indet')
+          barEl.style.transform='scaleX('+(ratio/100)+')'
+        } else {
+          barEl.classList.add('indet')
+          barEl.style.removeProperty('transform')
+        }
+      }
+    }
+    b.title=modeKey==='down'?'应用更新 · 正在下载'+(ratio!==null?' '+ratio+'%':''):modeKey==='ready'?'应用更新 · 已就绪，点击重启安装':hasUpdate?'应用更新 · 发现新版本':'应用更新'
+    b.setAttribute('aria-label',b.title)
+    b.setAttribute('aria-expanded',String(updatePopOpen))
+    panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate||modeKey==='ready')
+  }
   function badge(value) {
     hasUpdate=!!value
-    const b=$('updates')
-    b.classList.toggle('badge',hasUpdate)
-    b.title=hasUpdate?'应用更新 · 发现新版本':'应用更新'
-    b.setAttribute('aria-label',b.title)
-    panel.querySelector('[data-value="updates"]')?.classList.toggle('badge',hasUpdate)
+    renderTopUpdatePill()
   }
   window.toolboxUpdateAvailable=badge
   function syncLabel() {
@@ -859,7 +925,9 @@
   }
   function refreshPanel() {
     status()
-    if(inPanel() && (section==='cloud' || !syncBusy || serviceBusy || installing)) settings(section,true)
+    if(updatePopOpen) syncUpdateViews()
+    if(inPanel() && section==='updates') { syncUpdateViews(); return }
+    if(inPanel() && (section==='cloud' || !syncBusy || serviceBusy || launching)) settings(section,true)
   }
   function groupButton(key) {
     const [label,i]=groups[key]
@@ -910,29 +978,185 @@
       '<h3>资料管理</h3><div class="pref-list">'+item('整理旧版记录','查看迁移清单，补充未导入的资料',command('migration','查看',false,busy))+
       (isWin()?item('本机资料目录','请勿在运行时修改数据文件',command('openData','打开目录')):'')+'</div>'
   }
-  function updatePage() {
-    const u=update.host||{}, newer=u.isNewer
-    const headline=installing?'正在更新':checking?'正在检查更新…':newer && u.error?'更新未完成':newer?'发现新版本 '+u.latestVersion:u.error?'检查未完成':u.latestVersion?'已是最新版本':update.checkedAt?'未找到适用的 Windows 版本':'检查应用更新'
-    const phase=({verify:'正在校验安装包',backup:'正在备份本机资料',launch:'正在启动安装程序'})[u.phase]
+  function formatNotesHtml(raw) {
+    if(!raw) return ''
+    const out=[]
+    let inList=false
+    const closeList=()=>{if(inList){out.push('</ul>');inList=false}}
+    for(const line of raw.slice(0,6500).split('\n')) {
+      const trimmed=line.trim()
+      if(!trimmed) { closeList(); continue }
+      if(/^#+/.test(trimmed)) {
+        closeList()
+        out.push('<h4>'+esc(trimmed.replace(/^#+\s*/,'').replaceAll('**',''))+'</h4>')
+      } else if(/^[-*•]\s+/.test(trimmed)) {
+        if(!inList){out.push('<ul>');inList=true}
+        out.push('<li>'+esc(trimmed.replace(/^[-*•]\s+/,'').replaceAll('**',''))+'</li>')
+      } else {
+        closeList()
+        out.push('<p>'+esc(trimmed.replaceAll('**',''))+'</p>')
+      }
+    }
+    closeList()
+    return out.length?'<div class="up-notes">'+out.join('')+'</div>':''
+  }
+  function formatSpeed(bps) {
+    if(!bps || bps<=0) return ''
+    if(bps>=1048576) return (bps/1048576).toFixed(1)+' MB/s'
+    if(bps>=1024) return Math.round(bps/1024)+' KB/s'
+    return Math.round(bps)+' B/s'
+  }
+  function formatEta(sec) {
+    if(sec==null || !Number.isFinite(sec)) return ''
+    if(sec<60) return '约 '+Math.max(1,Math.round(sec))+' 秒'
+    const m=Math.floor(sec/60), s=Math.round(sec%60)
+    return '约 '+m+' 分'+(s?' '+s+' 秒':'')
+  }
+  function patchUpdateMetrics(container) {
+    if(!container) return
+    const u=update.host||{}
+    const fill=container.querySelector('[data-up-fill]')
+    const bytesEl=container.querySelector('[data-up-bytes]')
+    const speedEl=container.querySelector('[data-up-speed]')
+    if(!fill || !bytesEl || !speedEl) return
+    const phaseText=({verify:'正在核验 SHA-512 摘要…',backup:'正在备份本机资料…',launch:'正在启动安装程序…'})[u.phase]
+    if(phaseText) {
+      fill.classList.add('indet')
+      fill.style.removeProperty('transform')
+      bytesEl.textContent=phaseText
+      speedEl.textContent='请勿关闭窗口'
+      return
+    }
     const mb=n=>(n/1048576).toFixed(1)+' MB'
-    const ratio=u.total?Math.min(100,Math.floor(100*u.received/u.total)):null
-    const progress=phase || (u.received?mb(u.received)+(u.total?' / '+mb(u.total)+' · '+ratio+'%':''):'正在连接下载服务…')
-    const note=u.notes?'<div class="release-copy">'+u.notes.slice(0,6500).split('\n').map(line=>{
-      const text=esc(line.replace(/^#+\s*/,'').replaceAll('**','').replace(/^[-*] /,'• '))
-      return !text.trim()?'':/^#/.test(line)?'<h3>'+text+'</h3>':'<p>'+text+'</p>'
-    }).join('')+'</div>':''
-    return '<div class="release-head">'+icon('box',28)+'<div><strong>'+esc(headline)+'</strong><small>Toolbox '+esc(host.version)+(update.checkedAt?'　检查于 '+date(update.checkedAt):'')+'</small></div></div>'+
-      (installing?'<div role="status">'+esc(progress)+'<progress max="100" '+(ratio!==null && !phase?'value="'+ratio+'"':'')+'></progress>'+(u.phase?'':command('cancelDownload','取消下载'))+'</div>':
-      '<div class="release-actions">'+(newer?command('installUpdate',u.assetUrl?'更新并重启':'打开发布页',true,checking||syncBusy):'')+command('checkUpdate',checking?'正在检查…':u.error?'重新检查':'检查更新',!newer,checking)+'</div>')+
-      (u.error?'<p class="danger">'+esc(u.error==='fetch failed'?'无法连接更新服务，请检查网络后重试。':u.error)+'</p>':'')+
-      (newer && u.assetUrl?'<p class="quiet">安装前会校验安装包并备份本机资料。</p>':'')+
-      (newer?note:note?'<details><summary>发布说明</summary>'+note+'</details>':'')+
-      (installing?'':'<details><summary>更新源　'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'</summary>'+
-        '<div class="repo-edit"><input id="repo" aria-label="GitHub 更新源" spellcheck="false" maxlength="160" value="'+esc(prefs.updateRepo||'haaharden/toolbox-desktop')+'">'+
-        command('saveRepo','保存',false,checking||!!serviceBusy)+'</div>'+command('defaultRepo','恢复默认',false,checking||!!serviceBusy)+'</details>')
+    const ratio=u.total && u.received!=null ? Math.min(1, u.received/u.total) : null
+    if(ratio!==null) {
+      fill.classList.remove('indet')
+      fill.style.transform='scaleX('+ratio+')'
+      bytesEl.textContent=mb(u.received)+' / '+mb(u.total)+' · '+Math.floor(ratio*100)+'%'
+    } else {
+      fill.classList.add('indet')
+      fill.style.removeProperty('transform')
+      bytesEl.textContent=u.received?'已下载 '+mb(u.received):'正在连接下载服务…'
+    }
+    const spd=formatSpeed(u.speedBps), eta=formatEta(u.etaSeconds)
+    speedEl.textContent=[spd,eta].filter(Boolean).join(' · ')
+  }
+  function updateLayoutKey(popover) {
+    const u=update.host||{}
+    return [
+      popover?'pop':'page', checking?1:0, u.status||'idle', u.phase||'',
+      u.isNewer?1:0, u.latestVersion||'', u.assetUrl?1:0, u.error||'',
+      cancellingDownload?1:0, launching?1:0, syncBusy?1:0, serviceBusy||'',
+      prefs.updateRepo||'', update.checkedAt?date(update.checkedAt):'', feedback||'', serviceError||'',
+    ].join('|')
+  }
+  function buildUpdateCardHtml(popover) {
+    const u=update.host||{}, newer=!!u.isNewer
+    const downloading=u.status==='downloading', downloaded=u.status==='downloaded', ready=u.status==='ready'
+    const phase=u.phase
+    const badgeInfo=checking?['检查中…','']:downloading?[({verify:'校验中',backup:'备份中',launch:'启动中'})[phase]||'下载中','warm']:downloaded?['已就绪','ok']:ready?['启动安装','ok']:newer&&u.error?['更新未完成','err']:newer?['有新版本','warm']:u.error?['检查失败','err']:u.latestVersion?['已是最新','ok']:['应用更新','']
+    const verHtml=newer && u.latestVersion
+      ?'<code>v'+esc(host.version)+'</code><span>→</span><code>v'+esc(u.latestVersion)+'</code>'
+      :'<code>v'+esc(host.version)+'</code>'
+    const checkedHtml=update.checkedAt?'<span>· '+esc(date(update.checkedAt))+'</span>':''
+    let stepsHtml=''
+    if(downloading || downloaded || ready) {
+      const s1=downloading && !phase?'cur':'done'
+      const s2=downloading && phase==='verify'?'cur':(downloaded || ready || phase==='backup' || phase==='launch')?'done':''
+      const s3=phase==='backup'?'cur':(ready || phase==='launch')?'done':''
+      const s4=(phase==='launch' || ready)?'cur':''
+      stepsHtml='<div class="up-steps">'+
+        '<div class="up-step '+s1+'"><i></i>下载</div>'+
+        '<div class="up-step '+s2+'"><i></i>校验</div>'+
+        '<div class="up-step '+s3+'"><i></i>备份</div>'+
+        '<div class="up-step '+s4+'"><i></i>安装</div></div>'
+    }
+    const progHtml=downloading
+      ?'<div class="up-prog-box" role="status"><div class="up-track"><div class="up-fill" data-up-fill></div></div><div class="up-prog-meta"><strong data-up-bytes></strong><span data-up-speed></span></div></div>'
+      :downloaded
+      ?'<div class="up-banner ok" role="status">安装包已下载并通过 SHA-512 校验。重启前将自动保存并备份本机资料。</div>'
+      :''
+    const errText=u.error?(u.error==='fetch failed'?'无法连接更新服务，请检查网络后重试。':u.error):''
+    const errHtml=errText?'<div class="up-banner danger" role="alert">'+esc(errText)+'</div>':''
+    const notesBlock=formatNotesHtml(u.notes)
+    const notesHtml=notesBlock?(newer?notesBlock:'<details class="up-details"><summary>版本说明</summary>'+notesBlock+'</details>'):''
+    let actsHtml=''
+    if(downloading && !phase) {
+      const bgBtn=popover
+        ?'<button type="button" data-act="closeUpdatePop" class="up-btn up-btn-sec">后台下载，继续工作</button>'
+        :'<button type="button" data-act="leaveSettings" class="up-btn up-btn-sec">返回工作区（后台下载）</button>'
+      actsHtml=bgBtn+'<span class="fill"></span><button type="button" data-act="cancelDownload" class="up-btn up-btn-cancel" '+(cancellingDownload?'disabled':'')+'>'+(cancellingDownload?'正在取消…':'取消下载')+'</button>'
+    } else if(downloading && phase) {
+      actsHtml='<span class="up-hint">安全校验与备份阶段不可中断，完成后将自动启动安装程序…</span>'
+    } else if(downloaded) {
+      actsHtml='<button type="button" data-act="launchUpdate" class="up-btn up-btn-warm" '+(launching||syncBusy?'disabled':'')+'>'+icon('import',14)+(launching?'正在准备安装…':'立即备份并重启安装')+'</button>'+
+        (popover?'<button type="button" data-act="closeUpdatePop" class="up-btn up-btn-ghost" '+(launching?'disabled':'')+'>稍后</button>':
+          '<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+icon('rotate',13)+'重新检查</button>')
+    } else if(newer) {
+      actsHtml='<button type="button" data-act="installUpdate" class="up-btn up-btn-warm" '+(checking||launching?'disabled':'')+'>'+icon('import',14)+(u.assetUrl?'下载并更新':'打开发布页')+'</button>'+
+        '<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+(checking?'<span class="up-spin">'+icon('rotate',13)+'</span>':icon('rotate',13))+(checking?'检查中…':'重新检查')+'</button>'
+    } else {
+      actsHtml='<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+(checking?'<span class="up-spin">'+icon('rotate',13)+'</span>':icon('rotate',13))+(checking?'正在检查…':u.error?'重新检查':'检查更新')+'</button>'
+    }
+    const repo=prefs.updateRepo||'haaharden/toolbox-desktop'
+    const repoHtml=(downloading || launching)?'':
+      '<details class="up-details"><summary>更新源　<code>'+esc(repo)+'</code></summary>'+
+      '<div class="up-repo-edit"><input id="repo" aria-label="GitHub 更新源" spellcheck="false" maxlength="160" value="'+esc(repo)+'">'+
+      '<button type="button" data-act="saveRepo" class="up-btn up-btn-sec" '+(checking||!!serviceBusy?'disabled':'')+'>保存</button></div>'+
+      '<button type="button" data-act="defaultRepo" class="up-btn up-btn-ghost" '+(checking||!!serviceBusy?'disabled':'')+'>恢复默认</button></details>'
+    const noteStatus=(serviceError||feedback)?'<div class="up-hint '+(serviceError?'danger':'')+'" role="status">'+esc(serviceError||feedback)+'</div>':''
+    return '<div class="up-card">'+
+      '<div class="up-head">'+
+        '<div class="up-ico">'+icon('box',20)+'</div>'+
+        '<div class="up-meta-col">'+
+          '<div class="up-title-row"><span class="up-title">Toolbox 桌面端更新</span><span class="up-badge '+badgeInfo[1]+'">'+esc(badgeInfo[0])+'</span></div>'+
+          '<div class="up-ver">'+verHtml+checkedHtml+'</div>'+
+        '</div>'+
+        (popover?'<button type="button" data-act="closeUpdatePop" class="up-close" aria-label="关闭更新面板" title="关闭" '+(launching?'disabled':'')+'>'+icon('close',15)+'</button>':'')+
+      '</div>'+
+      stepsHtml+progHtml+errHtml+notesHtml+
+      '<div class="up-acts">'+actsHtml+'</div>'+
+      noteStatus+repoHtml+
+    '</div>'
+  }
+  function renderUpdateSurface(container, popover, force=false) {
+    if(!container) return
+    const key=updateLayoutKey(popover)
+    if(force || container.dataset.layout!==key) {
+      const repoInput=container.querySelector('#repo')
+      const repoOpen=repoInput?.closest('details')?.open
+      const repoDraft=repoOpen?repoInput.value:null
+      container.dataset.layout=key
+      container.innerHTML=buildUpdateCardHtml(popover)
+      if(repoDraft!==null && !feedback) {
+        const nextRepo=container.querySelector('#repo')
+        if(nextRepo) { nextRepo.closest('details').open=true; nextRepo.value=repoDraft }
+      }
+    }
+    patchUpdateMetrics(container)
+  }
+  function syncUpdateViews(force=false) {
+    renderTopUpdatePill()
+    if(updatePopOpen) renderUpdateSurface(updatePop, true, force)
+    const inline=inPanel() && section==='updates' ? $('update-inline') : null
+    if(inline) renderUpdateSurface(inline, false, force)
+    const navSmall=panel.querySelector('[data-value="updates"] small')
+    if(navSmall) navSmall.textContent=checkingLabel()
+  }
+  function applyUpdateSnapshot(snap) {
+    if(!snap || typeof snap!=='object') return
+    update=snap
+    checking=!!snap.checking
+    hasUpdate=!!snap.host?.isNewer
+    if(snap.host?.status!=='downloading') cancellingDownload=false
+    syncUpdateViews()
+  }
+  function updatePage() {
+    return '<div id="update-inline" class="up-card-wrap"></div>'
   }
   function settings(next=mobile.matches?'':'general',refresh=false) {
     cancelSlide()
+    closeUpdatePop()
     if(!refresh) {
       feedback='';serviceError='';menu(false)
       if(mode==='notes'&&shelf.busy()) {shelf.hide();shelf.clear();renderLibrary()}
@@ -949,7 +1173,8 @@
     panel.hidden=false
     panel.innerHTML='<div id="control"><nav>'+btn('leaveSettings','返回','back')+'<h2>设置</h2>'+nav+'</nav><section><div class="panel-top">'+
       (next?btn('panel','返回设置','back'):btn('leaveSettings','返回','back'))+'<h2>'+title+'</h2>'+'</div>'+
-      '<div id="pref-content">'+body+'<p role="status" class="'+(serviceError?'danger':'quiet')+'">'+esc(serviceError||feedback)+'</p></div></section></div>'
+      '<div id="pref-content">'+body+(next==='updates'?'':'<p role="status" class="'+(serviceError?'danger':'quiet')+'">'+esc(serviceError||feedback)+'</p>')+'</div></section></div>'
+    if(next==='updates') renderUpdateSurface($('update-inline'), false, true)
     $('pref-content').scrollTop=oldTop||0
     if(refresh && focus?.dataset.option) panel.querySelector('[data-option="'+focus.dataset.option+'"]')?.focus({preventScroll:true})
     if($('shortcut')) $('shortcut').onclick=recordKey
@@ -957,7 +1182,7 @@
       $('repo').closest('details').open=true
       $('repo').value=repoDraft
     }
-    if(installing) for(const el of panel.querySelectorAll('button:not([data-act=cancelDownload])')) el.disabled=true
+    if(launching) for(const el of panel.querySelectorAll('button')) el.disabled=true
   }
   function recordKey(e) {
     const field=e.currentTarget
@@ -989,42 +1214,85 @@
     finally {serviceBusy='';refreshPanel()}
   }
   async function checkUpdate() {
-    if(checking || installing || !isWin()) return
-    if(section==='updates') feedback=serviceError=''
+    if(checking || launching || isUpdateDownloading() || !isWin()) return
+    if(section==='updates' || updatePopOpen) feedback=serviceError=''
     checking=true
-    const paint=()=>{ if(inPanel() && section==='updates') settings(section,true) }
-    paint()
+    syncUpdateViews()
     try {
       const result=await call('checkUpdate')
-      update=result
-      badge(update.host.isNewer)
-    } catch(e) {update={host:{error:e.message}};badge(false)}
-    finally {checking=false;paint()}
+      applyUpdateSnapshot(result)
+    } catch(e) {
+      update={host:{...(update.host||{}),status:'error',error:e.message}}
+      hasUpdate=false
+    } finally {
+      checking=false
+      syncUpdateViews()
+    }
   }
-  async function openUpdates() {
+  async function openUpdates(inSettings=false) {
     if(!isWin()) {await flush();await call('updates');return}
-    settings('updates')
-    if(!update.checkedAt || update.host?.error || Date.now()-update.checkedAt>900000) await checkUpdate()
+    if(inSettings || inPanel()) {
+      settings('updates')
+    } else {
+      menu(false)
+      if(updatePopOpen) { closeUpdatePop(); return }
+      feedback='';serviceError=''
+      updatePopOpen=true
+      updatePop.hidden=false
+      syncUpdateViews(true)
+    }
+    if(!isUpdateDownloading() && !isUpdateDownloaded() && (!update.checkedAt || update.host?.error || Date.now()-update.checkedAt>900000)) {
+      await checkUpdate()
+    }
   }
-  async function installUpdate() {
-    if(checking || installing || syncBusy || !update.host?.isNewer) return
-    installing=true
+  async function startLaunchUpdate() {
+    if(launching || !update.host?.isNewer || update.host.status!=='downloaded') return
+    if(syncBusy) { toast('正在同步云端数据，请稍后再重启安装'); return }
+    launching=true
     feedback=serviceError=''
-    update.host.phase=undefined
-    update.host.received=0
-    let timer
+    syncUpdateViews()
+    if(inPanel()) for(const el of panel.querySelectorAll('button')) el.disabled=true
     try {
       await flush()
-      settings('updates',true)
-      timer=setInterval(async()=>{
-        const progress=await call('updateState').catch(()=>null)
-        if(installing && progress?.host?.status==='downloading') { update=progress;refreshPanel() }
-      },350)
-      const download=!!update.host.assetUrl
-      update=await call('installUpdate',{version:update.host.latestVersion})
-      if(download && update.host.status==='idle' && !update.host.error) feedback='已取消下载'
-    } catch(e) {update.host.error=e.message}
-    finally {clearInterval(timer);installing=false;refreshPanel()}
+      const result=await call('launchUpdate',{version:update.host.latestVersion})
+      if(result) applyUpdateSnapshot(result)
+    } catch(e) {
+      update.host={...(update.host||{}),status:'error',phase:undefined,error:e.message}
+    } finally {
+      launching=false
+      syncUpdateViews(true)
+      if(inPanel()) for(const el of panel.querySelectorAll('button')) el.disabled=false
+    }
+  }
+  async function installUpdate() {
+    if(checking || launching || isUpdateDownloading() || !update.host?.isNewer) return
+    if(isUpdateDownloaded()) { await startLaunchUpdate(); return }
+    feedback=serviceError=''
+    cancellingDownload=false
+    const version=update.host.latestVersion
+    const hasAsset=!!update.host.assetUrl
+    try {
+      const result=await call('downloadUpdate',{version})
+      if(result) applyUpdateSnapshot(result)
+      if(hasAsset && update.host?.status==='idle' && !update.host?.error) {
+        feedback='已取消下载'
+        syncUpdateViews()
+        return
+      }
+      if(update.host?.status==='downloaded') {
+        const watching=updatePopOpen || (inPanel() && section==='updates')
+        if(watching) {
+          await startLaunchUpdate()
+        } else {
+          toast('v'+version+' 已下载并校验完成',()=>run(startLaunchUpdate),'重启安装')
+        }
+      }
+    } catch(e) {
+      update.host={...(update.host||{}),status:'error',phase:undefined,error:e.message}
+    } finally {
+      cancellingDownload=false
+      syncUpdateViews()
+    }
   }
   async function paintWindow() {
     const state=await call('window',{action:'state'})
@@ -1037,7 +1305,7 @@
     if(activeScope('todos') || activeScope('notes')) syncTimer=setTimeout(()=>run(()=>sync(false)),ms)
   }
   async function sync(manual,only) {
-    if(syncBusy || frozen || reading || installing || serviceBusy || nativeEdit) {
+    if(syncBusy || frozen || reading || launching || serviceBusy || nativeEdit) {
       if(!manual) scheduleSync(3500)
       return
     }
@@ -1287,7 +1555,7 @@
     } finally {serviceBusy='';refreshPanel()}
   }
   async function shareLocal(scope) {
-    if(syncBusy || serviceBusy || reading || frozen || installing) return
+    if(syncBusy || serviceBusy || reading || frozen || launching) return
     serviceBusy='share'
     serviceError=feedback=''
     refreshPanel()
@@ -1336,13 +1604,20 @@
       case 'permission': await call('alarmSettings');return
       case 'leaveSettings': leaveSettings();return
       case 'settings': settings(); return
-      case 'panel': if(value==='updates') await openUpdates();else settings(value);return
-      case 'updates': await openUpdates();return
+      case 'panel': if(value==='updates') await openUpdates(true);else settings(value);return
+      case 'updates': await openUpdates(false);return
+      case 'closeUpdatePop': closeUpdatePop();return
       case 'checkUpdate': await checkUpdate();return
       case 'saveRepo': await configure({updateRepo:$('repo').value.trim()});return
       case 'defaultRepo': await configure({updateRepo:'haaharden/toolbox-desktop'});return
-      case 'cancelDownload': await call('cancelDownload');return
+      case 'cancelDownload':
+        if(cancellingDownload || !isUpdateDownloading()) return
+        cancellingDownload=true
+        syncUpdateViews()
+        await call('cancelDownload')
+        return
       case 'installUpdate': await installUpdate();return
+      case 'launchUpdate': await startLaunchUpdate();return
       case 'openData': await call('openData');return
       case 'disconnect': ask('断开 Google Drive？','停止本机同步，保留本机内容和云端文件。','logout','断开连接');return
       case 'sync': await sync(true);return
@@ -1724,19 +1999,21 @@
       $('window-tools').hidden=false
       run(paintWindow)
       window.addEventListener('toolbox-window',()=>run(paintWindow))
+      window.addEventListener('toolbox-update',e=>applyUpdateSnapshot(e.detail))
         }
     document.addEventListener('click',e=>{
       const b=e.target.closest('[data-act]')
       if(!e.target.closest('#brand,#switch') && !$('switch').hidden) menu(false)
-      if(frozen || !b || (installing && b.dataset.act!=='cancelDownload') || b.disabled || e.target.closest('.editor-host,[contenteditable]')) return
+      if(updatePopOpen && !launching && !e.target.closest('#update-pop,#updates')) closeUpdatePop()
+      if(frozen || !b || launching || b.disabled || e.target.closest('.editor-host,[contenteditable]')) return
       run(()=>action(b.dataset.act,b.dataset.value,b))
     })
     dialog.addEventListener('close',()=>{if(!dialog.open) restoreDraft=null})
     dialog.addEventListener('cancel',e=>{
-      if(installing) e.preventDefault()
+      if(launching) e.preventDefault()
     })
     dialog.addEventListener('click',e=>{
-      if(e.target!==dialog || installing) return
+      if(e.target!==dialog || launching) return
       const r=dialog.getBoundingClientRect()
       if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close()
     })
@@ -1837,7 +2114,8 @@
       }
       const editing=document.querySelector('.te-dialog[open]')
       if(editing) editing.close()
-      else if(installing) return true
+      else if(launching) return true
+      else if(updatePopOpen) closeUpdatePop()
       else if(dialog.open) dialog.close()
       else if(inPanel() && section && mobile.matches) settings('')
       else if(inPanel()) leaveSettings()
