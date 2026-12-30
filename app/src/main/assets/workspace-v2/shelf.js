@@ -8,6 +8,7 @@ globalThis.ToolboxShelf=function(ctx) {
   const prefs=()=>state().prefs
   const marked=new Set(), expanded=new Set()
   let idx, multi=false, anchor, menuKeys=[], opener, editKey, pending, drag, press, suppress=0
+  let railMode='tree', activeTag=''
   const index=()=>idx??=N.index(state())
   const invalidate=()=>{idx=null}
   const stars=()=>Array.isArray(prefs().favorites)?prefs().favorites:[]
@@ -86,6 +87,20 @@ globalThis.ToolboxShelf=function(ctx) {
         }
         out.push('</section>')
       }
+    } else if(railMode==='tags' && !q) {
+      const kIdx=ctx.knowledge?.()
+      const tagList=kIdx?.sortedTags||[]
+      if(activeTag) {
+        const list=(kIdx?.tags.get(activeTag)||[]).slice().sort((a,b)=>b.updated-a.updated)
+        count=list.length
+        out.push('<button type="button" class="tag-chip-row active" data-lib="clearTag"><span>← #' + esc(activeTag) + '</span><small>' + list.length + ' 篇</small></button>')
+        for(const r of list) out.push(item(r,true))
+      } else {
+        count=tagList.length
+        for(const [tag,notes] of tagList) {
+          out.push('<button type="button" class="tag-chip-row" data-lib="pickTag" data-tag="' + esc(tag) + '"><span>#' + esc(tag) + '</span><small>' + notes.length + '</small></button>')
+        }
+      }
     } else if(q) {
       const rows=lib.folders.concat(lib.documents).filter(r=>match(r,q)).sort((a,b)=>
         Number(name(b).toLowerCase().includes(q))-Number(name(a).toLowerCase().includes(q))||b.updated-a.updated)
@@ -119,17 +134,23 @@ globalThis.ToolboxShelf=function(ctx) {
     query.placeholder=bin?'搜索回收站':'搜索全部笔记'
     query.setAttribute('aria-label',query.placeholder)
     $('searchbox').classList.toggle('filled',!!q)
-    $('libraryTitle').textContent=q?(bin?'回收站搜索':'搜索结果')+' · '+count:bin?'回收站':'文件夹'
+    const railTabs=$('rail-tabs')
+    if(railTabs) {
+      railTabs.hidden=bin
+      railTabs.querySelector('[data-lib=railTree]')?.setAttribute('aria-pressed',String(railMode==='tree'))
+      railTabs.querySelector('[data-lib=railTags]')?.setAttribute('aria-pressed',String(railMode==='tags'))
+    }
+    $('libraryTitle').textContent=q?(bin?'回收站搜索':'搜索结果')+' · '+count:bin?'回收站':railMode==='tags'?(activeTag?'#'+activeTag+' · '+count:'标签 · '+count):'文件夹'
     $('returnTree').textContent=q && bin?'清除搜索':'返回目录'
-    $('returnTree').hidden=!q&&!bin
+    $('returnTree').hidden=!q&&!bin&&railMode==='tree'
     $('trash').classList.toggle('current',bin)
-    $('multiple').hidden=bin||multi
-    $('rail').querySelector('[data-act=folder]').hidden=bin
+    $('multiple').hidden=bin||multi||railMode==='tags'
+    $('rail').querySelector('[data-act=folder]').hidden=bin||railMode==='tags'
     $('rail').querySelector('[data-act=new]').title='新建笔记 · '+(bin?'未归档':lib.path(ctx.destination())||'未归档')+' (Ctrl+N)'
     const bar=$('batch-bar')
     bar.hidden=!multi
     if(multi) bar.innerHTML='<span class="fill">已选 '+marked.size+' 项</span>'+tool('move','folder','移动所选')+tool('remove','trash','移至回收站','danger')+tool('done','','完成')
-    tree.innerHTML=out.join('')||'<div class="quiet">'+(q?'没有匹配的内容':bin?'回收站为空':'还没有笔记')+'</div>'
+    tree.innerHTML=out.join('')||'<div class="quiet">'+(q?'没有匹配的内容':bin?'回收站为空':railMode==='tags'?'暂无标签，在正文中输入 #标签 即可归类':'还没有笔记')+'</div>'
     tree.scrollTop=scroll
   }
   function match(r,q) {
@@ -298,6 +319,10 @@ globalThis.ToolboxShelf=function(ctx) {
     const cmd=b.dataset.lib, inMenu=menu.contains(b)
     const list=inMenu?menuKeys:selected(), k=list[0]
     hide()
+    if(cmd==='railTree') {railMode='tree';activeTag='';render();return}
+    if(cmd==='railTags') {clear();railMode='tags';activeTag='';render();return}
+    if(cmd==='pickTag') {railMode='tags';activeTag=b.dataset.tag||'';render();return}
+    if(cmd==='clearTag') {activeTag='';render();return}
     if(cmd==='mark') return toggle(b.closest('[data-key]').dataset.key)
     if(cmd==='menu') return show(b.closest('[data-key]').dataset.key,b)
     if(cmd==='done') {clear();render();return}
@@ -355,8 +380,9 @@ globalThis.ToolboxShelf=function(ctx) {
       } else if(key==='Enter'||key===' ') return false
       return true
     }
-    if(mod&&e.shiftKey&&key.toLowerCase()==='f') {ctx.rail(true);query.focus();query.select();return true}
-    if(mod&&key.toLowerCase()==='p') {ctx.rail(true);query.focus();query.select();return true}
+    if(mod&&e.shiftKey&&key.toLowerCase()==='f') {ctx.rail(true);railMode='tree';render();query.focus();query.select();return true}
+    if(mod&&!e.shiftKey&&(key.toLowerCase()==='p'||key.toLowerCase()==='o')) {ctx.openPalette?.('');return true}
+    if(mod&&e.shiftKey&&key.toLowerCase()==='p') {ctx.openPalette?.('> ');return true}
     if(e.target===query && (key==='ArrowDown'||key==='Enter')) {
       const first=tree.querySelector('.doc,.nav,.group-name')
       if(key==='Enter') first?.click();else first?.focus()
@@ -481,10 +507,14 @@ globalThis.ToolboxShelf=function(ctx) {
     }
   }
   function reset(){
-    clear();hide();invalidate();expanded.clear();editKey=null;pending=null
+    clear();hide();invalidate();expanded.clear();editKey=null;pending=null;railMode='tree';activeTag=''
     $('notes').style.removeProperty('--rail')
     if(Number.isFinite(prefs().railWidth)&&!mobile.matches)resize(prefs().railWidth)
   }
-  return {reset,index,invalidate,clear,render,focus,hide,keyboard,back,update,askRemove,restore,moveDialog,
+  function showTag(tag) {
+    clear();query.value='';railMode='tags';activeTag=tag||'';ctx.rail(true);render()
+  }
+  return {reset,index,invalidate,clear,render,focus,hide,keyboard,back,update,askRemove,restore,moveDialog,showTag,
+    setTreeMode:()=>{railMode='tree';activeTag=''},
     busy:()=>!!editKey||!menu.hidden||!!drag||multi}
 }

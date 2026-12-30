@@ -18,6 +18,9 @@ private val legacyDocuments = listOf(
 )
 private val articleImage = Regex("""articles/([0-9a-f]{64})\.(jpeg|jpg|webp|gif|png)""")
 private val mealImage = Regex("""meals/images/[a-zA-Z0-9_-]+\.jpg""")
+private const val LOCAL_BLOB_MIN_LENGTH = 16384
+private val inlineDataImage = Regex("""data:image/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*""", RegexOption.IGNORE_CASE)
+private val localBlobRef = Regex("""toolbox-local-blob://(b-[0-9a-f]{64})""")
 
 /**
  * No repository from v1 is instantiated. The v2 subtree is included in the transactional
@@ -28,6 +31,8 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
     // Resolve only the OS-provided parent. The legacy tree itself must never be a link.
     private val legacyRoot = File(files.canonicalFile, "phone-todo-data")
     private val state = File(legacyRoot, "workspace-v2/state.json")
+    private val blobsDir = File(legacyRoot, "workspace-v2/blobs")
+    private val knownBlobs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun regular(file: File): Boolean {
         check(!Files.isSymbolicLink(file.toPath()))
         if (!file.exists()) return false
@@ -37,12 +42,64 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     @Volatile private var choice: JsonObject? = null
 
+    private fun dehydrateBlobs(text: String): String {
+        if (!text.contains("data:image/")) return text
+        val pending = linkedMapOf<String, ByteArray>()
+        var changed = false
+        val compact = inlineDataImage.replace(text) { m ->
+            val uri = m.value
+            if (uri.length < LOCAL_BLOB_MIN_LENGTH) uri
+            else {
+                val bytes = uri.toByteArray(Charsets.UTF_8)
+                val key = "b-" + cloudHash(bytes)
+                if (key !in knownBlobs) pending[key] = bytes
+                changed = true
+                "toolbox-local-blob://$key"
+            }
+        }
+        if (!changed) return text
+        if (pending.isNotEmpty()) {
+            blobsDir.mkdirs()
+            for ((key, bytes) in pending) {
+                val file = File(blobsDir, key)
+                if (!regular(file) || cloudHash(file.readBytes()) != key.substring(2)) {
+                    val stage = Files.createTempFile(blobsDir.toPath(), ".blob-", ".tmp")
+                    try {
+                        stage.toFile().outputStream().use { it.write(bytes); it.fd.sync() }
+                        Files.move(stage, file.toPath(), ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    } finally { Files.deleteIfExists(stage) }
+                }
+                knownBlobs.add(key)
+            }
+        }
+        return compact
+    }
+
+    private fun rehydrateBlobs(text: String): String {
+        if (!text.contains("toolbox-local-blob://b-")) return text
+        val cache = hashMapOf<String, String>()
+        return localBlobRef.replace(text) { m ->
+            val key = m.groupValues[1]
+            cache.getOrPut(key) {
+                val file = File(blobsDir, key)
+                check(regular(file))
+                val bytes = file.readBytes()
+                check(cloudHash(bytes) == key.substring(2))
+                val uri = bytes.decodeToString(throwOnInvalidSequence = true)
+                check(inlineDataImage.matches(uri))
+                knownBlobs.add(key)
+                uri
+            }
+        }
+    }
+
     private fun readWorkspace(): Pair<String, JsonObject>? {
         if (!regular(state)) {
             choice = null
             return null
         }
-        val text = state.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val rawText = state.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val text = rehydrateBlobs(rawText)
         val data = Json.parseToJsonElement(text).jsonObject.checkedWorkspace()
         choice = data["cloud"] as? JsonObject
         return text to data
@@ -78,13 +135,14 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         val migration = value["migration"] as? JsonObject
         val manifest = migration?.get("manifest") as? JsonArray
         val verifyImport = !reported && !manifest.isNullOrEmpty() && migration?.get("reviewed") == JsonPrimitive(true)
+        val compact = dehydrateBlobs(text)
         state.parentFile!!.mkdirs()
         val draft = Files.createTempFile(state.parentFile!!.toPath(), "workspace-", ".new")
         try {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             draft.toFile().outputStream().use { output ->
                 val writer = java.security.DigestOutputStream(output, digest).bufferedWriter()
-                writer.write(text)
+                writer.write(compact)
                 writer.flush()
                 output.fd.sync()
             }

@@ -4,17 +4,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
   <title>Toolbox</title>
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="editor.css">
   <link rel="stylesheet" href="pickers.css">
   <link rel="stylesheet" href="polish.css">
   <link rel="stylesheet" href="notebook.css">
+  <link rel="stylesheet" href="workbench.css">
   <script src="./android.js"></script>
   <script defer src="model.js"></script>
   <script defer src="migration.js"></script>
   <script defer src="editor.js"></script>
+  <script defer src="knowledge.js"></script>
+  <script defer src="workbench.js"></script>
   <script defer src="pickers.js"></script>
   <script defer src="notebook.js"></script>
   <script defer src="shelf.js"></script>
@@ -74,6 +77,10 @@
         <button data-act="new" data-icon="write" aria-label="新建笔记" title="新建笔记"></button>
       </div>
       <label id="searchbox"><span data-icon="search"></span><input type="search" id="query" aria-label="搜索全部笔记" placeholder="搜索全部笔记" autocomplete="off"><kbd>Ctrl ⇧ F</kbd></label>
+      <div id="rail-tabs" role="group" aria-label="目录与标签视图">
+        <button type="button" data-lib="railTree" aria-pressed="true">目录</button>
+        <button type="button" data-lib="railTags" aria-pressed="false">标签</button>
+      </div>
       <div class="row caption"><span id="libraryTitle">文件夹</span><div class="fill"></div>
         <button id="returnTree" data-act="all" hidden>返回目录</button>
         <button data-lib="multi" id="multiple">多选</button>
@@ -84,20 +91,38 @@
       <button id="trash" data-act="trash" class="nav"><span data-icon="trash"></span>回收站</button>
     </aside>
     <div id="rail-grip" role="separator" aria-label="调整目录宽度" aria-orientation="vertical" tabindex="0"></div>
-    <section id="desk">
-      <div id="trail" class="row"></div>
-      <div id="find-bar" hidden class="row" role="search" aria-label="文内查找">
-        <input id="find-text" aria-label="在本文中查找" placeholder="在本文中查找" autocomplete="off">
-        <span role="status" id="find-count"></span>
-        <button data-act="findPrev" data-icon="up" title="上一处 (Shift+Enter)" aria-label="上一处"></button>
-        <button data-act="findNext" data-icon="down" title="下一处 (Enter)" aria-label="下一处"></button>
-        <button data-act="findClose" data-icon="close" title="关闭查找 (Esc)" aria-label="关闭查找"></button>
+    <section id="workbench" aria-label="笔记工作台">
+      <div id="wb-canvas"><article id="page"></article></div>
+      <div id="mobile-format-bar" role="toolbar" aria-label="快捷排版">
+        <button type="button" data-mtool="h1">H1</button>
+        <button type="button" data-mtool="h2">H2</button>
+        <button type="button" data-mtool="bold">B</button>
+        <button type="button" data-mtool="italic">I</button>
+        <button type="button" data-mtool="highlight">高亮</button>
+        <button type="button" data-mtool="insertUnorderedList">列表</button>
+        <button type="button" data-mtool="taskList">清单</button>
+        <button type="button" data-mtool="image">图片</button>
+        <button type="button" data-mtool="pre">代码</button>
+        <button type="button" data-mtool="callout">提示</button>
+        <button type="button" data-mtool="table">表格</button>
+        <button type="button" data-mtool="undo">撤销</button>
+        <button type="button" data-mtool="redo">重做</button>
       </div>
-      <div class="paper" id="paper"><article id="page"></article></div>
     </section>
+    <div id="right-grip" class="collapsed" role="separator" aria-label="调整右侧栏宽度" aria-orientation="vertical" tabindex="0"></div>
+    <aside id="right-dock" class="collapsed" aria-label="右侧辅助面板">
+      <div class="rd-tabs" role="tablist">
+        <button type="button" role="tab" data-dock-tab="outline" class="active" aria-selected="true">大纲</button>
+        <button type="button" role="tab" data-dock-tab="backlinks" aria-selected="false">反链</button>
+        <button type="button" role="tab" data-dock-tab="todos" aria-selected="false">待办</button>
+        <button type="button" role="tab" data-dock-tab="info" aria-selected="false">信息</button>
+      </div>
+      <div id="rd-body" class="rd-body"></div>
+    </aside>
   </main>
   <div id="shelf-shade" hidden></div>
   <div role="menu" id="shelf-menu" hidden></div>
+  <div role="menu" id="tab-menu" hidden></div>
   <div id="update-pop" class="update-pop" role="dialog" aria-label="应用更新" hidden></div>
   <div id="toast" role="status" hidden></div>
   <dialog id="dialog" aria-labelledby="modal-title"></dialog>

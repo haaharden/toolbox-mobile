@@ -277,10 +277,40 @@ class WorkspaceV2Test {
     @Test fun webViewOnlyServesPackagedAssets() {
         val url = "https://workspace.toolbox.invalid/"
         assertEquals("workspace.js", workspaceAsset(url + "workspace.js"))
+        assertEquals("workbench.js", workspaceAsset(url + "workbench.js"))
+        assertEquals("knowledge.js", workspaceAsset(url + "knowledge.js"))
+        assertEquals("workbench.css", workspaceAsset(url + "workbench.css"))
         assertEquals("index.html", workspaceAsset(url + "index.html"))
         for (u in listOf("https://example.org/workspace.js", "file:///data/data.json",
             url + "../android.js", url + "index.html?debug", url + "notes.json")) {
             assertNull(workspaceAsset(u))
         }
+    }
+
+    @Test fun largeInlineImagesDehydrateToLocalBlobsAndRehydrateTransparently() {
+        val root = temp.newFolder()
+        val storage = WorkspaceStorage(root, temp.newFolder())
+        val bigImage = "data:image/png;base64," + "A".repeat(24000)
+        val payload = buildJsonObject {
+            put("schema", 2)
+            putJsonArray("todos") {}
+            putJsonArray("folders") {}
+            putJsonArray("notes") {
+                addJsonObject {
+                    put("id", "n1")
+                    put("title", "图集")
+                    put("html", "<figure><img src=\"$bigImage\" alt=\"shot\"></figure><figure><img src=\"$bigImage\" alt=\"dup\"></figure>")
+                }
+            }
+        }
+        storage.save(payload)
+        val rawState = File(root, "phone-todo-data/workspace-v2/state.json").readText()
+        assertTrue(rawState.contains("toolbox-local-blob://b-"))
+        assertFalse(rawState.contains("A".repeat(2000)))
+        assertEquals(payload, WorkspaceStorage(root, temp.newFolder()).load())
+
+        val key = Regex("""toolbox-local-blob://(b-[0-9a-f]{64})""").find(rawState)!!.groupValues[1]
+        File(root, "phone-todo-data/workspace-v2/blobs/$key").writeText("corrupt")
+        assertThrows(IllegalStateException::class.java) { WorkspaceStorage(root, temp.newFolder()).load() }
     }
 }

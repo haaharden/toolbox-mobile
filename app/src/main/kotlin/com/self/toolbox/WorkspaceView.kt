@@ -230,7 +230,7 @@ private fun buildWorkspaceView(activity: ToolboxActivity, app: ToolboxApplicatio
                 else runCatching { app.assets.open("workspace-v2/$file") }.getOrNull() ?: return reject()
             val headers = mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
                 "Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-                    "img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                    "img-src data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             return WebResourceResponse(mime, "utf-8", 200, "OK", headers, stream)
         }
     }
