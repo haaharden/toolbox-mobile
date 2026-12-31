@@ -137,7 +137,28 @@ private class WorkspaceBridge(
         }
         "editTask" -> activity.editTask(args)
         "alarmAccess" -> JsonPrimitive(app.alarms.access())
-        "alarmSettings" -> withContext(Dispatchers.Main) { app.alarms.settings(activity); JsonPrimitive(true) }
+        "alarmDiagnostics" -> app.alarms.diagnostics()
+        "alarmSettings" -> withContext(Dispatchers.Main) {
+            app.alarms.settings(activity, args["target"]?.jsonPrimitive?.contentOrNull)
+            JsonPrimitive(true)
+        }
+        "alarmPrefs" -> {
+            args["lockScreenShowTitle"]?.jsonPrimitive?.booleanOrNull?.let { app.alarms.showTitleOnLockScreen = it }
+            args["overlayEnabled"]?.jsonPrimitive?.booleanOrNull?.let { app.alarms.overlayPopupEnabled = it }
+            app.alarms.diagnostics()
+        }
+        "alarmTest" -> {
+            val delayMs = (args["delayMs"]?.jsonPrimitive?.longOrNull ?: 3_000L).coerceIn(500L, 15_000L)
+            app.alarms.scheduleTestAlarm(delayMs)
+            JsonPrimitive(true)
+        }
+        "loadDiskTodos" -> {
+            val disk = app.localIo.async { app.storage.loadCompact() }.await()
+            buildJsonObject {
+                put("generation", JsonPrimitive(app.storage.currentGeneration()))
+                put("todos", disk?.get("todos") ?: JsonArray(emptyList()))
+            }
+        }
         "startupError" -> withContext(Dispatchers.Main) { activity.presentWorkspace(view); JsonPrimitive(true) }
         "ready" -> {
             withContext(Dispatchers.Main) { activity.presentWorkspace(view); activity.sendBadge() }

@@ -88,6 +88,8 @@ kbd { font:12px var(--sans); color:var(--muted) }
 .task { position:relative; display:flex; align-items:flex-start; padding:5px 11px 5px calc(15px + var(--indent)*17px); min-height:46px }
 .task+.task:before { content:""; position:absolute; left:54px; right:16px; height:1px; top:0; background:var(--rule) }
 .task:focus-within { background:var(--hover); box-shadow:inset 3px 0 var(--accent) }
+.task.task-flash { background:var(--tint); box-shadow:inset 3px 0 var(--accent); transition:background-color .4s ease }
+.pref-ok { color:var(--check, #2b8a5c); display:inline-flex; align-items:center }
 .task textarea { resize:none; overflow:hidden; margin:6px 6px 6px 3px; height:24px; overflow-wrap:anywhere; font-size:14px }
 .task button { width:36px; height:36px; color:var(--muted); padding:0; flex:none }
 .task [data-act=toggle] { color:var(--check) }

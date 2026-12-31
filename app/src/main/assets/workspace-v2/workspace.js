@@ -157,14 +157,16 @@
     $('alarmTime').value=next.time
     customTime=false
   }
+  let alarmDiag=null
   function updateAccess() {
     if(!window.NativeWorkspace) return
-    call('alarmAccess').then(value=>{
-      access=value || ''
+    call('alarmDiagnostics').catch(()=>call('alarmAccess').then(summary=>({summary}))).then(diag=>{
+      alarmDiag=diag && typeof diag==='object' ? diag : {summary:diag||''}
+      access=alarmDiag.summary || ''
       const btn=$('permission')
       const messages={
         notifications:'开启通知，接收待办提醒', ordinary:'开启「待办提醒」通知', exact:'允许闹钟和提醒，避免延迟',
-        strong:'开启强提醒渠道的声音和弹出通知', fullscreen:'允许全屏通知，锁屏时显示闹钟',
+        strong:'开启强提醒顶部横幅通知', fullscreen:'允许全屏通知，锁屏时直接显示闹钟',
         volume:'闹钟音量为零，点此调高音量'
       }
       btn.textContent=messages[access]||''
@@ -1059,8 +1061,22 @@
       '<h3>启动与快捷键</h3><div class="pref-list">'+toggle('auto','开机自启','登录 Windows 后启动 Toolbox',prefs.startOnLogin,!!serviceBusy)+
       item('全局唤起',prefs.registered===false?'快捷键已被占用，请重新设置':'点击右侧后按下新的组合键','<button id="shortcut" class="secondary" aria-label="录制唤起快捷键">'+esc(prefs.accelerator||'设置快捷键')+'</button>')+
       item('全屏','切换窗口与全屏模式','<kbd>F11</kbd>')+'</div>':
-      '<h3>待办提醒</h3><div class="pref-list">'+item('通知与闹钟',$('permission').textContent|| (access==='ready'?'已允许通知、准时提醒和锁屏全屏提醒':'正在检查权限'),access==='ready'?icon('tick'):command('permission','去设置'))+
-      item('闹钟强提醒','编辑待办时选择「强提醒」。到点按闹钟音量响铃，最多 1 分钟。关闭全屏通知后仍可在通知栏停止或推迟。','')+'</div>')
+      (() => {
+        const d=alarmDiag||{}
+        const readyTag='<span class="pref-ok">'+icon('tick',15)+'</span>'
+        const checkBtn=(ok,target,label='去开启')=>ok?readyTag:'<button data-act="alarmSettingTarget" data-value="'+target+'" class="secondary">'+label+'</button>'
+        return '<h3>闹钟强提醒与直达权限</h3><div class="pref-list">'+
+          item('通知与精确闹钟',d.notifications===false?'未开启通知权限':d.exact===false?'未开启精确闹钟权限，可能延迟响铃':'已允许通知和准时响铃',checkBtn(d.notifications!==false && d.exact!==false,d.notifications===false?'notifications':'exact'))+
+          item('强提醒顶部横幅',d.strong===false?'渠道优先级不足，亮屏可能不弹横幅':'已开启高优先级横幅，亮屏可直接点「完成」',checkBtn(d.strong!==false,'strong'))+
+          item('锁屏全屏闹钟',d.fullscreen===false?'Android 14+ 需授权全屏通知才能在锁屏直弹':'熄屏/锁屏到点自动亮屏弹出闹钟',checkBtn(d.fullscreen!==false,'fullscreen'))+
+          (d.overlayGranted
+            ? toggle('alarmOverlay','亮屏悬浮闹钟卡','刷其他 App 时顶部直接悬浮卡片，免下拉通知栏一键完成',d.overlayEnabled!==false,false)
+            : item('亮屏悬浮闹钟卡（推荐）','授权悬浮窗后，亮屏刷其他 App 直接顶部弹窗，彻底告别下拉通知栏',checkBtn(false,'overlay','去授权')))+
+          item('闹钟音量',d.volumeOk===false?'当前闹钟音量为 0，响铃将无声':'当前闹钟音量 '+(d.alarmVolume??'正常'),checkBtn(d.volumeOk!==false,'volume','去调高'))+
+          toggle('lockScreenTitle','锁屏直接显示待办标题','默认开启，锁屏响铃即可看清任务并一步完成；关闭则隐藏正文',d.lockScreenShowTitle!==false,false)+
+          item('试响自测','3 秒后触发一次演示强提醒（不会改动真实待办），可锁屏或切桌面测试弹出效果',command('alarmTest','3 秒后试响'))+
+          '</div>'
+      })())
   }
   function cloudPage() {
     if(!host.account) return '<div class="feature">'+icon('cloud',32)+'<h3>Google Drive</h3><p>连接后可单独选择同步待办或笔记。关闭同步不会移除已有的云端副本。</p>'+
@@ -1746,6 +1762,11 @@
       case 'todos': case 'notes': switchMode(act); return
       case 'fullscreen': case 'minimize': case 'maximize': case 'close': await call('window',{action:act}); return
       case 'permission': await call('alarmSettings');return
+      case 'alarmSettingTarget': await call('alarmSettings',{target:value});return
+      case 'alarmTest':
+        await call('alarmTest',{delayMs:3000})
+        toast('3 秒后将试响强提醒，可锁屏或切桌面验证弹出效果')
+        return
       case 'leaveSettings': leaveSettings();return
       case 'settings': settings(); return
       case 'panel': if(value==='updates') await openUpdates(true);else settings(value);return
@@ -2198,6 +2219,16 @@
       const key=e.target.dataset.option
       if(!key) return
       if(key==='auto') {await configure({startOnLogin:e.target.checked});return}
+      if(key==='lockScreenTitle') {
+        alarmDiag=await call('alarmPrefs',{lockScreenShowTitle:e.target.checked})
+        if(inPanel() && section==='general') settings('general',true)
+        return
+      }
+      if(key==='alarmOverlay') {
+        alarmDiag=await call('alarmPrefs',{overlayEnabled:e.target.checked})
+        if(inPanel() && section==='general') settings('general',true)
+        return
+      }
       if(key.startsWith('v1-')) {
         dialog.querySelector('[data-act=readCloud]').disabled=!dialog.querySelector('input:checked')
         return
@@ -2313,7 +2344,65 @@
         renderTasks()
       }
     }
-    window.addEventListener('toolbox-resumed',refreshDay)
+    let externalSyncing=false
+    window.toolboxExternalSync=()=>{
+      if(!isAndroid() || !db || frozen || externalSyncing) return
+      externalSyncing=true
+      call('loadDiskTodos').then(disk=>{
+        if(!disk || !Array.isArray(disk.todos)) return
+        const map=new Map(db.todos.map(r=>[r.id,r]))
+        let changed=false
+        for(const raw of disk.todos) {
+          if(!raw?.id) continue
+          const mine=map.get(raw.id)
+          if(!mine) {
+            map.set(raw.id,{...raw,local:raw.local===true})
+            changed=true
+          } else {
+            const merged=M.resolve('todos',mine,raw)
+            if(mine.local) merged.local=true
+            if(JSON.stringify(merged)!==JSON.stringify(mine)) {
+              map.set(raw.id,merged)
+              changed=true
+            }
+          }
+        }
+        if(changed) {
+          db.todos=[...map.values()]
+          delete db.cloud.todosVerifiedAt
+          renderTasks()
+          workbench?.refreshAllTodosViews?.()
+          scheduleSync(800)
+        }
+      }).catch(()=>{}).finally(()=>{externalSyncing=false})
+    }
+    window.toolboxOpenTodo=id=>{
+      if(!db || !id) return
+      if(inPanel()) leaveSettings()
+      if(mode!=='todos') switchMode('todos')
+      const task=db.todos.find(t=>t.id===id && !t.deleted)
+      if(!task) return
+      const curDay=task.cycle && !task.done ? M.occurrence(task,today()) : task.day
+      if(task.done) {
+        const details=$('completed')
+        if(details) details.open=true
+      }
+      if(task.done || !curDay || curDay>today()) db.prefs.range='all'
+      renderTasks()
+      requestAnimationFrame(()=>{
+        const row=document.querySelector('.task[data-key="'+CSS.escape(id)+'"]')
+        if(!row) return
+        row.scrollIntoView({behavior:'smooth',block:'center'})
+        row.classList.remove('task-flash')
+        void row.offsetWidth
+        row.classList.add('task-flash')
+        setTimeout(()=>row.classList.remove('task-flash'),2400)
+      })
+    }
+    window.addEventListener('toolbox-resumed',()=>{
+      refreshDay()
+      if(isAndroid()) window.toolboxExternalSync?.()
+    })
     setInterval(refreshDay,60000)
     window.addEventListener('toolbox-pausing',savePosition)
     document.addEventListener('visibilitychange',()=>{if(document.hidden) savePosition(); else scheduleSync(1000)})

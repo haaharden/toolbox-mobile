@@ -35,6 +35,8 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
     private val state = File(legacyRoot, "workspace-v2/state.json")
     private val blobsDir = File(legacyRoot, "workspace-v2/blobs")
     private val knownBlobs = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val generation = java.util.concurrent.atomic.AtomicLong(1L)
+    fun currentGeneration(): Long = generation.get()
     private fun regular(file: File): Boolean {
         check(!Files.isSymbolicLink(file.toPath()))
         if (!file.exists()) return false
@@ -131,6 +133,18 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     fun load(): JsonObject? = readWorkspace()?.second
 
+    // Fast compact read without rehydrating inline note photo blobs (ideal for background alarm updates).
+    fun loadCompact(): JsonObject? {
+        if (!regular(state)) {
+            choice = null
+            return null
+        }
+        val rawText = state.readBytes().decodeToString(throwOnInvalidSequence = true)
+        val data = Json.parseToJsonElement(rawText).jsonObject.checkedWorkspace()
+        choice = data["cloud"] as? JsonObject
+        return data
+    }
+
     // Forward the validated UTF-8 document without serializing the images a second time.
     fun loadForPage(onLoaded: (JsonObject) -> Unit): String {
         val (text, data) = readWorkspace() ?: return "null"
@@ -192,6 +206,7 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
             }
             Files.move(draft, state.toPath(), ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             if (verifyImport) check(state.sha256() == digest.digest().joinToString("") { "%02x".format(it) })
+            generation.incrementAndGet()
         } finally { Files.deleteIfExists(draft) }
         choice = value["cloud"] as? JsonObject
         if (!verifyImport) return null

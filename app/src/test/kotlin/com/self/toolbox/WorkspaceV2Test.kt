@@ -44,7 +44,7 @@ class WorkspaceV2Test {
         val rows = listOf(active, active.replace("false", "true"), active.replace("08:10", "25:00"),
             active.replace("08:10", ""), active.replace("2027-01-01", "2027-02-29"))
         val doc = buildJsonObject { put("todos", JsonArray(rows.map { wire.parseToJsonElement(it) })) }
-        assertEquals(listOf(DueTodo("t","test",java.time.Instant.parse("2027-01-01T00:10:00Z").toEpochMilli())),
+        assertEquals(listOf(DueTodo("t","test",java.time.Instant.parse("2027-01-01T00:10:00Z").toEpochMilli(), clockText = "08:10")),
             dueTodos(doc, java.time.ZoneId.of("Asia/Shanghai")))
     }
 

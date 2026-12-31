@@ -24,16 +24,37 @@ internal fun Context.inCall() = getSystemService(AudioManager::class.java).mode 
 internal data class RingBatch(val token: String, val tasks: List<DueTodo>) {
     val title get() = if (tasks.size == 1) "闹钟强提醒" else "闹钟强提醒 · ${tasks.size} 项待办"
 
+    val primaryCompleteLabel: String
+        get() {
+            val single = tasks.singleOrNull()
+            if (single == null) return "✓ 全部完成 (${tasks.size})"
+            return if (single.recurring && !single.nextLabel.isNullOrBlank()) {
+                "✓ 完成并排到 ${single.nextLabel}"
+            } else {
+                "✓ 完成任务"
+            }
+        }
+
     fun retainScheduled(tasks: List<DueTodo>): RingBatch? {
         val current = tasks.filter { it.strong }.associateBy { it.id to it.at }
-        val remaining = this.tasks.mapNotNull { current[it.id to it.at] }
+        val remaining = this.tasks.mapNotNull { item ->
+            if (item.isTest) item else current[item.id to item.at]
+        }
         return if (remaining.isEmpty()) null else copy(tasks = remaining)
     }
 
-    fun action(context: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
-        context, 0, Intent(context, TodoAlarmReceiver::class.java).setAction(action).setData(Uri.parse(token)),
-        PendingIntent.FLAG_IMMUTABLE,
-    )
+    fun action(context: Context, action: String, todoId: String? = null): PendingIntent {
+        val reqCode = when (action) {
+            COMPLETE_RING -> if (todoId == null) 1 else (todoId.hashCode() and 0x7fff) + 10
+            SNOOZE_RING -> 2
+            else -> 3
+        }
+        val intent = Intent(context, TodoAlarmReceiver::class.java)
+            .setAction(action)
+            .setData(Uri.parse(token))
+            .apply { if (todoId != null) putExtra(EXTRA_TODO_ID, todoId) }
+        return PendingIntent.getBroadcast(context, reqCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
 }
 
 // Never send todo text through a system intent. Stale buttons (including a previous
@@ -59,6 +80,12 @@ internal class RingingSession(private val app: ToolboxApplication) {
         return batch
     }
 
+    @Synchronized fun removeIds(ids: Set<String>) {
+        val cur = value ?: return
+        val remaining = cur.tasks.filterNot { it.id in ids }
+        active.value = if (remaining.isEmpty()) null else cur.copy(tasks = remaining)
+    }
+
     @Synchronized fun reconcile(tasks: List<DueTodo>) {
         active.value = value?.retainScheduled(tasks)
     }
@@ -69,11 +96,13 @@ class StrongAlarmService : Service() {
     private val app get() = application as ToolboxApplication
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watcher: Job? = null
+    private var fgWatcher: Job? = null
     private var timeout: Job? = null
     private var current: RingBatch? = null
     private var lock: PowerManager.WakeLock? = null
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
+    private var overlay: StrongAlarmOverlay? = null
 
     override fun onBind(intent: Intent?) = null
 
@@ -84,19 +113,26 @@ class StrongAlarmService : Service() {
             return START_NOT_STICKY
         }
         watcher?.cancel()
+        fgWatcher?.cancel()
         current = batch
         try {
-            startForeground(RING_ID, notification(batch))
+            startForeground(RING_ID, notification(batch, isUpdate = false))
             if (inCall() || app.recovery.maintenance) {
                 finishRing(missed = true)
                 return START_NOT_STICKY
             }
             startAudio()
+            showOverlayIfEligible(batch)
             timeout?.cancel()
             timeout = scope.launch {
                 val end = SystemClock.elapsedRealtime() + RING_MS
                 while (!inCall() && SystemClock.elapsedRealtime() < end) delay(500)
                 finishRing(missed = true)
+            }
+            fgWatcher = scope.launch {
+                app.foregroundFlow.collect {
+                    current?.let { showOverlayIfEligible(it) }
+                }
             }
             watcher = scope.launch {
                 app.ringing.state.collect { live ->
@@ -105,7 +141,8 @@ class StrongAlarmService : Service() {
                         live.token != batch.token -> Unit // next start command owns this batch
                         live != current -> {
                             current = live
-                            runCatching { startForeground(RING_ID, notification(live)) }
+                            runCatching { startForeground(RING_ID, notification(live, isUpdate = true)) }
+                            showOverlayIfEligible(live)
                         }
                     }
                 }
@@ -116,24 +153,58 @@ class StrongAlarmService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun notification(batch: RingBatch): Notification {
+    private fun showOverlayIfEligible(batch: RingBatch) {
+        val card = overlay ?: StrongAlarmOverlay(this).also { overlay = it }
+        if (!card.canShowUnlocked(app)) {
+            card.dismiss()
+            return
+        }
+        card.showOrUpdate(
+            batch = batch,
+            onCompleteAll = { batch.action(this, COMPLETE_RING).send() },
+            onSnooze = { batch.action(this, SNOOZE_RING).send() },
+            onStop = { batch.action(this, STOP_RING).send() },
+            onOpenFull = {
+                card.dismiss()
+                runCatching {
+                    startActivity(
+                        Intent(this, StrongAlarmActivity::class.java)
+                            .setData(Uri.parse(batch.token))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    )
+                }
+            },
+        )
+    }
+
+    private fun notification(batch: RingBatch, isUpdate: Boolean): Notification {
         val screen = PendingIntent.getActivity(this, 0,
             Intent(this, StrongAlarmActivity::class.java).setData(Uri.parse(batch.token))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        val stop = batch.action(this, STOP_RING)
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val complete = batch.action(this, COMPLETE_RING)
         val snooze = batch.action(this, SNOOZE_RING)
+        val stop = batch.action(this, STOP_RING)
         val text = batch.tasks.take(4).joinToString(" · ") { it.text.take(120) }
+        val single = batch.tasks.singleOrNull()
+        val completeBtnLabel = when {
+            single == null -> "✓ 全部完成"
+            single.recurring -> "✓ 完成并排下次"
+            else -> "✓ 完成"
+        }
+        val vis = if (app.alarms.showTitleOnLockScreen) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE
         return Notification.Builder(this, RING_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_todo)
             .setContentTitle(batch.title).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOngoing(true).setOnlyAlertOnce(true)
+            .setVisibility(vis)
+            .setOngoing(true)
+            .setOnlyAlertOnce(isUpdate)
             .setContentIntent(screen).setDeleteIntent(stop)
-            .addAction(Notification.Action.Builder(null, "停止响铃", stop).build())
-            .addAction(Notification.Action.Builder(null, "推迟 10 分钟", snooze).build())
+            .addAction(Notification.Action.Builder(null, completeBtnLabel, complete).build())
+            .addAction(Notification.Action.Builder(null, "推迟 10 分", snooze).build())
+            .addAction(Notification.Action.Builder(null, "停响", stop).build())
             .apply {
                 if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 if (app.alarms.fullScreenAllowed()) setFullScreenIntent(screen, true)
@@ -180,7 +251,9 @@ class StrongAlarmService : Service() {
 
     private fun finishRing(missed: Boolean = false) {
         watcher?.cancel()
+        fgWatcher?.cancel()
         timeout?.cancel()
+        overlay?.dismiss()
         val batch = app.ringing.take(current?.token)
         current = null
         stopAudio()
@@ -194,6 +267,8 @@ class StrongAlarmService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        overlay?.dismiss()
+        overlay = null
         app.ringing.take(current?.token)
         stopAudio()
         super.onDestroy()

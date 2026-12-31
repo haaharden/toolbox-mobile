@@ -543,5 +543,5 @@
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
     return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,taskView,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,taskView,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,resolve,project,merge,migrate,ancestors,moveFolder,addHistory}
 })()
