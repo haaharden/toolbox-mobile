@@ -49,6 +49,18 @@ class ToolboxActivity : ComponentActivity() {
         try { session.result.await() } finally { taskEditor = null }
     }
 
+    private var recordingPage by mutableStateOf(false)
+    private val recorder by lazy {
+        RecorderClient(this) { s ->
+            if (!recordingPage) web?.evaluateJavascript("window.toolboxRecording?.(${JsonPrimitive(s.mode)},${s.level})",null)
+        }
+    }
+    internal fun showRecorder() {
+        if (app.recovery.maintenance || updates || taskEditor != null) return
+        web?.clearFocus()
+        recordingPage = true
+        recorder.page(true)
+    }
     private var updates by mutableStateOf(false)
     private var workspaceTheme by mutableStateOf(ToolboxThemeMode.SYSTEM)
     internal fun applyTheme(mode: String) {
@@ -97,6 +109,7 @@ class ToolboxActivity : ComponentActivity() {
     internal fun presentWorkspace(view: WebView) {
         if (!waitingForFrame || view !== web || isDestroyed) return
         workspaceReady = true
+        recorder.render(recorder.state.value)
         flushPendingOpenTodo()
         // The page signals from requestAnimationFrame after restoring its content.
         // An opaque system splash can suppress WebView visual-state callbacks.
@@ -217,6 +230,7 @@ class ToolboxActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == OPEN_RECORDINGS) showRecorder()
         captureOpenTodoIntent(intent)
     }
 
@@ -229,6 +243,8 @@ class ToolboxActivity : ComponentActivity() {
             setContent { ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) { RecoveryScreen(this, app.recovery) } }
             return
         }
+        lifecycle.addObserver(recorder)
+        if (intent.action == OPEN_RECORDINGS) showRecorder()
         holdLaunchSurface()
         val workspace = createWorkspaceView(this, app).also { web = it }
         lifecycleScope.launch {
@@ -245,7 +261,7 @@ class ToolboxActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
                             factory = { workspace },
                         )
-                        BackHandler(enabled = !updates && taskEditor == null && activeRing == null) {
+                        BackHandler(enabled = !updates && !recordingPage && taskEditor == null && activeRing == null) {
                             val page = web ?: return@BackHandler
                             page.evaluateJavascript("Boolean(window.toolboxBack && window.toolboxBack())") { handled ->
                                 if (handled != "true" && !isFinishing) moveTaskToBack(true)
@@ -260,6 +276,11 @@ class ToolboxActivity : ComponentActivity() {
                             }
                         }
                         UpdateCenter(app, updates) { updates = false }
+                        if (recordingPage) RecordingScreen(app,recorder) {
+                            recordingPage = false
+                            recorder.page(false)
+                            recorder.render(recorder.state.value)
+                        }
                         activeRing?.let { batch ->
                             InAppAlarmOverlay(
                                 batch = batch,

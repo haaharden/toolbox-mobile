@@ -240,6 +240,7 @@ fun ToolboxUpdateCenterScreen(
                                                 }
                                                 installing = true
                                                 ToolboxUpdater.installApkSmart(context, services, file) {
+                                                    check(!recordingMarker(context).exists()) { "录音尚未结束，请先到录音页停止录音或恢复未完成的片段。" }
                                                     saving = true
                                                     val saved = withContext(Dispatchers.IO) {
                                                         runCatching {

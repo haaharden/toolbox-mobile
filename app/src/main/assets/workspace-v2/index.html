@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Toolbox</title>
   <script src="boot.js"></script>
   <link rel="stylesheet" href="workspace.css">
@@ -21,6 +21,7 @@
   <script defer src="pickers.js"></script>
   <script defer src="notebook.js"></script>
   <script defer src="shelf.js"></script>
+  <script defer src="recordings.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
@@ -30,6 +31,11 @@
       Toolbox <span data-icon="down"></span>
     </button>
     <div id="switch" role="menu" hidden></div>
+    <button id="recorder" data-act="recorder" hidden aria-label="录音">
+      <svg width="24" height="22" viewBox="0 0 24 22" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 9v4"/><path d="M7 6v10"/><path d="M11 3v16"/><path d="M15 7v8"/><path d="M19 9v4"/>
+      </svg><i></i>
+    </button>
     <div class="fill"></div>
     <span id="status" role="status"></span>
     <button hidden id="save-retry" data-act="retrySave">重试保存</button>

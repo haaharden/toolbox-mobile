@@ -175,6 +175,7 @@ dependencies {
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation("com.google.android.gms:play-services-auth:21.4.0")
 
   testImplementation(libs.junit)

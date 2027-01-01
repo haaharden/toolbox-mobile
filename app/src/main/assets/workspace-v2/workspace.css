@@ -62,6 +62,15 @@ kbd { font:12px var(--sans); color:var(--muted) }
 #switch button[aria-checked=true],.date-options .picked { background:var(--tint); color:var(--accent) }
 #bar #brand { gap:8px; font-weight:680; font-size:17px }
 #bar #brand:hover,#brand[aria-expanded=true] { background:var(--selected) }
+#bar #recorder { position:relative; width:39px; height:40px; padding:6px; color:var(--muted) }
+#recorder path { transform-origin:11px 11px }
+@media(prefers-reduced-motion:no-preference) { #recorder path { transition:transform .19s linear } }
+#bar #recorder:is([data-mode=live],[data-mode=error]) { color:#e44751 }
+#bar #recorder:is([data-mode=wait],[data-mode=busy]) { color:#cf842a }
+#recorder i { position:absolute; top:4px; right:3px; font-style:normal; font-size:12px; font-weight:800 }
+#recorder[data-mode=live] i { width:6px; height:6px; background:currentColor; border-radius:50% }
+#recorder[data-mode=wait] i:before { content:'Ⅱ' }
+#recorder[data-mode=error] i:before { content:'!' }
 #todos { scrollbar-gutter:stable both-edges; scroll-padding:12px }
 .list { max-width:920px; margin:0 auto; padding:30px 38px 90px }
 .heading,.heading h1,#progress,#quick,.group h2 { display:flex; align-items:center }
@@ -151,6 +160,14 @@ dialog .clip { white-space:pre-wrap; overflow:auto; max-height:96px; color:var(-
 #page img,dialog img { max-width:100%; height:auto }
 dialog { padding:20px 22px; max-height:85%; width:min(440px,92vw); overflow:auto; overscroll-behavior:contain }
 dialog::backdrop { background:#0d191833 }
+dialog:has(#tape) { width:min(590px,94vw) }
+#tape [role=status],#tape small { color:var(--muted); font-size:13px }
+#tape [role=status] { margin:14px 0 }
+#tape audio { width:100%; margin-bottom:8px }
+#tape .tape-list { max-height:42vh; overflow:auto; margin-bottom:10px }
+#tape .tape-entry { width:100%; padding:12px; text-align:left; display:grid; justify-content:start; gap:4px; font-variant-numeric:tabular-nums; border-top:1px solid var(--line); overflow-wrap:anywhere }
+#tape .tape-entry:hover { background:var(--selected) }
+#tape input[hidden], #tape audio[hidden] { display:none }
 dialog h2 { font-size:17px; margin:0 }
 dialog h3 { font-size:13px; margin:20px 0 7px; color:var(--muted); font-weight:500 }
 dialog .choice,dialog label { display:flex; width:100%; align-items:center; gap:10px; padding:9px 6px; justify-content:flex-start; text-align:left }

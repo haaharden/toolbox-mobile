@@ -61,6 +61,7 @@ internal class WorkspaceCloud(private val app: ToolboxApplication) {
     suspend fun login(name: String, prompt: suspend (IntentSenderRequest) -> Intent?): JsonObject = lock.withLock {
         val account = Account(name, "com.google")
         val (owner, _) = session(account, null, prompt)
+        if (runCatching { selection().account }.getOrNull() != owner) RecordingBackup.disable(app)
         binding.atomic(wire.encodeToString(Selection().login(owner, AccountHint.seal(account))))
         replicas.clear()
         app.storage.legacyImages = emptyMap()
@@ -75,6 +76,7 @@ internal class WorkspaceCloud(private val app: ToolboxApplication) {
     suspend fun logout(): JsonObject {
         http.dispatcher.cancelAll()
         return lock.withLock {
+            RecordingBackup.disable(app)
             binding.atomic(wire.encodeToString(Selection()))
             replicas.clear()
             app.storage.legacyImages = emptyMap()
@@ -95,6 +97,18 @@ internal class WorkspaceCloud(private val app: ToolboxApplication) {
         val docs = archive.documents(scopes, drive::legacyFiles)
         app.storage.legacyImages = archive.imageFiles()
         docs
+    }
+
+    // Authorize outside the transfer loop. Never hold the interactive workspace lock while uploading.
+    suspend fun recordingDrive(owner: String, permitted: () -> Boolean): Drive {
+        val bound = lock.withLock { selection() }
+        val guard = {
+            if (app.recovery.paused || !bound.connected || owner != bound.account || !permitted() || selection() != bound)
+                throw LoginRequired()
+        }
+        guard()
+        val account = AccountHint.open(bound.hint ?: throw LoginRequired())
+        return session(account,owner,guard=guard).second
     }
 
     suspend fun transfer(method: String, args: JsonObject): JsonElement = lock.withLock {

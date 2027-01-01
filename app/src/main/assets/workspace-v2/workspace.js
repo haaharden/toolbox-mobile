@@ -1027,6 +1027,20 @@
     renderTopUpdatePill()
   }
   window.toolboxUpdateAvailable=badge
+  // Native peak history, not a "recording" animation. Never imply progress on a stalled input.
+  const levels=[0,0,0,0,0]
+  window.toolboxRecording=(mode,amplitude)=>{
+    const b=$('recorder')
+    if(!b || !isAndroid()) return
+    const labels={live:'正在录音',wait:'录音暂停',error:'录音异常',busy:'录音处理中'}
+    b.dataset.mode=mode
+    b.setAttribute('aria-label',labels[mode]||'录音')
+    levels.shift()
+    levels.push(Math.min(1,Math.max(0,amplitude)))
+    b.querySelectorAll('path').forEach((p,i)=>{
+      p.style.transform=mode==='live'?'scaleY('+(0.22+levels[i]*1.05)+')':''
+    })
+  }
   function syncLabel() {
     if(saveError) return '本机保存失败'
     if(syncBusy) return syncStep||'正在同步…'
@@ -1630,6 +1644,8 @@
     undo=null;$('toast').hidden=true
     const p=db.prefs
     document.body.classList.toggle('android',isAndroid())
+    $('recorder').hidden=!(isAndroid() || isWin())
+    if(isWin()) $('recorder').setAttribute('aria-label','录音归档')
     $('capture').value=p.draft || ''
     $('compose').setAttribute('aria-label','添加待办')
     $('quick').hidden=isAndroid() || !$('capture').value
@@ -1770,6 +1786,10 @@
       case 'leaveSettings': leaveSettings();return
       case 'settings': settings(); return
       case 'panel': if(value==='updates') await openUpdates(true);else settings(value);return
+      case 'recorder':
+        if(isAndroid()) {await flush();await call('recorder')}
+        else if(isWin()) ToolboxRecordings.show(dialog,modal,args=>call('export',args))
+        return
       case 'updates': await openUpdates(false);return
       case 'closeUpdatePop': closeUpdatePop();return
       case 'checkUpdate': await checkUpdate();return

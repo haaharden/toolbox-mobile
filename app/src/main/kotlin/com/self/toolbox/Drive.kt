@@ -20,7 +20,7 @@ internal class LoginRequired : Exception()
 internal class CloudCorruption : Exception()
 internal class DriveIssue(val hint: String, val retryable: Boolean = false, val serviceUnavailable: Boolean = false) : Exception(hint)
 
-private fun httpIssue(code: Int, error: ByteArray): DriveIssue {
+internal fun httpIssue(code: Int, error: ByteArray): DriveIssue {
     val service = "Google Drive"
     val reason = runCatching {
         json(error).getValue("error").jsonObject.getValue("errors").jsonArray.first().jsonObject.str("reason")
@@ -95,6 +95,7 @@ internal class Drive(
     }
     private val fields = "id,name,mimeType,parents,ownedByMe,shared,trashed,capabilities(canEdit),appProperties,sha256Checksum"
     private fun JsonObject.property(key: String) = get("appProperties")?.jsonObject?.get(key)?.jsonPrimitive?.content
+    fun recordingArchive(folder: String) = RecordingRemote(token,http,guard,folder) { checkPrivate(it,folder) }
     private fun checkPrivate(file: JsonObject, parent: String, v2: Boolean = false) {
         verify(file.str("id").matches(validId))
         val trashed = if (v2) file["labels"]?.jsonObject?.get("trashed") else file["trashed"]

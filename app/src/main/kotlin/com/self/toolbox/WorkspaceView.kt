@@ -200,6 +200,7 @@ private class WorkspaceBridge(
         "logout" -> app.cloud.logout()
         "pull", "push" -> app.cloud.transfer(method, args)
         "theme" -> withContext(Dispatchers.Main) { activity.applyTheme(args.str("mode")); JsonPrimitive(true) }
+        "recorder" -> withContext(Dispatchers.Main) { activity.showRecorder(); JsonPrimitive(true) }
         "updates" -> withContext(Dispatchers.Main) { activity.showUpdates(); JsonPrimitive(true) }
         else -> throw IllegalArgumentException()
     }

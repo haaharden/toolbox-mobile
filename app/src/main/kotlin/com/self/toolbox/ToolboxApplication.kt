@@ -11,6 +11,7 @@ class ToolboxApplication : Application() {
             WorkspaceStorage(root, noBackupFilesDir).validateRecovery()
         }
     }
+    internal val recordings by lazy { RecordingStore(this) }
     internal val alarms by lazy { TodoAlarms(this) }
     internal val ringing by lazy { RingingSession(this) }
     @Volatile internal var appInForeground: Boolean = false
@@ -60,7 +61,7 @@ class ToolboxApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (getProcessName() == "$packageName:recoveryEntry") return
+        if (getProcessName() != packageName) return
         if (!recovery.maintenance) localIo.launch { retireLegacyAlarms(this@ToolboxApplication) }
     }
 }
