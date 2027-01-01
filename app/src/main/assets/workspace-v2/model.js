@@ -61,7 +61,7 @@
     }
     check(optionalId(r.folder) && Array.isArray(r.history || []) && Array.isArray(r.attachments || []))
     const attachments = (r.attachments || []).map(a => {
-      check(a && string(a.name) && string(a.data) && /^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(a.data))
+      check(a && string(a.name) && string(a.data) && (/^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(a.data) || /^toolbox-local-blob:\/\/b-[a-f0-9]{64}$/.test(a.data)))
       return {name:a.name, data:a.data}
     })
     return {...base,...revision(r),folder:r.folder ?? null,history:(r.history || []).map(revision),attachments}
@@ -401,6 +401,26 @@
     }
     return winner
   }
+  // Android persists new photos as local references, while the live editor still has
+  // data URIs. Compare like with like before resolving revisions or checking a push.
+  async function compactSavedNotes(notes) {
+    const refs=new Map()
+    const result=[]
+    for(const note of notes) {
+      if(note.local) { result.push(note);continue }
+      const text=JSON.stringify(note)
+      if(text.length<16384 || !text.includes('data:image/')) { result.push(note);continue }
+      const images=/data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*/gi
+      for(const [uri] of text.matchAll(images)) {
+        if(uri.length<16384 || refs.has(uri)) continue
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(uri))
+        const key=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+        refs.set(uri,'toolbox-local-blob://b-'+key)
+      }
+      result.push(JSON.parse(text.replace(images,uri=>refs.get(uri)||uri)))
+    }
+    return result
+  }
   function merge(state,scope,heads) {
     check(Array.isArray(heads))
     const next = {...state}
@@ -543,5 +563,5 @@
       warnings:source.warnings || [], reminders:distinct([...state.migration.reminders,...(source.reminders||[])])}
     return {state:recoverDays(next),summary}
   }
-  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,taskView,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,resolve,project,merge,migrate,ancestors,moveFolder,addHistory}
+  globalThis.ToolboxModel = {id,blank,open,rule,frequency,occurrence,following,nextAlarm,nextHour,validClock,taskGroups,taskView,dayKey,validDay,touch,byOrder,orderedTodos,scopeStats,scopeSummary,includeLocal,matchesRemote,resolve,project,compactSavedNotes,merge,migrate,ancestors,moveFolder,addHistory}
 })()

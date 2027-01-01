@@ -103,6 +103,46 @@ class WorkspaceV2Test {
         assertThrows(CloudCorruption::class.java) { WorkspaceReplica("todos", temp.newFolder()).pull { files } }
     }
 
+    @Test fun compactCloudPhotosRoundTripAndFailClosedOnLocalCorruption() {
+        val files = FakeFiles()
+        val desktop = WorkspaceReplica("notes", temp.newFolder())
+        val root = temp.newFolder()
+        val store = WorkspaceStorage(root, temp.newFolder())
+        val phone = WorkspaceReplica("notes", temp.newFolder(), store)
+        val image = "data:image/jpeg;base64," + "QUJD".repeat(75000)
+        val key = "b-" + cloudHash(image.toByteArray())
+        val ref = "toolbox-local-blob://$key"
+        fun doc(value: String, title: String) = JsonObject(state(title) + ("history" to buildJsonArray {
+            add(value)
+            add("<img src='$value'><img src='$photos'>")
+        }))
+        desktop.pull { files }
+        desktop.push(doc(image, "first")) { files }
+        val initial = files.entries.size
+        val compact = phone.pull { files }.single().jsonObject
+        assertEquals(doc(ref, "first"), compact)
+        assertEquals(image, store.rehydrateText(ref))
+        phone.push(compact) { files }
+        assertEquals(initial, files.entries.size)
+        phone.pull { files }
+        phone.push(doc(ref, "changed")) { files }
+        assertFalse(files.entries.values.last().decodeToString().contains("toolbox-local-blob"))
+        assertEquals(doc(image, "changed"), desktop.pull { files }.single())
+
+        phone.pull { files }
+        val local = File(root, "phone-todo-data/workspace-v2/blobs/$key")
+        local.writeText("corrupt")
+        assertThrows(IllegalStateException::class.java) { phone.push(doc(ref, "bad")) { files } }
+        assertEquals(initial + 1, files.entries.size)
+        phone.pull { files }
+        assertEquals(image, store.rehydrateText(ref))
+        // Expanding a thousand historical mentions would exceed a 256 MiB phone heap.
+        val history = JsonObject(compact + ("history" to JsonArray(List(1000) { JsonPrimitive(ref) })))
+        phone.push(history) { files }
+        assertEquals(history, phone.pull { files }.single())
+        assertTrue(files.entries.values.last().size < 120000)
+    }
+
     @Test fun mismatchedScopesAndMissingParentsCannotPublish() {
         val files = FakeFiles()
         val rep = WorkspaceReplica("notes", temp.newFolder())

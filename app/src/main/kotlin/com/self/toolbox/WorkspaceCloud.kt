@@ -123,14 +123,12 @@ internal class WorkspaceCloud(private val app: ToolboxApplication) {
         authorized()
         val chosen = bound.hint?.let { runCatching { AccountHint.open(it) }.getOrElse { throw LoginRequired() } }
         val (_, drive) = session(chosen, owner, guard = authorized)
-        val replica = replicas.getOrPut("$owner/$scope") { WorkspaceReplica(scope, File(root, "$owner/$scope")) }
+        val replica = replicas.getOrPut("$owner/$scope") { WorkspaceReplica(scope, File(root, "$owner/$scope"), app.storage) }
         val open = { index: DriveIndex -> drive.collection("Toolbox-v2-$scope-", index) }
         when (method) {
             "pull" -> replica.pull(open)
             "push" -> {
-                val rawState = args.getValue("state").jsonObject
-                val payload = if (scope == "notes") app.storage.rehydrateJson(rawState) else rawState
-                replica.push(payload, open)
+                replica.push(args.getValue("state").jsonObject, open)
                 JsonPrimitive(true)
             }
             else -> throw IllegalArgumentException()

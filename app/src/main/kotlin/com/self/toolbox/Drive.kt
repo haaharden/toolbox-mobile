@@ -390,6 +390,7 @@ internal class Drive(
     companion object {
         private val emailPattern = Regex("""[^\s@<>\p{C}\p{Z}]+@[^\s@<>\p{C}\p{Z}]+""")
         fun client() = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .callTimeout(65, TimeUnit.SECONDS).build()
+            // Proxy / mobile uplinks may stall longer than OkHttp's default 10 s on a photo.
+            .writeTimeout(30, TimeUnit.SECONDS).callTimeout(65, TimeUnit.SECONDS).build()
     }
 }

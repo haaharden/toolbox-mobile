@@ -187,6 +187,9 @@ internal fun capture(ctx: Context, store: RecordingStore, sealer: RecordingSeale
         mic.startRecording()
         check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         val start = ClipStart.create(session,System.currentTimeMillis(),SystemClock.elapsedRealtime())
+        // Audio policy can report silencing just after startRecording. Retain
+        // these first samples in AudioRecord's 3 s buffer until policy settles.
+        Thread.sleep(120)
         val journal = JournalWriter(store,sealer,start)
         writer = journal
         var lastOutput = start.elapsedMs
@@ -226,6 +229,9 @@ internal fun capture(ctx: Context, store: RecordingStore, sealer: RecordingSeale
             if (requested != null && eosAt == 0L) {
                 reason = requested
                 mic.stop()
+                // Some AAC codecs emit two priming frames even for an empty
+                // stream. A rejected microphone probe is a gap, not a clip.
+                if (inputUs == 0L) return reason
                 eosAt = now
             }
             if (eosAt != 0L && now-eosAt>2500) throw RecordingInterrupted("drain")

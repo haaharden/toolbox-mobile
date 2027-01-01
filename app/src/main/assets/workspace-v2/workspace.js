@@ -1489,8 +1489,17 @@
           if(!activeScope(scope) || host.account!==request.account || frozen) return
           // Keep editing uninterrupted while the network is in flight.
           if(dialog.open || nativeEdit || (scope==='notes'&&shelf.busy())) {scheduleSync(8000);return}
+          let source=db
+          if(scope==='notes' && isAndroid()) {
+            const stamp=version
+            if(persisted!==stamp) {scheduleSync(3500);return}
+            const notes=await M.compactSavedNotes(db.notes)
+            if(version!==stamp || !activeScope(scope) || host.account!==request.account || frozen ||
+                dialog.open || nativeEdit || shelf.busy()) {scheduleSync(3500);return}
+            source={...db,notes}
+          }
           const before=M.project(db,scope)
-          const next=M.merge(db,scope,heads)
+          const next=M.merge(source,scope,heads)
           const projected=M.project(next,scope)
           const json=JSON.stringify(projected)
           if(json!==JSON.stringify(before)) {
@@ -2006,6 +2015,8 @@
         if(/^data:application\/json[^,]*;base64,/.test(file.data)) {
           const bytes=Uint8Array.from(atob(file.data.split(',')[1]),c=>c.charCodeAt(0))
           await call('export',{name:file.name,text:new TextDecoder().decode(bytes)})
+        } else if(/^toolbox-local-blob:\/\/b-[a-f0-9]{64}$/.test(file.data)) {
+          modal(file.name,'<img alt="" src="/blobs/'+file.data.slice(-66)+'">')
         } else if(/^data:image\/(png|jpeg|gif|webp);base64,/.test(file.data)) {
           modal(file.name,'<img alt="" src="'+esc(file.data)+'">')
         }

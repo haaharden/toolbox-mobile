@@ -48,7 +48,6 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     private fun dehydrateBlobs(text: String): String {
         if (!text.contains("data:image/")) return text
-        val pending = linkedMapOf<String, ByteArray>()
         var changed = false
         val compact = inlineDataImage.replace(text) { m ->
             val uri = m.value
@@ -56,30 +55,39 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
             else {
                 val bytes = uri.toByteArray(Charsets.UTF_8)
                 val key = "b-" + cloudHash(bytes)
-                if (key !in knownBlobs) pending[key] = bytes
+                if (key !in knownBlobs) storeBlob(key, bytes)
                 changed = true
                 "toolbox-local-blob://$key"
             }
         }
         if (!changed) return text
-        if (pending.isNotEmpty()) {
-            blobsDir.mkdirs()
-            for ((key, bytes) in pending) {
-                val file = File(blobsDir, key)
-                if (!regular(file) || cloudHash(file.readBytes()) != key.substring(2)) {
-                    val stage = Files.createTempFile(blobsDir.toPath(), ".blob-", ".tmp")
-                    try {
-                        stage.toFile().outputStream().use { it.write(bytes); it.fd.sync() }
-                        Files.move(stage, file.toPath(), ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    } finally { Files.deleteIfExists(stage) }
-                }
-                knownBlobs.add(key)
-            }
-        }
         return compact
     }
 
-    private fun readVerifiedBlobUri(key: String): String {
+    private fun storeBlob(key: String, bytes: ByteArray) {
+        require(blobKeyPattern.matches(key))
+        blobsDir.mkdirs()
+        val file = File(blobsDir, key)
+        if (!regular(file) || cloudHash(file.readBytes()) != key.substring(2)) {
+            val stage = Files.createTempFile(blobsDir.toPath(), ".blob-", ".tmp")
+            try {
+                stage.toFile().outputStream().use { it.write(bytes); it.fd.sync() }
+                Files.move(stage, file.toPath(), ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { Files.deleteIfExists(stage) }
+        }
+        knownBlobs.add(key)
+    }
+
+    // Replica has already authenticated these exact UTF-8 bytes against the Drive blob key.
+    fun compactCloudImage(key: String, bytes: ByteArray, uri: String): String {
+        if (uri.length < LOCAL_BLOB_MIN_LENGTH || !singleDataImage.matches(uri)) return uri
+        storeBlob(key, bytes)
+        return "toolbox-local-blob://$key"
+    }
+
+    fun readVerifiedBlobBytes(key: String): ByteArray = verifiedBlob(key).first
+
+    private fun verifiedBlob(key: String): Pair<ByteArray, String> {
         require(blobKeyPattern.matches(key))
         val file = File(blobsDir, key)
         check(regular(file))
@@ -88,13 +96,13 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
         val uri = bytes.decodeToString(throwOnInvalidSequence = true)
         check(singleDataImage.matches(uri))
         knownBlobs.add(key)
-        return uri
+        return bytes to uri
     }
 
     fun readBlobBinary(key: String): Pair<String, ByteArray>? {
         if (!blobKeyPattern.matches(key)) return null
         return runCatching {
-            val uri = readVerifiedBlobUri(key)
+            val uri = verifiedBlob(key).second
             val m = singleDataImage.matchEntire(uri) ?: return null
             val rawMime = m.groupValues[1].lowercase()
             val mime = if (rawMime == "image/jpg") "image/jpeg" else rawMime
@@ -104,18 +112,12 @@ internal class WorkspaceStorage(private val files: File, private val privateDir:
 
     fun rehydrateText(text: String): String = rehydrateBlobs(text)
 
-    fun rehydrateJson(value: JsonObject): JsonObject {
-        val raw = value.toString()
-        if (!raw.contains("toolbox-local-blob://b-")) return value
-        return wire.parseToJsonElement(rehydrateBlobs(raw)).jsonObject
-    }
-
     private fun rehydrateBlobs(text: String): String {
         if (!text.contains("toolbox-local-blob://b-")) return text
         val cache = hashMapOf<String, String>()
         return localBlobRef.replace(text) { m ->
             val key = m.groupValues[1]
-            cache.getOrPut(key) { readVerifiedBlobUri(key) }
+            cache.getOrPut(key) { verifiedBlob(key).second }
         }
     }
 

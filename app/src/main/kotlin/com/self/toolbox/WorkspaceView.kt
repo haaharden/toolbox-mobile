@@ -99,7 +99,11 @@ private class WorkspaceBridge(
                 if (method in setOf("legacy", "save", "load", "legacyFile"))
                     android.util.Log.w("ToolboxMigration", "failed stage=$method type=" + error.javaClass.simpleName +
                         " frames=" + error.stackTrace.take(5).joinToString { it.className + "." + it.methodName + ":" + it.lineNumber })
+                if (method == "pull" || method == "push")
+                    android.util.Log.w("ToolboxSync", "failed stage=$method type=" + error.javaClass.simpleName +
+                        " frames=" + error.stackTrace.take(6).joinToString { it.className + "." + it.methodName + ":" + it.lineNumber })
                 val message = when {
+                    error is OutOfMemoryError && (method == "pull" || method == "push") -> "同步时内存不足，未完成同步"
                     error is DriveIssue -> error.hint
                     error is Exception && method in setOf("login", "logout", "pull", "push", "legacyCloud") -> syncFailureHint(error)
                     else -> when (method) {

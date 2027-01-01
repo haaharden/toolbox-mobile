@@ -121,8 +121,10 @@ internal class RecordingStore(ctx: Context) : SQLiteOpenHelper(ctx, File(recordi
             ?: return@transaction null
         val date = db.rawQuery("SELECT expiry FROM clips WHERE id=?", arrayOf(next.id)).use { it.moveToFirst(); it.getLong(0) }
         if (date == 0L) {
+            // Trashed rows stay in the ledger with an empty remote. They must not
+            // consume the notice batch or the next live archive may never get a date.
             db.execSQL("UPDATE clips SET expiry=? WHERE owner=? AND present=0 AND locked=0 AND expiry=0 AND id IN " +
-                "(SELECT id FROM clips WHERE owner=? AND present=0 AND locked=0 ORDER BY start LIMIT 14000)",
+                "(SELECT id FROM clips WHERE owner=? AND present=0 AND locked=0 AND remote<>'' AND expiry=0 ORDER BY start LIMIT 14000)",
                 arrayOf<Any>(now+604800000L,owner,owner))
             log("expiry", "云端最早的未保护归档将在 7 天后进入回收站")
         }

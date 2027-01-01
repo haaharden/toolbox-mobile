@@ -10,6 +10,8 @@ import kotlinx.serialization.json.*
 private val recordName = Regex("r-[0-9a-f]{64}")
 private val blobName = Regex("b-[0-9a-f]{64}")
 private val imageData = Regex("""data:image/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/]+={0,2}""")
+private const val LOCAL = "toolbox-local-blob://"
+private val imageOrRef = Regex(imageData.pattern + "|" + LOCAL + blobName.pattern)
 private const val IMAGE = "\$image"
 private const val PARTS = "\$parts"
 
@@ -27,7 +29,11 @@ internal data class WorkspaceIndex(
 
 /** One immutable graph per account and per v2 scope. Only acknowledged pull heads may become
  * parents of a new publication. Concurrent heads unseen when editing remain live on Drive. */
-internal class WorkspaceReplica(private val scope: String, private val dir: File) {
+internal class WorkspaceReplica(
+    private val scope: String,
+    private val dir: File,
+    private val storage: WorkspaceStorage? = null,
+) {
     init { require(scope in workspaceScopes) }
     private val checkpoint = File(dir, "index.json")
     private var lastPull: List<String>? = null
@@ -56,43 +62,56 @@ internal class WorkspaceReplica(private val scope: String, private val dir: File
         return parents
     }
 
-    private fun restoreImages(src: JsonElement, files: CloudFiles): JsonElement = when (src) {
+    private fun restoreImages(src: JsonElement, files: CloudFiles, refs: MutableMap<String, String>): JsonElement = when (src) {
         is JsonObject -> when (src.keys) {
             setOf(IMAGE) -> {
                 val key = src.str(IMAGE)
                 verify(blobName.matches(key))
-                val value = read(files, key).decodeToString(throwOnInvalidSequence = true)
-                verify(imageData.matches(value))
-                JsonPrimitive(value)
+                JsonPrimitive(refs[key] ?: run {
+                    val bytes = read(files, key)
+                    val value = bytes.decodeToString(throwOnInvalidSequence = true)
+                    verify(imageData.matches(value))
+                    val result = storage?.compactCloudImage(key, bytes, value) ?: value
+                    if (result.startsWith(LOCAL)) refs[key] = result
+                    result
+                })
             }
             setOf(PARTS) -> JsonPrimitive(src.getValue(PARTS).jsonArray.joinToString("") { part ->
                 if (part is JsonPrimitive && part.isString) part.content
                 else {
                     verify(part is JsonObject && part.keys == setOf(IMAGE))
-                    restoreImages(part, files).jsonPrimitive.content
+                    restoreImages(part, files, refs).jsonPrimitive.content
                 }
             })
-            else -> JsonObject(src.mapValues { restoreImages(it.value, files) })
+            else -> JsonObject(src.mapValues { restoreImages(it.value, files, refs) })
         }
-        is JsonArray -> JsonArray(src.map { restoreImages(it, files) })
+        is JsonArray -> JsonArray(src.map { restoreImages(it, files, refs) })
         else -> src
     }
 
-    private fun saveImages(src: JsonElement, files: CloudFiles): JsonElement = when (src) {
+    private fun saveImages(src: JsonElement, files: CloudFiles, sent: MutableSet<String>): JsonElement = when (src) {
         is JsonObject -> {
             verify(src.keys != setOf(IMAGE) && src.keys != setOf(PARTS))
-            JsonObject(src.mapValues { saveImages(it.value, files) })
+            JsonObject(src.mapValues { saveImages(it.value, files, sent) })
         }
-        is JsonArray -> JsonArray(src.map { saveImages(it, files) })
-        is JsonPrimitive -> if (src.isString && src.content.contains("data:image/")) {
+        is JsonArray -> JsonArray(src.map { saveImages(it, files, sent) })
+        is JsonPrimitive -> if (src.isString && (src.content.contains("data:image/") || src.content.contains(LOCAL))) {
             val str = src.content
             val pieces = mutableListOf<JsonElement>()
             var cursor = 0
-            for (part in imageData.findAll(str)) {
+            for (part in imageOrRef.findAll(str)) {
                 if (part.range.first > cursor) pieces.add(JsonPrimitive(str.substring(cursor, part.range.first)))
-                val bytes = part.value.toByteArray()
-                val key = "b-" + cloudHash(bytes)
-                files.put(key, bytes)
+                val value = part.value
+                val key = if (value.startsWith(LOCAL)) {
+                    val name = value.removePrefix(LOCAL)
+                    if (sent.add(name)) files.put(name, checkNotNull(storage).readVerifiedBlobBytes(name))
+                    name
+                } else {
+                    val bytes = value.toByteArray()
+                    val name = "b-" + cloudHash(bytes)
+                    if (sent.add(name)) files.put(name, bytes)
+                    name
+                }
                 pieces.add(buildJsonObject { put(IMAGE, key) })
                 cursor = part.range.last + 1
             }
@@ -112,11 +131,13 @@ internal class WorkspaceReplica(private val scope: String, private val dir: File
         verify(records.containsAll(referenced))
         val heads = (records - referenced).sorted()
         verify(heads.isNotEmpty() || records.isEmpty())
+        // Share references across concurrent heads and history, never keep a library of data URIs.
+        val refs = mutableMapOf<String, String>()
         val states = heads.map { key ->
             val doc = json(read(files, key))
             verify(index.parents[key] == node(doc))
             val value = doc.getValue("state")
-            if (scope == "notes") restoreImages(value, files) else value
+            if (scope == "notes") restoreImages(value, files, refs) else value
         }
         files.checkActive()
         checkpoint.atomic(wire.encodeToString(index))
@@ -130,7 +151,7 @@ internal class WorkspaceReplica(private val scope: String, private val dir: File
         val files = open(index.files)
         verify(files.names().containsAll(parents))
         val data = state.projection(scope)
-        val body = if (scope == "notes") saveImages(data, files) else data
+        val body = if (scope == "notes") saveImages(data, files, mutableSetOf()) else data
         val record = buildJsonObject {
             put("version", 2)
             put("scope", scope)
