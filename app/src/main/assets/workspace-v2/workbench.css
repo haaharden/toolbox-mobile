@@ -299,6 +299,11 @@
   padding: 5px 9px;
   font-size: 13px;
 }
+.wb-find-count {
+  font-size: 12px;
+  min-width: 45px;
+  text-align: center;
+}
 
 .wb-paper {
   flex: 1;
@@ -312,12 +317,12 @@
     padding: 0 clamp(28px, 4vw, 56px) 0 clamp(62px, 5.5vw, 78px);
   }
 }
-.wb-page, #page.wb-page {
+.wb-page {
   margin: 0 auto;
   max-width: var(--measure, 720px);
   padding: clamp(20px, 3vh, 36px) 0 24vh;
 }
-:root[data-measure="full"] .wb-page, :root[data-measure="full"] #page.wb-page { max-width: 100% }
+:root[data-measure="full"] .wb-page { max-width: 100% }
 
 .wb-title {
   font-weight: 660;
@@ -819,7 +824,13 @@
   .wb-tabbar { height: 38px }
   .wb-tab { max-width: 150px }
   .wb-tab .wb-tab-close { opacity: .8; width: 24px; height: 24px }
-  .wb-trail { padding: 0 8px; height: 42px }
+  .wb-trail { padding: 0 8px; height: 42px; gap: 2px }
+  .wb-trail button { min-height: 36px }
+  .wb-trail .crumb { padding-inline: 2px }
+  .wb-trail .local-label { display: none }
+  .wb-find { padding: 4px 8px }
+  .wb-find button { width: 43px; height: 44px }
+  .wb-meta { margin-bottom: 18px }
   .wb-toolbar-slot { padding: 4px 8px }
   .wb-toolbar-slot .te-btn, .wb-toolbar-slot .te-format { width: 34px; height: 34px }
   .wb-toolbar-slot .te-format { width: 70px }
@@ -835,4 +846,8 @@
   #mobile-format-bar.visible { display: flex }
   .palette { top: 8vh; max-height: 76vh }
   .palette-foot { display: none }
+}
+@media (max-width: 380px) {
+  .wb-trail [data-act=read] span { display: none }
+  .wb-trail button { padding-inline: 6px }
 }

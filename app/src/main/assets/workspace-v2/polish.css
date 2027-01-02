@@ -72,19 +72,6 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 #documents .write-first,.roots { color:var(--muted); font-size:12px }
 .roots { padding:16px 8px 5px }
 #rail #trash { border-top:1px solid var(--line); border-radius:0; padding:12px 9px 6px; gap:9px }
-#trail { height:48px; padding:0 22px; flex:none; gap:7px; color:var(--muted) }
-#trail button { flex:none; padding:6px 8px; gap:6px; font-size:13px }
-#trail .crumb { min-width:0; flex:0 1 auto; overflow:hidden }
-#notes.shown #trail [data-act=new] { display:none }
-#trail [data-act=read] svg { width:16px }
-#page { padding-top:0; max-width:var(--measure) }
-#page .te-tools { top:0; padding:10px 0; margin:0 0 clamp(24px,4.4vh,50px); background:var(--card); border:0; border-bottom:1px solid var(--rule); border-radius:0; gap:2px }
-#page #title { margin:0 0 8px; min-height:38px; font-weight:650; font-size:clamp(26px,3vw,34px); line-height:1.38 }
-#metadata { font-size:12px; letter-spacing:.01em; color:var(--muted); margin-bottom:28px; font-family:var(--sans) }
-#desk.reading .te-tools { display:none }
-#desk.reading #page { padding-top:clamp(26px,5vh,64px) }
-#desk.reading [data-act=read] { color:var(--accent); background:var(--tint) }
-#desk.reading #title { cursor:text }
 @media(hover:none),(max-width:720px) {
   #quick { display:flex; flex-wrap:wrap; padding:9px 9px 8px; gap:5px }
   #quick>span { margin-left:4px }
@@ -108,13 +95,7 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
   #documents .doc b { font-size:15px }
   #documents .doc { padding-left:16px }
   #documents .folder-row { min-height:43px }
-  #trail { padding:0 10px; gap:3px }
-  #trail [data-act=new] { display:flex }
-  #trail button { min-height:38px }
-  #page .te-tools { margin-bottom:21px; padding-block:7px }
-  #metadata { margin-bottom:20px }
   .paper { padding:0 19px }
-  #page .te-body { font-size:var(--body-size) }
 }
 @media(max-width:370px) {
   #quick #cycle svg { display:none }
@@ -124,7 +105,6 @@ dialog [data-ui-popover] input:not([type=checkbox]) { width:0; min-width:50px }
 
 #dialog .actions .choice { width:auto; white-space:nowrap; font-size:13px }
 #rail .return-editor { display:none }
-#desk.reading .te-body { cursor:text }
 @media (hover:none),(max-width:720px) {
   #rail .return-editor { display:flex }
   #rail .rail-head { padding-left:0 }

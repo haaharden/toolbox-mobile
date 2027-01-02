@@ -146,18 +146,12 @@ dialog .clip { white-space:pre-wrap; overflow:auto; max-height:96px; color:var(-
 .doc small { color:var(--muted); font-size:12px; margin-top:4px; font-weight:400 }
 #documents .quiet { font-size:13px; padding:8px 11px }
 #trash { margin-top:6px; font-size:13px; color:var(--muted) }
-#desk { min-width:0; flex:1; display:flex; flex-direction:column }
-#trail { padding:9px 20px; font-size:13px; color:var(--muted) }
-#trail .clip { flex:1 }
-#trail .picked { color:var(--accent); background:var(--selected) }
 .paper { overflow:auto; flex:1; padding:0 clamp(24px,5vw,64px); overflow-wrap:anywhere }
-#page { margin:auto; max-width:var(--measure); padding:clamp(10px,3vh,52px) 0 24vh }
-#title { font-weight:650; font-size:clamp(24px,3vw,32px); line-height:1.44; width:100%; padding:0; resize:none; outline:none; min-height:46px; overflow:hidden; display:block; margin:0 0 13px; letter-spacing:.25px }
 .empty { text-align:center; color:var(--muted); padding-top:17vh }
 .empty h2 { color:var(--text); font-weight:500; font-size:20px }
 .empty>svg { margin:auto; color:var(--accent) }
 .quiet { color:var(--muted); font-size:13px; overflow-wrap:anywhere }
-#page img,dialog img { max-width:100%; height:auto }
+.wb-page img,dialog img { max-width:100%; height:auto }
 dialog { padding:20px 22px; max-height:85%; width:min(440px,92vw); overflow:auto; overscroll-behavior:contain }
 dialog::backdrop { background:#0d191833 }
 dialog:has(#tape) { width:min(590px,94vw) }
@@ -181,19 +175,13 @@ dialog .actions button,.primary { padding:7px 14px }
 #toast { background:var(--text); color:var(--bg); border-radius:9px; position:fixed; left:50%; transform:translateX(-50%); bottom:26px; z-index:30; padding:11px 16px; max-width:min(92vw,600px); width:max-content; display:flex; align-items:center; gap:18px; box-shadow:0 4px 14px #0001 }
 #toast button { color:var(--bg); text-decoration:underline; padding:0; min-height:20px }
 #scrim { display:none }
-#desk { background:var(--card) }
-#trail { border-bottom:1px solid var(--rule) }
 #rail .current,#rail .current:hover { color:var(--text) }
-#rail .current .nav>svg,#trail [data-act=new],.rail-head [data-act=new] { color:var(--accent) }
+#rail .current .nav>svg,.wb-trail [data-act=new],.rail-head [data-act=new] { color:var(--accent) }
 #documents .doc { padding:11px 12px; border-radius:9px; margin:2px 0 }
 #documents .doc.current { background:var(--card); box-shadow:var(--shadow),inset 0 0 0 1px var(--line) }
 #documents .doc.current b { color:var(--accent) }
 #documents .doc b { font-weight:600 }
 #searchbox { background:var(--card); padding:7px 10px; border-radius:9px }
-#page .te-root { --te-base:var(--card) }
-#page .te-tools { background:var(--well); border:1px solid var(--line); border-radius:10px; padding:4px; margin:4px 0 18px }
-#page .te-btn:hover { color:var(--text) }
-#page .te-body { caret-color:var(--accent) }
 @media(max-width:370px){#dateline{display:none}}
 @media (hover:none), (max-width:720px) {
   #rail .folder-row>button:last-child { opacity:.7 }
@@ -219,9 +207,7 @@ dialog .actions button,.primary { padding:7px 14px }
   #rail { position:absolute; inset:0 auto 0 0; z-index:3; width:min(86vw,330px); box-shadow:12px 0 30px #0001 }
   #notes:not(.shown) #rail { display:none }
   #notes.shown #scrim { display:block; position:absolute; inset:0; z-index:2; background:#0003 }
-  #trail { padding:7px 10px }
   .paper { padding:0 20px }
-  #page { padding-top:12px }
   #window-tools { margin:0 -7px 0 0 }
   #window-tools button { width:32px }
   #status { max-width:19vw }
