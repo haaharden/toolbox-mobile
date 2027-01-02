@@ -1199,7 +1199,7 @@
     return [
       popover?'pop':'page', checking?1:0, u.status||'idle', u.phase||'',
       u.isNewer?1:0, u.latestVersion||'', u.updateMode||'', u.fallbackReason||'',
-      u.assetUrl?1:0, u.error||'', cancellingDownload?1:0, launching?1:0, syncBusy?1:0,
+      u.assetUrl?1:0, u.error||'', cancellingDownload?1:0, launching?1:0,
       serviceBusy||'', prefs.updateRepo||'', update.checkedAt?date(update.checkedAt):'', feedback||'', serviceError||'',
     ].join('|')
   }
@@ -1245,7 +1245,7 @@
     } else if(downloading && phase) {
       actsHtml='<span class="up-hint">'+(isBundle?'安全校验与备份阶段不可中断，完成后将自动重启应用…':'安全校验与备份阶段不可中断，完成后将自动启动安装程序…')+'</span>'
     } else if(downloaded) {
-      actsHtml='<button type="button" data-act="launchUpdate" class="up-btn up-btn-warm" '+(launching||syncBusy?'disabled':'')+'>'+icon('import',14)+(launching?'正在准备…':(isBundle?'立即备份并重启生效':'立即备份并重启安装'))+'</button>'+
+      actsHtml='<button type="button" data-act="launchUpdate" class="up-btn up-btn-warm" '+(launching?'disabled':'')+'>'+icon('import',14)+(launching?'正在准备…':(isBundle?'立即备份并重启生效':'立即备份并重启安装'))+'</button>'+
         (popover?'<button type="button" data-act="closeUpdatePop" class="up-btn up-btn-ghost" '+(launching?'disabled':'')+'>稍后</button>':
           '<button type="button" data-act="checkUpdate" class="up-btn up-btn-sec" '+(checking||launching?'disabled':'')+'>'+icon('rotate',13)+'重新检查</button>')
     } else if(newer) {
@@ -1404,21 +1404,24 @@
   }
   async function startLaunchUpdate() {
     if(launching || !update.host?.isNewer || update.host.status!=='downloaded') return
-    if(syncBusy) { toast('正在同步云端数据，请稍后再重启安装'); return }
     launching=true
+    clearTimeout(syncTimer)
     feedback=serviceError=''
     syncUpdateViews()
     if(inPanel()) for(const el of panel.querySelectorAll('button')) el.disabled=true
+    let failed=false
     try {
       await flush()
       const result=await call('launchUpdate',{version:update.host.latestVersion})
       if(result) applyUpdateSnapshot(result)
     } catch(e) {
+      failed=true
       update.host={...(update.host||{}),status:'error',phase:undefined,error:e.message}
     } finally {
       launching=false
       syncUpdateViews(true)
       if(inPanel()) for(const el of panel.querySelectorAll('button')) el.disabled=false
+      if(failed) scheduleSync(1500)
     }
   }
   async function installUpdate() {
@@ -1480,13 +1483,15 @@
     refreshPanel()
     try {
       for(const scope of scopes) {
+        if(launching) return
         try {
           await flush()
+          if(launching) return
           syncStep=scope==='todos'?'正在同步待办…':'正在同步笔记…'
           refreshPanel()
           const request={scope,account:host.account}
           const heads=await call('pull',request)
-          if(!activeScope(scope) || host.account!==request.account || frozen) return
+          if(!activeScope(scope) || host.account!==request.account || frozen || launching) return
           // Keep editing uninterrupted while the network is in flight.
           if(dialog.open || nativeEdit || (scope==='notes'&&shelf.busy())) {scheduleSync(8000);return}
           let source=db
@@ -1494,7 +1499,7 @@
             const stamp=version
             if(persisted!==stamp) {scheduleSync(3500);return}
             const notes=await M.compactSavedNotes(db.notes)
-            if(version!==stamp || !activeScope(scope) || host.account!==request.account || frozen ||
+            if(version!==stamp || !activeScope(scope) || host.account!==request.account || frozen || launching ||
                 dialog.open || nativeEdit || shelf.busy()) {scheduleSync(3500);return}
             source={...db,notes}
           }
@@ -1542,18 +1547,22 @@
               workbench.refreshAllTodosViews()
             }
             await flush()
+            if(launching) return
           }
           if(!M.matchesRemote(projected,heads)) {
+            if(launching) return
             await call('push',{...request,state:projected})
+            if(launching) return
             syncStep=scope==='todos'?'正在核对云端待办…':'正在核对云端笔记…'
             refreshPanel()
             const confirmed=await call('pull',request)
+            if(launching) return
             if(!M.matchesRemote(projected,confirmed)) {
               scheduleSync(8000)
               throw Error('云端版本尚未一致，将自动重试')
             }
           }
-          if(!activeScope(scope) || host.account!==request.account || frozen) return
+          if(!activeScope(scope) || host.account!==request.account || frozen || launching) return
           if(json!==JSON.stringify(M.project(db,scope))) {
             scheduleSync(3500)
             throw Error('本机有新修改，将自动重试')
@@ -1562,18 +1571,19 @@
           change(false)
           await flush()
         } catch(e) {
+          if(launching) return
           delete db.cloud[scope+'VerifiedAt']
           syncIssues[scope]=e?.message||String(e)
           change(false)
         }
       }
     } finally {
-      syncError=Object.values(syncIssues).join('。')
+      if(!launching) syncError=Object.values(syncIssues).join('。')
       syncBusy=false
       syncStep=''
       refreshPanel()
     }
-    if(manual && !inPanel()) toast(syncError?'同步待重试，请查看云同步':syncLabel())
+    if(!launching && manual && !inPanel()) toast(syncError?'同步待重试，请查看云同步':syncLabel())
   }
   const oldGroups={todo:'待办、规划与思考',habits:'习惯与回顾',articles:'文章',meals:'餐照',diet:'饮食手册',symptoms:'症状记录',focus:'专注历史'}
   function chooseCloud() {
