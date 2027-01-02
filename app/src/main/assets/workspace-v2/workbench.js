@@ -222,14 +222,19 @@
       return state().prefs
     }
 
-    function persistLayout() {
+    function syncPrefs() {
       const p = prefs()
+      if (!p) return
       p.workbench = {
         layout,
         activeGroupId,
         dock: dockState,
         recent: recentIds.slice(0, 30),
       }
+    }
+
+    function persistLayout() {
+      syncPrefs()
       onLayoutChanged()
     }
 
@@ -298,6 +303,7 @@
     function setFocusGroup(groupId, emitFocus = true) {
       const group = findGroup(layout, groupId)
       if (!group) return
+      const changed = activeGroupId !== group.id
       activeGroupId = group.id
       syncSingletonIds()
       const tab = activeTab(group)
@@ -307,6 +313,7 @@
       }
       renderDock()
       syncMobileBar()
+      if (changed) persistLayout()
     }
 
     function syncSingletonIds() {
@@ -1730,6 +1737,7 @@
       const validIds = new Set(state().notes.filter(n => !n.deleted).map(n => n.id))
       if (initialNoteId && getNote(initialNoteId)) validIds.add(initialNoteId)
 
+      const hadSavedLayout = Boolean(saved?.layout)
       layout = sanitizeLayout(saved?.layout, validIds, initialNoteId)
       const groups = allGroups(layout)
       activeGroupId = groups.some(g => g.id === saved?.activeGroupId) ? saved.activeGroupId : groups[0].id
@@ -1739,12 +1747,29 @@
         tab: ['outline', 'backlinks', 'todos', 'info'].includes(saved?.dock?.tab) ? saved.dock.tab : 'outline',
       }
       recentIds = Array.isArray(saved?.recent) ? saved.recent.filter(id => validIds.has(id)) : initialNoteId ? [initialNoteId] : []
-      if (initialNoteId && !allGroups(layout).some(g => g.tabs.some(t => t.noteId === initialNoteId))) {
-        const g = activeGroup()
-        if (g) {
-          const t = makeTab('note', { noteId: initialNoteId })
-          g.tabs = [t]
-          g.activeTabId = t.id
+      if (initialNoteId) {
+        const curTab = activeTab()
+        if (curTab?.kind !== 'note' || curTab.noteId !== initialNoteId) {
+          // If initialNoteId is already open in another pane, focus that pane instead of overwriting a sibling pane.
+          const activeMatch = groups.find(g => {
+            const t = activeTab(g)
+            return t?.kind === 'note' && t.noteId === initialNoteId
+          })
+          const anyMatch = activeMatch || groups.find(g => g.tabs.some(t => t.kind === 'note' && t.noteId === initialNoteId))
+          if (anyMatch) {
+            activeGroupId = anyMatch.id
+            if (!activeMatch) {
+              const targetTab = anyMatch.tabs.find(t => t.kind === 'note' && t.noteId === initialNoteId)
+              if (targetTab) anyMatch.activeTabId = targetTab.id
+            }
+          } else if (!hadSavedLayout || getNote(initialNoteId)?.deleted) {
+            const g = activeGroup()
+            if (g) {
+              const t = makeTab('note', { noteId: initialNoteId })
+              g.tabs = [t]
+              g.activeTabId = t.id
+            }
+          }
         }
       }
       applyDockVisibility()
@@ -1774,6 +1799,7 @@
       toggleDock,
       renderDock,
       captureAll,
+      syncPrefs,
       flushActive,
       fitAllTitles,
       activeGroup,

@@ -92,6 +92,7 @@
     workbench?.flushActive?.()
     Object.assign(db.prefs,{mode,folder,selected:blank?undefined:selected,draft:$('capture').value})
     capture()
+    workbench?.syncPrefs?.()
     if(db.prefs.draft.trim()) db.prefs.draftSchedule={day:draftDay,time:$('alarmTime').value,cycle:draftCycle}
     else delete db.prefs.draftSchedule
     if(mode==='notes') db.prefs.scroll=$('paper')?.scrollTop||0
@@ -496,12 +497,12 @@
     $('todos').hidden=mode!=='todos'
     $('notes').hidden=mode!=='notes'
     if(mode==='notes') {
-      if(!workbench.activePane() || !$('page')?.childElementCount) renderNote()
+      if(!workbench.activePane() || !$('page')?.childElementCount) restoreWorkbench()
       else workbench.fitAllTitles()
       renderLibrary()
       $('documents').querySelector('.current')?.scrollIntoView({block:'nearest'})
       const paperEl=$('paper')
-      if(paperEl && (!initial||!positions().some(r=>r?.id===selected))) paperEl.scrollTop=db.prefs.scroll || 0
+      if(paperEl && !paperEl.scrollTop && (!initial||!positions().some(r=>r?.id===selected))) paperEl.scrollTop=db.prefs.scroll || 0
     } else {
       renderTasks()
       $('todos').scrollTop=db.prefs.top || 0
@@ -794,6 +795,28 @@
   }
   function setReading(read) {
     workbench.setReading(read)
+  }
+  function restoreWorkbench() {
+    closeFind()
+    baseRevision=null
+    workbench.renderLayout(true)
+    const restoredId=workbench.activeNoteId()
+    if(restoredId && getNoteById(restoredId)) {
+      selected=restoredId
+      const n=getNoteById(restoredId)
+      if(n && !n.deleted) {
+        folder=n.folder||':all'
+        reveal(n.folder)
+      }
+    }
+    const pane=workbench.activePane()
+    const tab=workbench.activeTab()
+    const place=positions().find(r=>r?.id===selected)
+    if(place && pane?.editor) {
+      if(place.read && !tab?.reading && !db.prefs.workbench?.layout) workbench.setReading(true)
+      pane.editor.resume(place.caret,!workbench.activeTab()?.reading&&!mobile.matches&&document.activeElement!==$('query'))
+    }
+    if(pane?.paperEl && !pane.paperEl.scrollTop && Number.isFinite(place?.top)) pane.paperEl.scrollTop=place.top
   }
   function renderNote() {
     closeFind()
